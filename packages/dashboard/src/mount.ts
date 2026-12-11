@@ -39,6 +39,9 @@ export const PRESSURE_MAX = 3;
 export const GANTT_WINDOW = 120;
 /** DOM refresh interval (about 5 per second). */
 export const DOM_INTERVAL_MS = 200;
+/** Gantt redraw interval (about 15 per second). Redrawing on every display
+ * frame cost main-thread time the scene needs, for no visible gain. */
+export const GANTT_INTERVAL_MS = 66;
 
 type Cells = Record<PcbColumnKey, HTMLTableCellElement>;
 
@@ -322,9 +325,12 @@ export function mount(container: HTMLElement, sched: Scheduler, opts: MountOptio
     return { tr, cells, name, mand, last: {} as Record<string, string> };
   }
 
-  // ---- canvas (per frame, coalesced to one draw per animation frame) ----
+  // ---- canvas (throttled to GANTT_INTERVAL_MS, drawn in an animation frame) ----
   let cssW = 0;
   let rafId: number | null = null;
+  let waitId: number | null = null;
+  let lastDraw = -Infinity;
+  const now = () => win.performance?.now() ?? Date.now();
   const raf: (cb: () => void) => number =
     typeof win.requestAnimationFrame === 'function'
       ? cb => win.requestAnimationFrame(cb)
@@ -334,6 +340,7 @@ export function mount(container: HTMLElement, sched: Scheduler, opts: MountOptio
 
   function drawNow(): void {
     rafId = null;
+    lastDraw = now();
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const width = cssW || ganttWrap.clientWidth || 480;
@@ -354,7 +361,16 @@ export function mount(container: HTMLElement, sched: Scheduler, opts: MountOptio
   }
 
   function requestDraw(): void {
-    if (rafId === null) rafId = raf(drawNow);
+    if (rafId !== null || waitId !== null) return;
+    const wait = lastDraw + GANTT_INTERVAL_MS - now();
+    if (wait <= 0) {
+      rafId = raf(drawNow);
+      return;
+    }
+    waitId = win.setTimeout(() => {
+      waitId = null;
+      rafId = raf(drawNow);
+    }, wait);
   }
 
   if (typeof ResizeObserver === 'function') {
@@ -411,6 +427,7 @@ export function mount(container: HTMLElement, sched: Scheduler, opts: MountOptio
       destroyed = true;
       for (const c of cleanups.splice(0)) c();
       if (rafId !== null) caf(rafId);
+      if (waitId !== null) win.clearTimeout(waitId);
       rafId = null;
       root.remove();
       releaseStyles();

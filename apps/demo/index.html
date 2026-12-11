@@ -13,7 +13,11 @@
         <h1>Frameslice</h1>
         <p>Six render jobs share one GPU time budget each frame. A job that is not picked stops updating and fades to grey.</p>
       </div>
-      <p id="mode" class="mode"></p>
+      <div class="status">
+        <p id="mode" class="mode"></p>
+        <p id="stats" class="mode" hidden></p>
+        <p id="quality" class="mode" hidden></p>
+      </div>
     </header>
     <main class="app-main">
       <section class="stage">

@@ -19,10 +19,12 @@ import { createParticles } from './particles';
 import { createPost } from './post';
 import { KNOB_MAX_PRESSURE } from './shared';
 import { createTrees } from './trees';
+import { QUALITY, type Quality } from './quality';
 import { updateWorld } from './world';
 import { JOB_COLORS, JOB_COST_HINTS, JOB_PRIORITIES, type JobName } from './plan';
 
 export { JOB_COLORS, JOB_COST_HINTS, JOB_PRIORITIES, JOB_NAMES, type JobName } from './plan';
+export { QUALITY, QUALITY_ORDER, isQualityName, type Quality, type QualityName } from './quality';
 
 /** Layers the composite stacks. 'base' (island body, trunks, ball) is drawn by the composite job itself. */
 export type LayerName = 'base' | 'clouds' | 'lagoon' | 'grass' | 'trees' | 'particles';
@@ -44,6 +46,10 @@ export interface DemoOptions {
    * shaders compile to GLSL, so the scene looks the same. Default false: three
    * tries WebGPU first and falls back to WebGL 2 by itself. */
   forceWebGL?: boolean;
+  /** Starting quality tier. Its scale and pixel ratio can change later with
+   * setQuality(); its MSAA cannot. Default "medium". Explicit maxPixelRatio,
+   * msaa and grassCount below override it. */
+  quality?: Quality;
   /** Cap on devicePixelRatio for the canvas and every layer target. Default 1
    * (six MSAA targets add up fast on integrated GPUs). */
   maxPixelRatio?: number;
@@ -71,6 +77,12 @@ export interface Demo {
   /** CSS pixel size of the canvas. Re-renders every layer so none is left blank. */
   resize(width: number, height: number): void;
   setPressure(x: number): void;
+  /** Current quality tier. */
+  readonly quality: Quality;
+  /** Changes the work scale and pixel ratio at once (MSAA stays as built). */
+  setQuality(q: Quality): void;
+  /** Renders every layer once, with no scheduler and no timing: the baseline to compare against. */
+  renderAll(): void;
   dispose(): void;
 }
 
@@ -111,8 +123,9 @@ export async function createDemo(canvas: HTMLCanvasElement, opts: DemoOptions = 
     powerPreference: 'high-performance',
   });
   await renderer.init();
-  const maxPixelRatio = opts.maxPixelRatio ?? 1;
-  renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, maxPixelRatio));
+  let quality = opts.quality ?? QUALITY.medium;
+  const pixelRatioFor = (q: Quality) => Math.min(globalThis.devicePixelRatio || 1, opts.maxPixelRatio ?? q.pixelRatio);
+  renderer.setPixelRatio(pixelRatioFor(quality));
 
   const camera = new PerspectiveCamera(BASE_FOV, 1, 0.1, 400);
   const orbit = (t: number) => {
@@ -142,7 +155,7 @@ export async function createDemo(canvas: HTMLCanvasElement, opts: DemoOptions = 
     },
   });
 
-  const samples = opts.msaa ?? 4;
+  const samples = opts.msaa ?? quality.msaa;
   const layerTargets = Object.fromEntries(LAYER_ORDER.map(n => [n, layerTarget(samples)])) as Record<
     LayerName,
     RenderTarget
@@ -179,19 +192,19 @@ export async function createDemo(canvas: HTMLCanvasElement, opts: DemoOptions = 
       camera,
       target: layerTargets.grass,
       weight,
-      knob: p => grass.knob(p),
+      knob: p => grass.knob(p * quality.scale),
       before: r => grass.before(r),
       compileExtra: grass.compileExtra,
     }),
-    lagoon: new SceneLayer({ scene: lagoon.scene, camera, target: layerTargets.lagoon, weight, knob: p => lagoon.knob(p) }),
-    trees: new SceneLayer({ scene: trees.scene, camera, target: layerTargets.trees, weight, knob: p => trees.knob(p) }),
-    clouds: new SceneLayer({ scene: clouds.scene, camera, target: layerTargets.clouds, weight, knob: p => clouds.knob(p) }),
+    lagoon: new SceneLayer({ scene: lagoon.scene, camera, target: layerTargets.lagoon, weight, knob: p => lagoon.knob(p * quality.scale) }),
+    trees: new SceneLayer({ scene: trees.scene, camera, target: layerTargets.trees, weight, knob: p => trees.knob(p * quality.scale) }),
+    clouds: new SceneLayer({ scene: clouds.scene, camera, target: layerTargets.clouds, weight, knob: p => clouds.knob(p * quality.scale) }),
     particles: new SceneLayer({
       scene: particles.scene,
       camera,
       target: layerTargets.particles,
       weight,
-      knob: p => particles.knob(p),
+      knob: p => particles.knob(p * quality.scale),
     }),
     post: new SceneLayer({
       scene: post.quad,
@@ -201,7 +214,7 @@ export async function createDemo(canvas: HTMLCanvasElement, opts: DemoOptions = 
       // After the other layers of the same batch, so the blur sees this frame's pixels.
       order: 1,
       clearAlpha: 1,
-      knob: p => post.knob(p),
+      knob: p => post.knob(p * quality.scale),
       after: r => post.after(r),
       compileExtra: r => post.compileExtra(r),
     }),
@@ -266,7 +279,11 @@ export async function createDemo(canvas: HTMLCanvasElement, opts: DemoOptions = 
     camera.fov = aspect < 1.2 ? Math.min(80, MathUtils.radToDeg(2 * Math.atan((halfTan * 1.2) / aspect))) : BASE_FOV;
     camera.updateProjectionMatrix();
   };
+  let cssW = 1;
+  let cssH = 1;
   const resize = (width: number, height: number) => {
+    cssW = width;
+    cssH = height;
     applySize(width, height);
     // Resizing wipes the targets; refill them so a starved layer is frozen, not empty.
     adapter.renderLayers(all);
@@ -288,6 +305,15 @@ export async function createDemo(canvas: HTMLCanvasElement, opts: DemoOptions = 
     targets: { ...layerTargets, post: post.target },
     resize,
     setPressure: x => adapter.setPressure(x),
+    get quality() {
+      return quality;
+    },
+    setQuality(q) {
+      quality = q;
+      renderer.setPixelRatio(pixelRatioFor(q));
+      resize(cssW, cssH);
+    },
+    renderAll: () => adapter.renderUnscheduled(all),
     dispose() {
       base.dispose();
       grass.dispose();

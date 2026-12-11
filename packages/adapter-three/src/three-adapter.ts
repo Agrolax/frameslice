@@ -201,6 +201,16 @@ export class ThreeAdapter implements Adapter {
     for (const layer of layers) layer.render(this.renderer, layer.target, timeSec, 1, this.pressureValue);
   }
 
+  /**
+   * Renders every layer as the scheduler would if it picked all of them, with
+   * pressure repeats, but with no timing. Used as the "no scheduler" baseline.
+   */
+  renderUnscheduled(layers: readonly ThreeLayer[], timeSec = this.clock()): void {
+    this.beforeBatch?.(timeSec, -1);
+    const sorted = [...layers].sort((a, b) => layerOrder(a) - layerOrder(b) || 0);
+    for (const layer of sorted) layer.render(this.renderer, layer.target, timeSec, this.repeatsFor(layer), this.pressureValue);
+  }
+
   /** Precompiles every layer that supports it; errors are ignored (render compiles too). */
   async compileLayers(layers: readonly ThreeLayer[]): Promise<void> {
     for (const layer of layers) {
@@ -241,50 +251,75 @@ export class ThreeAdapter implements Adapter {
       this.recorder.sink = null;
     }
 
-    let result: BatchResult | null = null;
-    if (this.hasTimestamps && passes.size > 0) result = await this.readTimestamps(passes, batch, frame);
-    if (result === null) {
-      await this.gpuIdle();
-      result = { frame, perJobMs: null, totalMs: globalThis.performance.now() - start };
-      this.lastTiming = 'wallclock';
-    } else {
-      this.lastTiming = 'timestamp';
+    // Timestamps are read in the background and never hold the batch up:
+    // waiting for the readback (a buffer map) kept batches "on the GPU" for
+    // two or three display frames, so the scheduler deferred whole frames and
+    // the scene stuttered. The batch is done when the GPU is done; per-job
+    // times come from the newest readback, usually a frame or two old, which
+    // is fine for the scheduler's moving-average cost estimates.
+    if (this.hasTimestamps && passes.size > 0) this.collectTimestamps(passes, frame);
+    await this.gpuIdle();
+    const wallMs = globalThis.performance.now() - start;
+
+    let perJobMs: Map<JobId, number> | null = new Map();
+    let total = 0;
+    for (const j of batch) {
+      const ms = this.latestMs.get(j.id);
+      if (ms === undefined) {
+        perJobMs = null;
+        break;
+      }
+      perJobMs.set(j.id, ms);
+      total += ms;
     }
+    const result: BatchResult = perJobMs ? { frame, perJobMs, totalMs: total } : { frame, perJobMs: null, totalMs: wallMs };
+    this.lastTiming = perJobMs ? 'timestamp' : 'wallclock';
     this.lastResult = result;
     return result;
   }
 
+  /** Newest GPU time per job, from the last timestamp readback that covered it. */
+  private readonly latestMs = new Map<JobId, number>();
+  private collecting = false;
+  /** Passes not read yet: timestamp uid -> job and the frame it ran in. */
+  private unread = new Map<string, { id: JobId; frame: number }>();
+
   /**
-   * Resolves the renderer's timestamp queries until every pass of this batch
-   * has a duration. Resolving maps a readback buffer, so it also waits for the
-   * GPU. Another in-flight batch may own the pending resolve, hence the retries.
+   * Starts one timestamp readback unless one is already running. Passes of
+   * batches that start while it runs wait for the next readback.
    */
-  private async readTimestamps(
-    passes: Map<string, JobId>,
-    batch: readonly PCB[],
-    frame: number,
-  ): Promise<BatchResult | null> {
-    const perJob = new Map<JobId, number>();
-    for (const j of batch) perJob.set(j.id, 0);
-    const pending = new Set(passes.keys());
-
-    for (let attempt = 0; attempt < 4 && pending.size > 0; attempt++) {
-      if (attempt > 0) await this.gpuIdle();
-      await this.renderer.resolveTimestampsAsync('render');
-      // Read right away: the pool replaces its uid map on the next resolve.
-      const pool = this.backend.timestampQueryPool?.['render'];
-      if (!pool) return null;
-      for (const uid of [...pending]) {
-        if (!pool.hasTimestampQuery(uid)) continue;
-        const id = passes.get(uid)!;
-        perJob.set(id, (perJob.get(id) ?? 0) + pool.getTimestamp(uid));
-        pending.delete(uid);
-      }
-    }
-    if (pending.size > 0) return null;
-
-    let total = 0;
-    for (const ms of perJob.values()) total += ms;
-    return { frame, perJobMs: perJob, totalMs: total };
+  private collectTimestamps(passes: Map<string, JobId>, frame: number): void {
+    for (const [uid, id] of passes) this.unread.set(uid, { id, frame });
+    if (this.collecting) return;
+    this.collecting = true;
+    const wanted = this.unread;
+    this.unread = new Map();
+    void this.renderer
+      .resolveTimestampsAsync('render')
+      .then(() => {
+        // Read right away: the pool replaces its uid map on the next resolve.
+        const pool = this.backend.timestampQueryPool?.['render'];
+        if (!pool) return;
+        // Sum each job's passes per frame, and drop a frame if any pass of it is missing.
+        const sums = new Map<JobId, Map<number, number>>();
+        const broken = new Set<string>();
+        for (const [uid, { id, frame: f }] of wanted) {
+          const byFrame = sums.get(id) ?? new Map<number, number>();
+          sums.set(id, byFrame);
+          if (!pool.hasTimestampQuery(uid)) broken.add(`${id}:${f}`);
+          else byFrame.set(f, (byFrame.get(f) ?? 0) + pool.getTimestamp(uid));
+        }
+        for (const [id, byFrame] of sums) {
+          let newest = -Infinity;
+          for (const f of byFrame.keys()) if (f > newest && !broken.has(`${id}:${f}`)) newest = f;
+          if (newest > -Infinity) this.latestMs.set(id, byFrame.get(newest)!);
+        }
+      })
+      .catch(() => {
+        /* timing is optional: the wall clock covers for it */
+      })
+      .finally(() => {
+        this.collecting = false;
+      });
   }
 }
