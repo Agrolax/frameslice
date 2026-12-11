@@ -39,6 +39,15 @@ GPU to finish with `queue.onSubmittedWorkDone()` on WebGPU or a fence (`fenceSyn
 on WebGL 2. The scheduler then splits that time across the jobs in proportion to
 their cost estimates (`settle` in `scheduler.ts`).
 
+Reading timer queries back is slow: the GPU has to finish and the results buffer
+has to be mapped, which can take two or three display frames. The first version
+waited for that before reporting the batch done, so with at most two batches in
+flight the scheduler deferred whole frames and the scene stuttered. Now
+`runBatch` reports the batch done when the GPU is idle (`gpuIdle()`), and
+`collectTimestamps()` reads the timer results in the background. A batch is
+settled with the newest complete per-job times; until the first ones arrive it
+uses the wall clock.
+
 ## 2. OS concepts mapped to code
 
 | OS concept | Where | What to look at |
@@ -83,13 +92,29 @@ All in `apps/demo/src/scene/`.
 | `wind.ts`, `world.ts`, `base.ts`, `shared.ts` | helpers | wind field, moving ball, island geometry, shared values |
 
 `index.ts` has `createDemo()`, which builds the renderer, the render targets and the
-job list. `apps/demo/src/main.ts` starts a scheduler on the fake adapter first
-(`startSimulated()`), so the dashboard is never empty. `tryLive()` then builds the
-scene, runs the live scheduler until one batch has come back from the GPU, and only
-then swaps the dashboard over. It asks for a WebGPU adapter first and passes
-`forceWebGL: true` to `createDemo()` when there is none, so the same scene runs on
-three's WebGL 2 backend. Each start-up step has a timeout, and GPU errors are caught, so a browser that hangs or fails stays on the simulation and shows the
-error text under the heading.
+job list. `quality.ts` has the three quality tiers: each scales every job's cost knob,
+the pixel ratio and MSAA.
+
+`apps/demo/src/main.ts` starts a scheduler on the fake adapter first
+(`startSimulated()`), so the dashboard is never empty. Then it starts the live
+scene and only swaps the dashboard over once one batch has come back from the GPU.
+The live part is in `live.ts`, which touches no DOM, so it runs in either place:
+
+- `?worker=0` (default): `tryMainThread()` calls `startScene()` on the page's canvas.
+  The frame loop and the dashboard share the main thread.
+- `?worker=1`: `tryWorker()` hands the canvas to `worker.ts` with
+  `transferControlToOffscreen()`. The worker calls the same `startScene()` and posts
+  a snapshot of the scheduler about 10 times a second (`protocol.ts`). On the page,
+  `SchedulerMirror` (`mirror.ts`) holds the latest snapshot and looks like a
+  `Scheduler` to the dashboard; policy, budget and pressure changes go back to the
+  worker as messages.
+
+`startScene()` asks for a WebGPU adapter first and passes `forceWebGL: true` to
+`createDemo()` when there is none, so the same scene runs on three's WebGL 2
+backend. Each start-up step has a timeout, and GPU errors are caught, so a browser
+that hangs or fails stays on the simulation and shows the error text under the
+heading. `live.ts` also has `autoQuality()` (drops a tier under 50 fps) and
+`runBench()` (the `?bench` table).
 
 What to expect when the budget is tight (see `bench/results/summary.md`):
 
@@ -105,7 +130,7 @@ What to expect when the budget is tight (see `bench/results/summary.md`):
 
 `packages/dashboard/src/`:
 
-- `mount.ts`: builds the panel and its controls. Switching policy calls `sched.resetStats()`, so the metrics describe only the new policy.
+- `mount.ts`: builds the panel and its controls. Switching policy calls `sched.resetStats()`, so the metrics describe only the new policy. It takes a `SchedulerView` (the few `Scheduler` members it reads), which is how the worker version can feed it a mirror. The Gantt chart redraws at most about 15 times a second and the table 5 times, so the panel costs little main-thread time; `workMsPerSecond()` reports how much.
 - `model.ts`: pure functions that shape data for display (`buildGanttModel`, `buildPcbRows`, `buildMetricTiles`), unit-tested.
 - `gantt.ts`: draws the Gantt chart on a canvas.
 - `styles.ts`: the panel's CSS.
@@ -118,7 +143,7 @@ npm test             # Vitest: unit tests in tests/unit, scheduler behaviour in 
 npm run typecheck    # tsc, strict
 npm run bench        # writes bench/results/sweep.csv and summary.md
 npm run bench -- --frames 1200 --seeds 10
-npm run dev          # http://localhost:5173  (add ?sim to force the simulated GPU)
+npm run dev          # http://localhost:5173  (?sim, ?webgl, ?worker=1, ?quality=low, ?mode=baseline, ?bench)
 npm run build        # apps/demo/dist
 npm run preview      # serve the built site
 ```
@@ -129,7 +154,13 @@ Robin keeps every wait at 3 frames or less, that FCFS shows the convoy effect,
 dependency order, determinism and deferral.
 
 In the browser console, `frameslice.sched` is the live scheduler, for example
-`frameslice.sched.metrics()` or `frameslice.sched.getJobs()`.
+`frameslice.sched.metrics()` or `frameslice.sched.getJobs()` (with `?worker=1` it is
+`frameslice.mirror`, the page's copy).
+
+To compare the main thread and the worker on one machine, open `?bench` and
+`?worker=1&bench` one after the other and compare the two tables. The "Scene thread"
+column is the frame loop's own time per frame; the header shows main-thread time as
+well.
 
 ## 6. Deploy
 

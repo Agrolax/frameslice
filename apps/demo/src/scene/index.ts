@@ -50,6 +50,8 @@ export interface DemoOptions {
    * setQuality(); its MSAA cannot. Default "medium". Explicit maxPixelRatio,
    * msaa and grassCount below override it. */
   quality?: Quality;
+  /** The screen's devicePixelRatio. Pass it in a worker, which has none. Default: the global one, or 1. */
+  devicePixelRatio?: number;
   /** Cap on devicePixelRatio for the canvas and every layer target. Default 1
    * (six MSAA targets add up fast on integrated GPUs). */
   maxPixelRatio?: number;
@@ -113,7 +115,7 @@ function staleAmount(frames: number): number {
  * layers visibly freeze (and drift out of step with the orbiting camera);
  * with `staleness` they also fade towards grey the longer they wait.
  */
-export async function createDemo(canvas: HTMLCanvasElement, opts: DemoOptions = {}): Promise<Demo> {
+export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, opts: DemoOptions = {}): Promise<Demo> {
   const renderer = new WebGPURenderer({
     canvas,
     antialias: false,
@@ -124,7 +126,8 @@ export async function createDemo(canvas: HTMLCanvasElement, opts: DemoOptions = 
   });
   await renderer.init();
   let quality = opts.quality ?? QUALITY.medium;
-  const pixelRatioFor = (q: Quality) => Math.min(globalThis.devicePixelRatio || 1, opts.maxPixelRatio ?? q.pixelRatio);
+  const dpr = opts.devicePixelRatio ?? (globalThis.devicePixelRatio || 1);
+  const pixelRatioFor = (q: Quality) => Math.min(dpr, opts.maxPixelRatio ?? q.pixelRatio);
   renderer.setPixelRatio(pixelRatioFor(quality));
 
   const camera = new PerspectiveCamera(BASE_FOV, 1, 0.1, 400);
@@ -289,7 +292,11 @@ export async function createDemo(canvas: HTMLCanvasElement, opts: DemoOptions = 
     adapter.renderLayers(all);
   };
 
-  applySize(canvas.clientWidth || canvas.width || 1, canvas.clientHeight || canvas.height || 1);
+  const cw = 'clientWidth' in canvas ? canvas.clientWidth : 0;
+  const ch = 'clientHeight' in canvas ? canvas.clientHeight : 0;
+  cssW = cw || canvas.width || 1;
+  cssH = ch || canvas.height || 1;
+  applySize(cssW, cssH);
   orbit(0);
   updateWorld(0, camera);
   // Build pipelines up front so the first scheduled frames are not compile stalls.

@@ -21,9 +21,9 @@ body { display: flex; flex-direction: column; }
 .app-head .mode { margin: 0; font-size: 14px; white-space: nowrap; }
 .app-head .mode + .mode { margin-top: 2px; }
 #stats { font-variant-numeric: tabular-nums; }
-#quality a { color: var(--muted); text-decoration: none; margin-left: 8px; }
-#quality a:hover { color: var(--ink); }
-#quality a[aria-current] { color: var(--ink); border-bottom: 1px solid var(--accent); }
+#quality a, #thread a { color: var(--muted); text-decoration: none; margin-left: 8px; }
+#quality a:hover, #thread a:hover { color: var(--ink); }
+#quality a[aria-current], #thread a[aria-current] { color: var(--ink); border-bottom: 1px solid var(--accent); }
 .bench { border-collapse: collapse; margin: 12px 0; font-size: 14px; font-variant-numeric: tabular-nums; }
 .bench th, .bench td { text-align: right; padding: 4px 10px; border-bottom: 1px solid var(--line); }
 .bench th:first-child, .bench td:first-child { text-align: left; }
@@ -47,7 +47,7 @@ body { display: flex; flex-direction: column; }
   .stage { height: 52vh; }
   .stage-note { padding: 20px; }
   .app-head .status { text-align: left; }
-  #quality a:first-of-type { margin-left: 4px; }
+  #quality a:first-of-type, #thread a:first-of-type { margin-left: 4px; }
   .panel { border-left: 0; border-top: 1px solid var(--line); }
 }
 .stage-note.corner { inset: auto; left: 16px; top: 16px; padding: 10px 14px; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; }

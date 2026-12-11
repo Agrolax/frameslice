@@ -35,7 +35,22 @@ says which one is in use and how jobs are timed (GPU timer queries when the brow
 has them, the wall clock otherwise). The page always starts on a simulated GPU, so
 the dashboard works at once, and switches to the island when the first real frame
 comes back. If neither API can start the scene, it stays on the simulation and shows
-the browser's error message. `?webgl` forces WebGL 2 and `?sim` skips the GPU.
+the browser's error message.
+
+Page options, which can be combined (for example `?worker=1&bench`):
+
+| Address | What it does |
+| --- | --- |
+| `?quality=low`, `medium`, `high` | Fixes the quality tier. Without it, desktops start on medium, phones on low, and the page drops a tier when it runs under 50 fps. |
+| `?worker=1` | Runs the scene, the scheduler and the frame loop in a Web Worker on an OffscreenCanvas. The page keeps only the dashboard. `?worker=0` (the default) runs everything on the main thread. |
+| `?mode=baseline` | No scheduler: every job renders every frame. For comparison. |
+| `?bench` | Measures the baseline and the scheduler at pressure ×1, ×2 and ×3 (about 35 seconds) and shows a table. |
+| `?webgl` | Skips WebGPU and uses WebGL 2. |
+| `?sim` | Skips the GPU and runs the simulation only. |
+
+The header shows frames per second, the slowest frames, time per frame on the main
+thread (and on the worker thread with `?worker=1`), and GPU time when the browser
+has timer queries.
 
 Live copy: https://frameslice.vercel.app
 

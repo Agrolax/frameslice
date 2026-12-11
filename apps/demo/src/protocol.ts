@@ -1,0 +1,46 @@
+/** Messages between the page (main.ts) and the scene worker (worker.ts). */
+import type { FrameRecord, Metrics, PCB, TransitionEvent } from '@frameslice/core';
+import type { BenchRow, LoopMode, Stats } from './live';
+import type { QualityName } from './scene/quality';
+
+export type ToWorker =
+  | {
+      type: 'init';
+      canvas: OffscreenCanvas;
+      width: number;
+      height: number;
+      devicePixelRatio: number;
+      quality: QualityName;
+      autoQuality: boolean;
+      forceWebGL: boolean;
+      mode: LoopMode;
+      bench: boolean;
+    }
+  | { type: 'resize'; width: number; height: number }
+  | { type: 'pressure'; x: number }
+  | { type: 'budget'; ms: number }
+  | { type: 'policy'; name: string }
+  | { type: 'resetStats' };
+
+/** A PCB without its handle (the handle holds GPU objects and cannot be copied). */
+export type PcbData = Omit<PCB, 'handle'> & { handle: null };
+
+export interface Snapshot {
+  type: 'snapshot';
+  jobs: PcbData[];
+  /** The newest records, enough for the Gantt chart. Older ones stay in the worker. */
+  trace: FrameRecord[];
+  transitions: TransitionEvent[];
+  metrics: Metrics;
+  budgetMs: number;
+  policyName: string;
+  stats: Stats;
+  quality: QualityName;
+  qualityLowered: boolean;
+}
+
+export type FromWorker =
+  | { type: 'ready'; backend: string; hasTimestamps: boolean }
+  | Snapshot
+  | { type: 'bench'; rows: BenchRow[]; backend: string; quality: QualityName }
+  | { type: 'error'; message: string; stage: 'start' | 'running' };

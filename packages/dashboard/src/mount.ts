@@ -1,4 +1,10 @@
 import type { Policy, Scheduler } from '@frameslice/core';
+
+/**
+ * What the dashboard needs from a scheduler. A Scheduler fits; so does a
+ * mirror of one that runs in a Web Worker.
+ */
+export type SchedulerView = Pick<Scheduler, 'policy' | 'frameBudgetMs' | 'resetStats' | 'getJobs' | 'getTrace' | 'metrics' | 'on'>;
 import { drawGantt, ganttLayout } from './gantt';
 import {
   PCB_COLUMNS,
@@ -28,6 +34,8 @@ export interface MountOptions {
 }
 
 export interface DashboardHandle {
+  /** Main-thread time the dashboard spent redrawing, in ms per second, over the last 2 seconds. */
+  workMsPerSecond(): number;
   destroy(): void;
 }
 
@@ -45,7 +53,7 @@ export const GANTT_INTERVAL_MS = 66;
 
 type Cells = Record<PcbColumnKey, HTMLTableCellElement>;
 
-export function mount(container: HTMLElement, sched: Scheduler, opts: MountOptions = {}): DashboardHandle {
+export function mount(container: HTMLElement, sched: SchedulerView, opts: MountOptions = {}): DashboardHandle {
   const doc = container.ownerDocument;
   const maybeWin = doc.defaultView;
   if (!maybeWin) throw new Error('mount(): the container must belong to a document with a window');
@@ -338,9 +346,23 @@ export function mount(container: HTMLElement, sched: Scheduler, opts: MountOptio
   const caf: (id: number) => void =
     typeof win.cancelAnimationFrame === 'function' ? id => win.cancelAnimationFrame(id) : id => win.clearTimeout(id);
 
+  /** When each redraw finished and how long it took, for workMsPerSecond(). */
+  const work: { t: number; ms: number }[] = [];
+  function timed(f: () => void): void {
+    const t0 = now();
+    f();
+    const t1 = now();
+    work.push({ t: t1, ms: t1 - t0 });
+    while (work.length > 0 && work[0]!.t < t1 - 2000) work.shift();
+  }
+
   function drawNow(): void {
     rafId = null;
     lastDraw = now();
+    timed(drawGanttNow);
+  }
+
+  function drawGanttNow(): void {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const width = cssW || ganttWrap.clientWidth || 480;
@@ -412,7 +434,7 @@ export function mount(container: HTMLElement, sched: Scheduler, opts: MountOptio
   const timer = win.setInterval(() => {
     if (!domDirty) return;
     domDirty = false;
-    updateDom();
+    timed(updateDom);
   }, DOM_INTERVAL_MS);
   cleanups.push(() => win.clearInterval(timer));
 
@@ -422,6 +444,10 @@ export function mount(container: HTMLElement, sched: Scheduler, opts: MountOptio
 
   let destroyed = false;
   return {
+    workMsPerSecond(): number {
+      const t = now();
+      return work.filter(w => w.t >= t - 2000).reduce((a, w) => a + w.ms, 0) / 2;
+    },
     destroy(): void {
       if (destroyed) return;
       destroyed = true;
