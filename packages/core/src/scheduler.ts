@@ -61,6 +61,9 @@ export class Scheduler {
   private readonly pendingDeps = new Map<number, string[]>();
   private readonly trace: FrameRecord[] = [];
   private readonly completed: BatchResult[] = [];
+  /** Job ids of every batch still on the GPU, by frame. Kept apart from the
+   * trace so resetStats() or trace trimming can never strand jobs in SUBMITTED. */
+  private readonly pending = new Map<number, number[]>();
   private readonly inFlight = new Set<Promise<void>>();
   private graphDirty = false;
   private nextId = 0;
@@ -280,6 +283,7 @@ export class Scheduler {
   }
 
   private submit(batch: readonly PCB[], frame: number): void {
+    this.pending.set(frame, batch.map(j => j.id));
     const p: Promise<void> = this.adapter
       .runBatch(batch, frame)
       .then(result => {
@@ -299,12 +303,14 @@ export class Scheduler {
   private settle(now: number): void {
     while (this.completed.length > 0) {
       const result = this.completed.shift()!;
+      const ids = this.pending.get(result.frame) ?? [];
+      this.pending.delete(result.frame);
+      // The record may be gone if stats were reset while this batch ran.
       const record = this.trace.find(r => r.frame === result.frame);
-      if (!record) continue;
       const failed = Number.isNaN(result.totalMs);
-      record.actualMs = failed ? null : result.totalMs;
+      if (record) record.actualMs = failed ? null : result.totalMs;
 
-      const jobs = record.batch.map(id => this.byId.get(id)).filter((j): j is PCB => j !== undefined);
+      const jobs = ids.map(id => this.byId.get(id)).filter((j): j is PCB => j !== undefined);
       const predicted = jobs.reduce((a, j) => a + j.costEstMs, 0);
       for (const j of jobs) {
         if (!failed) {
@@ -317,11 +323,11 @@ export class Scheduler {
           j.served++;
         }
         if (j.state === 'SUBMITTED') {
-          this.move(j, 'COMPLETED', record.frame);
+          this.move(j, 'COMPLETED', result.frame);
           this.move(j, 'READY', now);
         }
       }
-      this.events.emit('settled', record);
+      if (record) this.events.emit('settled', record);
     }
   }
 

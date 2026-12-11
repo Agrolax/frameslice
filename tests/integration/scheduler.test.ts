@@ -161,3 +161,25 @@ describe('trace cap and resetStats', () => {
     expect(sched.getJob('a')!.served).toBe(0);
   });
 });
+
+describe('switching policy mid-run (dashboard does this)', () => {
+  it('jobs in flight when stats are reset return to READY and keep running', async () => {
+    const adapter = new FakeAdapter({ seed: 3 });
+    const sched = new Scheduler({ policy: new PriorityAging(), adapter, frameBudgetMs: 16 });
+    for (const name of ['a', 'b', 'c']) sched.register({ name, costHintMs: 2, handle: { meanMs: 2 } });
+    sched.tick();
+    sched.tick(); // two batches on the "GPU"
+    sched.policy = new SJF();
+    sched.resetStats(); // clears the trace while those batches are in flight
+    await sched.idle();
+    for (let i = 0; i < 5; i++) {
+      sched.tick();
+      await sched.idle();
+    }
+    sched.settleNow();
+    for (const j of sched.getJobs()) {
+      expect(j.state).toBe('READY');
+      expect(j.served).toBeGreaterThanOrEqual(5);
+    }
+  });
+});
