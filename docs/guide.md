@@ -32,6 +32,13 @@ The core never imports Three.js. It only knows the `Adapter` interface in
 (`adapter-three`) and on the seeded fake (`adapter-fake`) used by tests and the
 benchmark.
 
+`ThreeAdapter` times each job with GPU timer queries when it can: WebGPU's
+`timestamp-query` feature, or `EXT_disjoint_timer_query_webgl2` on WebGL 2. When
+neither is there it falls back to the wall clock around the batch, waiting for the
+GPU to finish with `queue.onSubmittedWorkDone()` on WebGPU or a fence (`fenceSync`)
+on WebGL 2. The scheduler then splits that time across the jobs in proportion to
+their cost estimates (`settle` in `scheduler.ts`).
+
 ## 2. OS concepts mapped to code
 
 | OS concept | Where | What to look at |
@@ -79,8 +86,9 @@ All in `apps/demo/src/scene/`.
 job list. `apps/demo/src/main.ts` starts a scheduler on the fake adapter first
 (`startSimulated()`), so the dashboard is never empty. `tryLive()` then builds the
 scene, runs the live scheduler until one batch has come back from the GPU, and only
-then swaps the dashboard over. Each start-up step has a timeout, and WebGPU errors
-are caught, so a browser that hangs or fails stays on the simulation and shows the
+then swaps the dashboard over. It asks for a WebGPU adapter first and passes
+`forceWebGL: true` to `createDemo()` when there is none, so the same scene runs on
+three's WebGL 2 backend. Each start-up step has a timeout, and GPU errors are caught, so a browser that hangs or fails stays on the simulation and shows the
 error text under the heading.
 
 What to expect when the budget is tight (see `bench/results/summary.md`):
@@ -137,8 +145,9 @@ in Vercel (no settings to change), or run `npx vercel` and then `npx vercel --pr
 from the repo root. The site is static: there is no server code and there are no
 environment variables.
 
-Browsers without WebGPU see a short note in place of the island, and the dashboard
-keeps running on a simulated GPU (`startSimulated()` in `main.ts`).
+Browsers without WebGPU get the island on WebGL 2. Only a browser where neither
+works sees a short note in place of the island, and the dashboard keeps running on a
+simulated GPU (`startSimulated()` in `main.ts`).
 
 ## 7. Adding things
 

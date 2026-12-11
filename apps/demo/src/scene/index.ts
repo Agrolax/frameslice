@@ -40,6 +40,10 @@ export const STALE_FROM_FRAMES = 2;
 export const STALE_FULL_FRAMES = 90;
 
 export interface DemoOptions {
+  /** Use three's WebGL 2 backend even if WebGPU is there. The same TSL
+   * shaders compile to GLSL, so the scene looks the same. Default false: three
+   * tries WebGPU first and falls back to WebGL 2 by itself. */
+  forceWebGL?: boolean;
   /** Cap on devicePixelRatio for the canvas and every layer target. Default 1
    * (six MSAA targets add up fast on integrated GPUs). */
   maxPixelRatio?: number;
@@ -98,7 +102,14 @@ function staleAmount(frames: number): number {
  * with `staleness` they also fade towards grey the longer they wait.
  */
 export async function createDemo(canvas: HTMLCanvasElement, opts: DemoOptions = {}): Promise<Demo> {
-  const renderer = new WebGPURenderer({ canvas, antialias: false, alpha: false, trackTimestamp: true });
+  const renderer = new WebGPURenderer({
+    canvas,
+    antialias: false,
+    alpha: false,
+    trackTimestamp: true,
+    forceWebGL: opts.forceWebGL ?? false,
+    powerPreference: 'high-performance',
+  });
   await renderer.init();
   const maxPixelRatio = opts.maxPixelRatio ?? 1;
   renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, maxPixelRatio));

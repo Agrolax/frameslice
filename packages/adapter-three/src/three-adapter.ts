@@ -48,9 +48,25 @@ interface TimestampPoolLike {
 interface GPUQueueLike {
   onSubmittedWorkDone(): Promise<void>;
 }
+/** The parts of WebGL2RenderingContext used for fences (WebGL backend only). */
+interface GLLike {
+  readonly SYNC_GPU_COMMANDS_COMPLETE: number;
+  readonly ALREADY_SIGNALED: number;
+  readonly CONDITION_SATISFIED: number;
+  readonly WAIT_FAILED: number;
+  fenceSync(condition: number, flags: number): unknown;
+  clientWaitSync(sync: unknown, flags: number, timeout: number): number;
+  deleteSync(sync: unknown): void;
+  flush(): void;
+}
 interface BackendLike {
   trackTimestamp?: boolean;
+  /** True when the device or context can time passes (WebGPU timestamp-query or EXT_disjoint_timer_query_webgl2). */
+  hasTimestamp?: boolean;
+  isWebGPUBackend?: boolean;
+  isWebGLBackend?: boolean;
   device?: { queue: GPUQueueLike } | null;
+  gl?: GLLike | null;
   timestampQueryPool?: Record<string, TimestampPoolLike | null | undefined>;
 }
 
@@ -80,6 +96,32 @@ function ordered(batch: readonly PCB[]): readonly PCB[] {
   if (keyed.every(k => k.o === 0)) return batch;
   keyed.sort((a, b) => (a.o === b.o ? a.i - b.i : a.o < b.o ? -1 : 1));
   return keyed.map(k => k.job);
+}
+
+/**
+ * WebGL has no onSubmittedWorkDone(): insert a fence and poll it without
+ * blocking the main thread. Polling every ~1 ms makes wall-clock times a
+ * little coarser than on WebGPU.
+ */
+function glFence(gl: GLLike): Promise<void> {
+  const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (!sync) return Promise.resolve();
+  gl.flush();
+  return new Promise(resolve => {
+    const started = globalThis.performance.now();
+    const poll = () => {
+      const r = gl.clientWaitSync(sync, 0, 0);
+      const done = r === gl.ALREADY_SIGNALED || r === gl.CONDITION_SATISFIED || r === gl.WAIT_FAILED;
+      // Give up after 2 s so a lost context cannot stall the scheduler forever.
+      if (done || globalThis.performance.now() - started > 2000) {
+        gl.deleteSync(sync);
+        resolve();
+      } else {
+        setTimeout(poll, 1);
+      }
+    };
+    poll();
+  });
 }
 
 /** True when the browser exposes WebGPU and hands out an adapter. */
@@ -136,7 +178,12 @@ export class ThreeAdapter implements Adapter {
 
   /** Whether batches are timed with GPU timestamp queries. Valid after renderer.init(). */
   get hasTimestamps(): boolean {
-    return this.backend.trackTimestamp === true;
+    return this.backend.trackTimestamp === true && this.backend.hasTimestamp !== false;
+  }
+
+  /** Which graphics API the renderer ended up on. Valid after renderer.init(). */
+  get backendName(): 'WebGPU' | 'WebGL 2' {
+    return this.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL 2';
   }
 
   private get backend(): BackendLike {
@@ -168,7 +215,12 @@ export class ThreeAdapter implements Adapter {
   /** Resolves once the GPU has finished all work submitted so far. */
   async gpuIdle(): Promise<void> {
     const device = this.backend.device;
-    if (device) await device.queue.onSubmittedWorkDone();
+    if (device) {
+      await device.queue.onSubmittedWorkDone();
+      return;
+    }
+    const gl = this.backend.gl;
+    if (gl) await glFence(gl);
   }
 
   async runBatch(batch: readonly PCB[], frame: number): Promise<BatchResult> {

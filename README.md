@@ -28,11 +28,14 @@ npm run dev         # demo at http://localhost:5173
 npm run build       # static site in apps/demo/dist
 ```
 
-Node 20 or later. The demo needs a browser with WebGPU (recent Chrome or Edge on
-desktop, or Safari 26 or later). The page always starts on a simulated GPU, so the
-dashboard works at once, and switches to the island when the first real frame comes
-back from the GPU. If WebGPU is missing or the scene fails, it stays on the
-simulation and shows the browser's error message. `?sim` in the address skips WebGPU.
+Node 20 or later. The demo uses WebGPU where the browser offers it and falls back
+to WebGL 2 everywhere else, the same way Bruno Simon's folio-2025 does: one Three.js
+`WebGPURenderer` runs the same TSL shaders on either API. The line under the title
+says which one is in use and how jobs are timed (GPU timer queries when the browser
+has them, the wall clock otherwise). The page always starts on a simulated GPU, so
+the dashboard works at once, and switches to the island when the first real frame
+comes back. If neither API can start the scene, it stays on the simulation and shows
+the browser's error message. `?webgl` forces WebGL 2 and `?sim` skips the GPU.
 
 Live copy: https://frameslice.vercel.app
 

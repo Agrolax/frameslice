@@ -5,7 +5,8 @@
  *   dashboard (@frameslice/dashboard)   ->  shows PCBs, Gantt and metrics live
  *
  * The page starts on the fake adapter straight away, so the dashboard is never
- * empty. Then it tries WebGPU in the background. Only once a real batch has
+ * empty. Then it starts the 3D scene in the background, on WebGPU when the
+ * browser offers it and on WebGL 2 otherwise. Only once a real batch has
  * finished on the GPU does it switch the dashboard over to the live scene. If
  * anything on that path throws, hangs or reports a GPU error, the simulation
  * keeps running and the note under the scene says what went wrong.
@@ -16,7 +17,7 @@ import { mount, type DashboardHandle } from '@frameslice/dashboard';
 import { JOB_COLORS, JOB_COST_HINTS, JOB_NAMES, JOB_PRIORITIES } from './scene/plan';
 
 const BUDGET_MS = 16;
-/** How long each step of the WebGPU start-up may take before we give up on it. */
+/** How long each step of the scene start-up may take before we give up on it. */
 const ADAPTER_TIMEOUT_MS = 6000;
 const SCENE_TIMEOUT_MS = 20000;
 const FIRST_BATCH_TIMEOUT_MS = 6000;
@@ -112,8 +113,10 @@ function explainNoScene(reason: string, detail?: string): void {
   showNote(
     'No 3D view in this browser',
     `<p>${reason}</p>
-     <p>The scene needs WebGPU: recent Chrome or Edge on a desktop, or Safari 26.
-     On Linux, Chrome may need <code>chrome://flags/#enable-unsafe-webgpu</code>.</p>
+     <p>The scene runs on WebGPU where the browser offers it and on WebGL 2
+     everywhere else, so almost any browser from the last few years should show
+     it. If yours doesn't, check that hardware acceleration is on in the
+     browser's settings.</p>
      ${SIM_TEXT}`,
     detail,
   );
@@ -148,12 +151,17 @@ function sceneOptions() {
 
 async function tryLive(sim: Running): Promise<void> {
   const { isWebGPUAvailable } = await import('@frameslice/adapter-three');
-  if (!(await withTimeout(isWebGPUAvailable(), ADAPTER_TIMEOUT_MS, 'Asking for a GPU adapter'))) {
-    explainNoScene('This browser does not offer WebGPU, or it found no GPU to use.');
-    return;
-  }
+  // Like folio-2025 and three's own examples, one WebGPURenderer covers both
+  // APIs: WebGPU when the browser hands out an adapter, WebGL 2 otherwise.
+  // Asking first lets us pick WebGL 2 straight away instead of waiting for
+  // three to fail over, and ?webgl forces it for testing.
+  const webgpu =
+    !params.has('webgl') &&
+    (await withTimeout(isWebGPUAvailable(), ADAPTER_TIMEOUT_MS, 'Asking for a GPU adapter').catch(() => false));
 
   // Errors that escape the scene code (WebGPU validation errors arrive this way).
+  // On WebGL there is no device, so only these listeners and the scheduler's
+  // own 'error' event catch problems.
   let gpuError: string | null = null;
   const onError = (e: ErrorEvent) => (gpuError ??= e.message);
   const onRejection = (e: PromiseRejectionEvent) => (gpuError ??= message(e.reason));
@@ -164,7 +172,7 @@ async function tryLive(sim: Running): Promise<void> {
   let sched: Scheduler | null = null;
   canvas.hidden = false;
   const demo = await withTimeout(
-    createDemo(canvas, { ...sceneOptions(), staleness: name => (sched ? staleness(sched)(name) : 0) }),
+    createDemo(canvas, { ...sceneOptions(), forceWebGL: !webgpu, staleness: name => (sched ? staleness(sched)(name) : 0) }),
     SCENE_TIMEOUT_MS,
     'Setting up the 3D scene',
   );
@@ -201,7 +209,7 @@ async function tryLive(sim: Running): Promise<void> {
   sim.stop();
   note.hidden = true;
   const live = run(liveSched, x => demo.setPressure(x));
-  modeLine.textContent = demo.adapter.hasTimestamps ? 'WebGPU, timed with GPU timestamps' : 'WebGPU, timed with the wall clock';
+  modeLine.textContent = `${demo.adapter.backendName}, timed with ${demo.adapter.hasTimestamps ? 'GPU timer queries' : 'the wall clock'}`;
   Object.assign(globalThis, { frameslice: { sched: liveSched, demo } });
 
   // A GPU error after the switch: stop the scene and go back to the simulation.
@@ -218,7 +226,7 @@ async function tryLive(sim: Running): Promise<void> {
 async function main(): Promise<void> {
   const sim = startSimulated();
   if (params.has('sim')) {
-    explainNoScene('You opened the page with <code>?sim</code>, so it skips WebGPU.');
+    explainNoScene('You opened the page with <code>?sim</code>, so it skips the GPU.');
     return;
   }
   showNote('Loading the 3D view…', SIM_TEXT);
@@ -226,8 +234,8 @@ async function main(): Promise<void> {
   try {
     await tryLive(sim);
   } catch (err) {
-    console.error('[frameslice] WebGPU setup failed, staying on the simulation', err);
-    explainNoScene('WebGPU is there, but the scene could not start on this device.', message(err));
+    console.error('[frameslice] scene setup failed, staying on the simulation', err);
+    explainNoScene('Neither WebGPU nor WebGL 2 could start the scene on this device.', message(err));
   }
 }
 
