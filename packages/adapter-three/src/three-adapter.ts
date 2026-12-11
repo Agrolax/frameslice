@@ -14,13 +14,21 @@ export interface ThreeLayer {
   readonly weight?: number;
   /** Drawn after every other job in the same batch, whatever the batch order
    * says. Use it for a final composite that reads the other layers' targets
-   * this frame (the scheduler puts mandatory jobs first). Default false. */
+   * this frame (the scheduler puts mandatory jobs first). Same as order =
+   * Infinity. Default false. */
   readonly last?: boolean;
+  /** Encode order inside a batch: layers are drawn by ascending order, ties
+   * keep the batch (dependency) order. Use it for a layer that reads other
+   * layers' targets but should not depend on them, e.g. a post pass that
+   * should see this frame's pixels when they were rendered. Default 0. */
+  readonly order?: number;
   /** Optional pipeline precompile, awaited by warm-up code before the first frame. */
   compile?(renderer: WebGPURenderer): Promise<void>;
   /** Encode the layer's GPU work. Must clear the target on the first repeat
-   * and draw on top of it on the rest. Runs synchronously. */
-  render(renderer: WebGPURenderer, target: RenderTarget | null, timeSec: number, repeats: number): void;
+   * and draw on top of it on the rest. Runs synchronously. `pressure` is the
+   * adapter's current pressure, for layers that scale a cost knob (blade
+   * count, taps...) instead of, or as well as, repeating. */
+  render(renderer: WebGPURenderer, target: RenderTarget | null, timeSec: number, repeats: number, pressure: number): void;
 }
 
 export interface ThreeAdapterOptions {
@@ -60,13 +68,18 @@ class PassRecorder extends InspectorBase {
   }
 }
 
-/** Batch order, except layers marked `last` move to the end (stable). */
+/** Encode order of a layer, see ThreeLayer.order and ThreeLayer.last. */
+export function layerOrder(layer: ThreeLayer): number {
+  if (layer.last === true) return Number.POSITIVE_INFINITY;
+  return layer.order ?? 0;
+}
+
+/** Batch order, stably sorted by layer order (`last` layers at the end). */
 function ordered(batch: readonly PCB[]): readonly PCB[] {
-  if (!batch.some(j => (j.handle as ThreeLayer).last === true)) return batch;
-  return [
-    ...batch.filter(j => (j.handle as ThreeLayer).last !== true),
-    ...batch.filter(j => (j.handle as ThreeLayer).last === true),
-  ];
+  const keyed = batch.map((job, i) => ({ job, i, o: layerOrder(job.handle as ThreeLayer) }));
+  if (keyed.every(k => k.o === 0)) return batch;
+  keyed.sort((a, b) => (a.o === b.o ? a.i - b.i : a.o < b.o ? -1 : 1));
+  return keyed.map(k => k.job);
 }
 
 /** True when the browser exposes WebGPU and hands out an adapter. */
@@ -138,7 +151,7 @@ export class ThreeAdapter implements Adapter {
   /** Encodes the layers in the order given, outside the scheduler (warm-up, resize). */
   renderLayers(layers: readonly ThreeLayer[], timeSec = this.clock()): void {
     this.beforeBatch?.(timeSec, -1);
-    for (const layer of layers) layer.render(this.renderer, layer.target, timeSec, 1);
+    for (const layer of layers) layer.render(this.renderer, layer.target, timeSec, 1, this.pressureValue);
   }
 
   /** Precompiles every layer that supports it; errors are ignored (render compiles too). */
@@ -169,7 +182,7 @@ export class ThreeAdapter implements Adapter {
       for (const job of ordered(batch)) {
         const layer = job.handle as ThreeLayer;
         this.recorder.currentJob = job.id;
-        layer.render(this.renderer, layer.target, timeSec, this.repeatsFor(layer));
+        layer.render(this.renderer, layer.target, timeSec, this.repeatsFor(layer), this.pressureValue);
       }
     } finally {
       this.recorder.currentJob = null;

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Frameslice: a cooperative GPU job scheduler</title>
+    <meta name="description" content="CSE 323 project: an OS-style scheduler for WebGPU render jobs, with a live dashboard." />
+    <link rel="stylesheet" href="/src/app.css" />
+  </head>
+  <body>
+    <header class="app-head">
+      <h1>Frameslice</h1>
+      <p>Every frame, six render jobs compete for a GPU time budget. Starved jobs freeze and turn grey.</p>
+      <span id="mode" class="mode"></span>
+    </header>
+    <main class="app-main">
+      <section class="stage">
+        <canvas id="scene" aria-label="Sunny island scene rendered by scheduled GPU jobs"></canvas>
+        <div id="fallback" class="fallback" hidden></div>
+      </section>
+      <aside id="dashboard" class="panel"></aside>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

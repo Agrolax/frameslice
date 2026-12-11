@@ -1,84 +1,165 @@
-import { BufferGeometry, IcosahedronGeometry, Mesh, MeshBasicNodeMaterial, Scene, type Texture } from 'three/webgpu';
-import { mix, screenUV, texture } from 'three/tsl';
-import { PALETTE, col, flatNormal, haze, jitter, mergeColored, rng, toon, type Part } from './shared';
+import { DoubleSide, InstancedBufferAttribute, InstancedMesh, MeshBasicNodeMaterial, PlaneGeometry, Scene } from 'three/webgpu';
+import {
+  cos,
+  dot,
+  float,
+  instancedBufferAttribute,
+  max,
+  mix,
+  positionGeometry,
+  sin,
+  smoothstep,
+  sqrt,
+  uv,
+  varying,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl';
+import { createOccluders, type IslandGeometry } from './base';
+import { PALETTE, col, knobFactor, rng, sunDir } from './shared';
+import { camBack, camRight, camUp, sceneTime } from './world';
 
-interface Cloud {
-  mesh: Mesh;
-  x0: number;
-  y0: number;
-  z: number;
+/** Puffs per cloud at pressure 1. */
+export const CLOUDS_BASE_PUFFS = 18;
+const MAX_PUFFS = 72;
+
+interface CloudSpec {
+  radius: number;
+  angle: number;
+  y: number;
   speed: number;
-  phase: number;
+  scale: number;
 }
 
-/** How far clouds drift before wrapping around, in world units on each side. */
-const SPAN = 52;
-
-/** A puffy cloud: a few faceted balls with a flattened bottom. */
-function cloudGeometry(rand: () => number): BufferGeometry {
-  const parts: Part[] = [];
-  const puffs = 4 + Math.floor(rand() * 3);
-  const length = 1.6 + rand() * 1.4;
-  for (let i = 0; i < puffs; i++) {
-    const t = puffs === 1 ? 0.5 : i / (puffs - 1);
-    const middle = 1 - Math.abs(t - 0.5) * 2;
-    const s = 0.55 + middle * 0.55 + rand() * 0.25;
-    const g = jitter(new IcosahedronGeometry(s, 1), rand, s * 0.12);
-    g.translate((t - 0.5) * length * 2, s * 0.35 + middle * 0.25, (rand() - 0.5) * 0.7);
-    const pos = g.getAttribute('position');
-    for (let v = 0; v < pos.count; v++) pos.setY(v, Math.max(pos.getY(v), 0));
-    parts.push({ geometry: g, color: PALETTE.cloud });
+function cloudSpecs(): CloudSpec[] {
+  const rand = rng(99);
+  const out: CloudSpec[] = [];
+  // A ring of clouds drifting under the floating island...
+  for (let i = 0; i < 8; i++) {
+    out.push({
+      radius: 5.2 + rand() * 3.8,
+      angle: (i / 8) * Math.PI * 2 + rand() * 0.4,
+      y: -2.7 + rand() * 1.5,
+      speed: 0.025 + rand() * 0.02,
+      scale: 1.0 + rand() * 0.5,
+    });
   }
-  return mergeColored(parts);
+  // ...and big slow ones far out, beyond the camera orbit.
+  for (let i = 0; i < 6; i++) {
+    out.push({
+      radius: 22 + rand() * 8,
+      angle: (i / 6) * Math.PI * 2 + rand() * 0.6,
+      y: 0.5 + rand() * 4.5,
+      speed: -(0.01 + rand() * 0.008),
+      scale: 2.4 + rand() * 1.2,
+    });
+  }
+  return out;
 }
 
 /**
- * Drifting toon clouds. They read the sky layer's target (screen-space) to
- * pick up a hint of its color: that is why the job depends on 'sky'.
+ * Soft toy clouds made of layered puffs: camera-facing discs with a fake
+ * sphere normal, lit from the sun, blended premultiplied. Puff k of every
+ * cloud is drawn before puff k+1, and early puffs are the big body ones, so
+ * the knob (puffs per cloud) goes from a few blobs to a fluffy cloud.
  */
-export function createClouds(skyTexture: Texture, count = 7) {
+export function createClouds(geo: IslandGeometry, basePuffs = CLOUDS_BASE_PUFFS) {
   const scene = new Scene();
-  const rand = rng(99);
+  const rand = rng(123);
+  const specs = cloudSpecs();
+  const n = specs.length;
+  const maxInstances = n * MAX_PUFFS;
 
-  const sky = texture(skyTexture, screenUV).rgb;
-  const shaded = toon(col(PALETTE.cloud), col(PALETTE.cloudShadow), flatNormal());
-  const material = new MeshBasicNodeMaterial();
-  material.colorNode = haze(mix(shaded, sky, 0.2), 30, 62);
-
-  const clouds: Cloud[] = [];
-  for (let i = 0; i < count; i++) {
-    const geometry = cloudGeometry(rand);
-    const mesh = new Mesh(geometry, material);
-    const s = 1.1 + rand() * 0.8;
-    mesh.scale.set(s, s * 0.9, s);
-    mesh.rotation.y = (rand() - 0.5) * 0.6;
-    scene.add(mesh);
-    // Lanes run along x and stay outside the camera orbit (radius ~17), so a
-    // cloud never drifts through the lens. Low enough to sit in view.
-    const side = i % 2 === 0 ? 1 : -1;
-    clouds.push({
-      mesh,
-      x0: (i / count) * SPAN * 2 - SPAN + rand() * 6,
-      y0: 3.4 + rand() * 3.2,
-      z: side * (24 + rand() * 12),
-      speed: 0.35 + rand() * 0.35,
-      phase: rand() * Math.PI * 2,
-    });
+  // a: orbit radius, start angle, height, angular speed. b: puff offset xyz, puff radius.
+  const a = new Float32Array(maxInstances * 4);
+  const b = new Float32Array(maxInstances * 4);
+  for (let k = 0; k < MAX_PUFFS; k++) {
+    for (let c = 0; c < n; c++) {
+      const s = specs[c]!;
+      const i = k * n + c;
+      a.set([s.radius, s.angle, s.y, s.speed], i * 4);
+      let ox: number;
+      let oy: number;
+      let oz: number;
+      let r: number;
+      if (k < 5) {
+        // Body: a row of big puffs along the cloud.
+        const f = k / 4 - 0.5;
+        ox = f * 2.4;
+        oy = (1 - Math.abs(f) * 2) * 0.25;
+        oz = (rand() - 0.5) * 0.4;
+        r = 0.75 + (1 - Math.abs(f) * 2) * 0.35;
+      } else {
+        // Detail: smaller puffs, mostly on top, getting smaller as k grows.
+        const ang = rand() * Math.PI * 2;
+        const along = (rand() - 0.5) * 2.6;
+        ox = along;
+        oy = Math.abs(Math.sin(ang)) * 0.55 * (1 - Math.abs(along) / 1.6) + (rand() - 0.3) * 0.2;
+        oz = Math.cos(ang) * 0.45;
+        r = (0.28 + rand() * 0.35) * (1 - (k / MAX_PUFFS) * 0.45);
+      }
+      b.set([ox * s.scale, oy * s.scale, oz * s.scale, r * s.scale], i * 4);
+    }
   }
+  const iA = instancedBufferAttribute<'vec4'>(new InstancedBufferAttribute(a, 4), 'vec4');
+  const iB = instancedBufferAttribute<'vec4'>(new InstancedBufferAttribute(b, 4), 'vec4');
+
+  const ang = iA.y.add(sceneTime.mul(iA.w));
+  const ca = cos(ang);
+  const sa = sin(ang);
+  // Cloud centre on its orbit; puffs are laid out along the orbit tangent.
+  const centre = vec3(ca.mul(iA.x), iA.z.add(sin(sceneTime.mul(0.3).add(iA.y.mul(3))).mul(0.12)), sa.mul(iA.x));
+  const tangent = vec3(sa.negate(), 0, ca);
+  const outward = vec3(ca, 0, sa);
+  const puff = centre.add(tangent.mul(iB.x)).add(vec3(0, iB.y, 0)).add(outward.mul(iB.z));
+  const corner = vec2(positionGeometry.x, positionGeometry.y).mul(2);
+  const radius = iB.w;
+
+  const material = new MeshBasicNodeMaterial({
+    side: DoubleSide,
+    transparent: true,
+    premultipliedAlpha: true,
+    depthWrite: false,
+  });
+  material.positionNode = puff.add(camRight.mul(corner.x).add(camUp.mul(corner.y)).mul(radius));
+
+  // Fake sphere normal from the disc uv, in world space through the camera basis.
+  const q = uv().sub(0.5).mul(2);
+  const r2 = dot(q, q);
+  const nz = sqrt(max(float(1).sub(r2), 0));
+  const nWorld = camRight.mul(q.x).add(camUp.mul(q.y)).add(camBack.mul(nz));
+  const ndl = dot(nWorld, sunDir);
+  const light = smoothstep(-0.35, 0.1, ndl).mul(0.65).add(smoothstep(0.35, 0.55, ndl).mul(0.35));
+  // Lower puffs sit in their own shade.
+  const low = varying(float(1).sub(smoothstep(-0.25, 0.35, iB.y.div(max(radius, 0.01)))));
+  const c = mix(col(PALETTE.cloudShade), col(PALETTE.cloudLit), light.mul(float(1).sub(low.mul(0.35))));
+  const alpha = float(1).sub(smoothstep(0.55, 1.0, r2)).mul(0.96);
+  material.colorNode = vec4(c, alpha);
+
+  const geometry = new PlaneGeometry(1, 1);
+  const mesh = new InstancedMesh(geometry, material, maxInstances);
+  mesh.frustumCulled = false;
+  scene.add(createOccluders(geo, ['body', 'trunks', 'ball']), mesh);
+
+  const setPuffs = (p: number) => {
+    const puffs = Math.max(3, Math.min(MAX_PUFFS, Math.round(p)));
+    mesh.count = puffs * n;
+  };
+  setPuffs(basePuffs);
 
   return {
     scene,
-    update(t: number) {
-      for (const c of clouds) {
-        const x = ((((c.x0 + t * c.speed + SPAN) % (2 * SPAN)) + 2 * SPAN) % (2 * SPAN)) - SPAN;
-        c.mesh.position.set(x, c.y0 + Math.sin(t * 0.45 + c.phase) * 0.18, c.z);
-        const breathe = 1 + Math.sin(t * 0.8 + c.phase) * 0.025;
-        c.mesh.scale.y = c.mesh.scale.x * 0.9 * breathe;
-      }
+    get puffs() {
+      return mesh.count / n;
+    },
+    knob(pressure: number) {
+      setPuffs(basePuffs * knobFactor(pressure));
     },
     dispose() {
-      for (const c of clouds) c.mesh.geometry.dispose();
+      geometry.dispose();
       material.dispose();
+      mesh.dispose();
     },
   };
 }

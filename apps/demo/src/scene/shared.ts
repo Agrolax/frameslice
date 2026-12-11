@@ -1,55 +1,53 @@
 import { BufferGeometry, Color, Float32BufferAttribute, Vector3, type Node } from 'three/webgpu';
-import {
-  Fn,
-  cameraPosition,
-  cross,
-  dot,
-  length,
-  mix,
-  normalize,
-  positionWorld,
-  select,
-  smoothstep,
-  uniform,
-  vec3,
-} from 'three/tsl';
+import { Fn, cameraPosition, cross, dot, mix, normalize, positionWorld, select, smoothstep, uniform, vec3 } from 'three/tsl';
 
-/** Soft, warm pastel palette (linear values are derived by Color). */
+/** Golden-hour toy palette (sRGB hex; linear values are derived by Color). */
 export const PALETTE = {
-  zenith: 0x9fd4f2,
-  horizon: 0xffe6cf,
-  sunGlow: 0xfff1c9,
-  seaShallow: 0x86e3d3,
-  seaDeep: 0x63bfe3,
-  seaShadow: 0x4f9fcf,
+  skyTop: 0xf6dcc2,
+  skyMid: 0xfff3e0,
+  skyLow: 0xfde6cc,
+  sunGlow: 0xffd59a,
+  ground: 0x8fae74,
+  groundShade: 0x6f8a68,
+  cliff: 0xe2ad84,
+  cliffShade: 0xb98274,
+  cliffDeep: 0x9f7a80,
+  sand: 0xf6dfb4,
+  sandShade: 0xdcb593,
+  rock: 0xd4c4d6,
+  rockShade: 0xa596b4,
+  trunk: 0xb5835f,
+  trunkShade: 0x8a6461,
+  bladeBase: 0x6c8d5c,
+  bladeMid: 0x9fbb85,
+  bladeTip: 0xdcd89c,
+  bladePressed: 0xe8dfaa,
+  shadowTint: 0x8f86a6,
+  lagoonDeep: 0x1fa6b0,
+  lagoonMid: 0x3fd0c6,
+  lagoonShallow: 0x9ff1df,
   foam: 0xfffaf0,
-  sand: 0xf7deae,
-  sandShadow: 0xe0b98c,
-  grassTop: 0xa9da86,
-  grassShadow: 0x7cb979,
-  cliff: 0xf0c48f,
-  cliffShadow: 0xcf9878,
-  rock: 0xcfc6e2,
-  rockShadow: 0xa79cc4,
-  trunk: 0xc0906f,
-  canopyA: 0xffa38f,
-  canopyB: 0xffc78a,
-  canopyC: 0x9fe0b5,
-  canopyShadow: 0xd77f86,
-  tower: 0xfffbf4,
-  towerStripe: 0xff8f8f,
-  lamp: 0xffe27a,
-  bladeBase: 0x6fb872,
-  bladeTip: 0xdcf29a,
-  cloud: 0xffffff,
-  cloudShadow: 0xd5dbf6,
-  background: 0xfff6ec,
+  ballRed: 0xff7b6b,
+  ballCream: 0xfff6e6,
+  ballTeal: 0x4cc3bb,
+  ballYellow: 0xffcf5c,
+  cloudLit: 0xfffaf3,
+  cloudShade: 0xf1c8b4,
+  pollen: 0xfff1b8,
 } as const;
 
-/** Direction towards the sun, world space. */
-export const SUN_DIR = new Vector3(0.5, 0.8, 0.35).normalize();
+/** Direction towards the low golden-hour sun, world space. */
+export const SUN_DIR = new Vector3(0.72, 0.42, 0.55).normalize();
 
 export const sunDir = uniform(SUN_DIR);
+
+/** Cost knobs are linear in pressure within this range; above it the adapter repeats draws. */
+export const KNOB_MAX_PRESSURE = 4;
+
+/** Knob multiplier for a pressure value: pressure 1 = the normal look. */
+export function knobFactor(pressure: number): number {
+  return Math.min(KNOB_MAX_PRESSURE, Math.max(0.25, Number.isFinite(pressure) ? pressure : 1));
+}
 
 /** Faceted world normal from screen-space derivatives, flipped towards the camera. */
 export const flatNormal = Fn(() => {
@@ -69,12 +67,6 @@ export function toon(base: V3, shade: V3, n: V3): V3 {
   const ndl = dot(n, sunDir);
   const band = smoothstep(-0.05, 0.05, ndl).mul(0.6).add(smoothstep(0.55, 0.62, ndl).mul(0.4));
   return mix(shade, base, band);
-}
-
-/** Fades a color into the horizon haze with distance from the island. */
-export function haze(c: V3, near: number, far: number): V3 {
-  const d = length(positionWorld.xz);
-  return mix(c, col(PALETTE.horizon), smoothstep(near, far, d));
 }
 
 /** A linear-space color constant from an sRGB hex. */

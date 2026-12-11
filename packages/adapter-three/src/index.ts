@@ -1,2 +1,2 @@
-export { ThreeAdapter, isWebGPUAvailable, type ThreeAdapterOptions, type ThreeLayer } from './three-adapter';
-export { SceneLayer, type SceneLayerOptions } from './scene-layer';
+export { ThreeAdapter, isWebGPUAvailable, layerOrder, type ThreeAdapterOptions, type ThreeLayer } from './three-adapter';
+export { SceneLayer, renderPass, type SceneLayerOptions } from './scene-layer';

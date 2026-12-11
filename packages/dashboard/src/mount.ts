@@ -83,6 +83,7 @@ export function mount(container: HTMLElement, sched: Scheduler, opts: MountOptio
       const make = policies[key];
       if (!make) return;
       sched.policy = make();
+      sched.resetStats(); // metrics now describe the new policy only
       seenPolicy = sched.policy;
       activePolicy = key;
       syncPolicyButtons();
@@ -310,7 +311,7 @@ export function mount(container: HTMLElement, sched: Scheduler, opts: MountOptio
       if (c.key === 'name') {
         td.classList.add('fs-name');
         const dot = el('span', 'fs-dot');
-        dot.style.background = jobColor(id);
+        dot.style.background = sched.getJobs().find(j => j.id === id)?.color ?? jobColor(id);
         td.append(dot, name, mand);
       } else if (c.key === 'state') {
         td.append(el('span', 'fs-chip'));

@@ -1,0 +1,144 @@
+# Frameslice guide: where everything is
+
+This is the map of the codebase. For every OS idea in the course, it lists the
+file and the function that implements it, and how to see it in the demo. The last
+sections cover running, testing, benchmarking and deploying.
+
+## 1. The big picture
+
+```
+ requestAnimationFrame (apps/demo/src/main.ts)
+        │  once per display frame
+        ▼
+ Scheduler.tick()          packages/core/src/scheduler.ts
+   1. settle finished batches  → measure, update cost estimates (EMA)
+   2. admit NEW/BLOCKED jobs   → READY
+   3. defer if 2 batches are still on the GPU
+   4. pickBatch()              → policy.pick() until the budget is used
+   5. topoSort the batch       → dependencies first
+   6. adapter.runBatch(batch)  → GPU work, returns a Promise
+        │
+        ▼
+ ThreeAdapter.runBatch()   packages/adapter-three/src/three-adapter.ts
+   renders each picked job into its own render target, times it
+        │
+        ▼
+ composite job (always runs) apps/demo/src/scene/composite.ts
+   stacks every job's target on screen; stale ones fade to grey
+```
+
+The core never imports Three.js. It only knows the `Adapter` interface in
+`packages/core/src/types.ts`, so the same scheduler runs on the real GPU
+(`adapter-three`) and on the seeded fake (`adapter-fake`) used by tests and the
+benchmark.
+
+## 2. OS concepts mapped to code
+
+| OS concept | Where | What to look at |
+| --- | --- | --- |
+| Process | `packages/core/src/types.ts` | `JobSpec` is what you register; each one becomes a process |
+| Process control block | `packages/core/src/types.ts` (`PCB`), `pcb.ts` (`createPCB`) | id, state, base and effective priority, estimated burst, wait, served, last run |
+| Process states and transitions | `packages/core/src/pcb.ts` | `TRANSITIONS` table and `transition()`; an illegal move throws `IllegalTransitionError` |
+| Admission (new → ready) | `scheduler.ts`, `admit()` | NEW jobs and BLOCKED jobs whose dependencies are met become READY |
+| Dispatcher | `scheduler.ts`, `tick()` and `submit()` | moves the chosen jobs to SUBMITTED and hands them to the adapter |
+| Cooperative scheduling, no preemption | `scheduler.ts`, `tick()` | decisions happen only between frames; a submitted batch always runs to the end |
+| CPU burst → GPU burst | `scheduler.ts`, `settle()` | measured time per job (or the batch time split by estimates) |
+| Burst prediction | `packages/core/src/estimator.ts` | `ema()`: exponential average, alpha 0.3, the textbook τ(n+1) = α·t(n) + (1-α)·τ(n) |
+| Time quantum / frame budget | `scheduler.ts`, `pickBatch()` | jobs are picked until `frameBudgetMs` would be exceeded |
+| FCFS | `policies/fcfs.ts` | oldest `readySince` first; `blocksOnMiss = true` so a job that doesn't fit stops the batch (convoy effect) |
+| SJF | `policies/sjf.ts` | smallest estimated burst first; long jobs can starve |
+| Round Robin | `policies/round-robin.ts` | each frame starts at the first job that missed its turn last frame |
+| Priority | `policies/priority-aging.ts` with `k: 0` | highest priority first; low ones starve under pressure |
+| Aging | `policies/priority-aging.ts` | effective = base + k × frames waited; `onFrameEnd()` updates it |
+| Starvation | `PCB.waitFrames`, `maxWaitFrames` | shown as wait and max wait in the dashboard, and as grey frozen layers in the scene |
+| Precedence / dependencies | `packages/core/src/eligibility.ts` | `depsSatisfied()`, `topoSort()` (Kahn's algorithm), `assertAcyclic()` |
+| Blocked state | `scheduler.ts`, `tick()` | a READY job whose dependencies haven't produced output yet goes BLOCKED |
+| System processes | `JobSpec.mandatory` | the composite always runs and is never scheduled |
+| Limited concurrency | `SchedulerOptions.maxInFlight` (2) | a frame is deferred when two batches are still on the GPU |
+| Context-switch overhead | `FrameRecord.overheadMs` | time the scheduler itself spent deciding |
+| Performance metrics | `packages/core/src/metrics.ts` | miss %, deferred %, fairness index, max wait, mean overhead |
+| Process termination | `scheduler.ts`, `terminate()` | moves a job to TERMINATED |
+
+## 3. The demo scene
+
+All in `apps/demo/src/scene/`.
+
+| File | Job | Cost knob (scaled by the pressure slider) |
+| --- | --- | --- |
+| `plan.ts` | (table) | names, colors, priorities and cost guesses shared by the scene, the simulated mode and the benchmark |
+| `grass.ts` | grass | blade count; the grass bends away from the ball and leaves a trail (adapted from Bruno Simon's folio-2025) |
+| `lagoon.ts` | lagoon | ripple layers |
+| `trees.ts` | trees | leaf cards in the wind (adapted from folio-2025) |
+| `clouds.ts` | clouds | cloud puffs |
+| `particles.ts` | particles | pollen and falling leaves |
+| `post.ts` | post | blur taps for bloom and tilt-shift |
+| `composite.ts` | composite (mandatory) | stacks the layers, draws the sky and island base, greys out stale layers (`stale()`) |
+| `wind.ts`, `world.ts`, `base.ts`, `shared.ts` | helpers | wind field, moving ball, island geometry, shared values |
+
+`index.ts` has `createDemo()`, which builds the renderer, the render targets and the
+job list. `apps/demo/src/main.ts` creates the `Scheduler`, registers the jobs, mounts
+the dashboard and runs the frame loop.
+
+What to expect when the budget is tight (see `bench/results/summary.md`):
+
+- **SJF** never runs grass, the most expensive job, so the grass stays frozen and grey.
+- **Priority** (no aging) starves the lowest-priority jobs: post first, then particles and clouds.
+- **Priority + aging** runs everything eventually. Frozen jobs build up priority and catch up.
+- **Round Robin** is the fairest. Every job stutters a little, and none freezes for long.
+- **FCFS** doesn't starve anyone here, because a job that ran goes to the back of the
+  queue. Its cost is the convoy effect: when the next job doesn't fit, the batch stops,
+  so less of the budget is used (0.77 utilisation at 6 ms, against 0.89 for Round Robin).
+
+## 4. The dashboard
+
+`packages/dashboard/src/`:
+
+- `mount.ts`: builds the panel and its controls. Switching policy calls `sched.resetStats()`, so the metrics describe only the new policy.
+- `model.ts`: pure functions that shape data for display (`buildGanttModel`, `buildPcbRows`, `buildMetricTiles`), unit-tested.
+- `gantt.ts`: draws the Gantt chart on a canvas.
+- `styles.ts`: the panel's CSS.
+
+## 5. Run, test, benchmark
+
+```bash
+npm ci               # install
+npm test             # Vitest: unit tests in tests/unit, scheduler behaviour in tests/integration
+npm run typecheck    # tsc, strict
+npm run bench        # writes bench/results/sweep.csv and summary.md
+npm run bench -- --frames 1200 --seeds 10
+npm run dev          # http://localhost:5173  (add ?sim to force the simulated GPU)
+npm run build        # apps/demo/dist
+npm run preview      # serve the built site
+```
+
+Tests that matter for the report are in `tests/integration/scheduler.test.ts`. They
+check that SJF starves the long job, that aging fixes priority starvation, that Round
+Robin keeps every wait at 3 frames or less, that FCFS shows the convoy effect,
+dependency order, determinism and deferral.
+
+In the browser console, `frameslice.sched` is the live scheduler, for example
+`frameslice.sched.metrics()` or `frameslice.sched.getJobs()`.
+
+## 6. Deploy
+
+Vercel reads `vercel.json` at the repo root:
+
+- Install: `npm ci`
+- Build: `npm run build`
+- Output: `apps/demo/dist`
+
+To deploy, import the GitHub repo in Vercel (no settings to change), or run
+`npx vercel` and then `npx vercel --prod` from the repo root. The site is fully
+static: there is no server code and no environment variables.
+
+Browsers without WebGPU see a short explanation in place of the island, and the
+dashboard keeps running on a simulated GPU (`runSimulated()` in `main.ts`).
+
+## 7. Adding things
+
+- **A new policy:** implement `Policy` from `types.ts` (`pick`, `blocksOnMiss`, optional
+  `onFrameEnd`), export it from `policies/index.ts`, add it to `defaultPolicies()` in
+  `packages/dashboard/src/model.ts` and to `POLICIES` in `bench/run-node.ts`.
+- **A new scene job:** add it to `plan.ts`, build its layer next to the others, and add
+  it to the job list in `scene/index.ts`.
+- Planned extras after the baseline: MLFQ, a render-target memory pool, deadlock detection.

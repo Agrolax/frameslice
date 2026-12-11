@@ -1,5 +1,5 @@
 /** Canvas renderer for the Gantt chart. Layout math is pure; drawing needs a 2D context. */
-import { fmtMs, jobColor, type GanttModel } from './model';
+import { fmtMs, type GanttModel } from './model';
 
 export interface GanttLayout {
   width: number;
@@ -116,7 +116,7 @@ export function drawGantt(ctx: CanvasRenderingContext2D, model: GanttModel, L: G
       ctx.fillStyle = ROW_ALT;
       ctx.fillRect(L.plotX, y, L.plotW, L.rowH);
     }
-    ctx.fillStyle = jobColor(row.id);
+    ctx.fillStyle = row.color;
     ctx.beginPath();
     ctx.arc(PAD + 5, y + L.rowH / 2, 4.5, 0, Math.PI * 2);
     ctx.fill();
@@ -153,7 +153,7 @@ export function drawGantt(ctx: CanvasRenderingContext2D, model: GanttModel, L: G
   rows.forEach((row, r) => {
     const y = L.rowsY + r * L.rowH + pad;
     const h = L.rowH - pad * 2;
-    const color = jobColor(row.id);
+    const color = row.color;
     const soft = withAlpha(color, 0.22);
     for (let c = 0; c < n; c++) {
       const kind = row.cells[c];

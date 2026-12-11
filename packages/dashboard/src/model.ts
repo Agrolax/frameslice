@@ -144,6 +144,8 @@ export interface GanttRow {
   id: JobId;
   name: string;
   mandatory: boolean;
+  /** The job's own display color (JobSpec.color) or one from the palette. */
+  color: string;
   cells: CellKind[];
   /** Frames in the window where the job ran. */
   ranCount: number;
@@ -222,7 +224,7 @@ export function buildGanttModel(
       }
       cells[c] = cellFor(states ? states[c] : undefined);
     }
-    rows.push({ id: j.id, name: j.name, mandatory: j.mandatory, cells, ranCount });
+    rows.push({ id: j.id, name: j.name, mandatory: j.mandatory, color: j.color ?? jobColor(j.id), cells, ranCount });
   }
 
   let peak = 0;
@@ -397,6 +399,7 @@ export const JOB_PALETTE = [
   '#8a6146', // brown
 ] as const;
 
+/** Palette color by id; used when a job has no JobSpec.color of its own. */
 export function jobColor(id: JobId): string {
   const n = JOB_PALETTE.length;
   return JOB_PALETTE[((id % n) + n) % n]!;
