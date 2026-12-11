@@ -1,0 +1,16 @@
+{
+  "name": "@frameslice/adapter-three",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Three.js WebGPURenderer adapter: each job renders a TSL scene into its own render target",
+  "exports": "./src/index.ts",
+  "types": "./src/index.ts",
+  "dependencies": {
+    "@frameslice/core": "0.0.0"
+  },
+  "peerDependencies": {
+    "three": ">=0.180.0"
+  },
+  "license": "MIT"
+}

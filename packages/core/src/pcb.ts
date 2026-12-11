@@ -52,6 +52,7 @@ export function createPCB<H>(
     lastServedFrame: -1,
     served: 0,
     totalMs: 0,
+    ...(spec.color !== undefined ? { color: spec.color } : {}),
     handle: spec.handle,
   };
 }

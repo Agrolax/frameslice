@@ -19,6 +19,8 @@ export interface JobSpec<H = unknown> {
   deps?: string[];
   /** First cost guess in ms, before any measurement. */
   costHintMs?: number;
+  /** Display color shared by the dashboard Gantt and the scene (any CSS color). */
+  color?: string;
   /** Adapter-specific data: a Three.js scene + target, or fake cost params. */
   handle: H;
 }
@@ -49,6 +51,8 @@ export interface PCB<H = unknown> {
   served: number;
   /** Total measured GPU ms across all bursts. */
   totalMs: number;
+  /** Display color from JobSpec.color, if any. */
+  color?: string;
   handle: H;
 }
 

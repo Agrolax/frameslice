@@ -1,0 +1,225 @@
+import type { Adapter, BatchResult, JobId, PCB } from '@frameslice/core';
+import { InspectorBase, type RenderTarget, type WebGPURenderer } from 'three/webgpu';
+
+/**
+ * What a Three.js job puts in JobSpec.handle. A layer draws into its own
+ * render target (or the canvas when target is null). A layer the scheduler
+ * does not pick keeps last frame's pixels in its target, so it visibly freezes.
+ */
+export interface ThreeLayer {
+  /** Where the layer draws. null = the canvas (used by the final composite). */
+  readonly target: RenderTarget | null;
+  /** Pressure weight: the layer is drawn max(1, ceil(weight * pressure)) times.
+   * 0 = never repeated (use for the composite). Default 1. */
+  readonly weight?: number;
+  /** Drawn after every other job in the same batch, whatever the batch order
+   * says. Use it for a final composite that reads the other layers' targets
+   * this frame (the scheduler puts mandatory jobs first). Default false. */
+  readonly last?: boolean;
+  /** Optional pipeline precompile, awaited by warm-up code before the first frame. */
+  compile?(renderer: WebGPURenderer): Promise<void>;
+  /** Encode the layer's GPU work. Must clear the target on the first repeat
+   * and draw on top of it on the rest. Runs synchronously. */
+  render(renderer: WebGPURenderer, target: RenderTarget | null, timeSec: number, repeats: number): void;
+}
+
+export interface ThreeAdapterOptions {
+  /** Pressure multiplier, see setPressure(). Default 1. */
+  pressure?: number;
+  /** Seconds since start, passed to every layer. Default: performance.now() based. */
+  clock?: () => number;
+  /** Runs once per batch before any layer, e.g. to move the shared camera. */
+  beforeBatch?: (timeSec: number, frame: number) => void;
+}
+
+// Minimal structural views of renderer internals that @types/three leaves out.
+interface TimestampPoolLike {
+  hasTimestampQuery(uid: string): boolean;
+  getTimestamp(uid: string): number;
+}
+interface GPUQueueLike {
+  onSubmittedWorkDone(): Promise<void>;
+}
+interface BackendLike {
+  trackTimestamp?: boolean;
+  device?: { queue: GPUQueueLike } | null;
+  timestampQueryPool?: Record<string, TimestampPoolLike | null | undefined>;
+}
+
+/**
+ * Records which render passes belong to which job. Three calls beginRender()
+ * with the pass's timestamp-query uid for every render() call, nested output
+ * passes included, so per-job GPU time can be read back after resolving.
+ */
+class PassRecorder extends InspectorBase {
+  currentJob: JobId | null = null;
+  sink: Map<string, JobId> | null = null;
+
+  override beginRender(uid?: string): void {
+    if (uid !== undefined && this.sink !== null && this.currentJob !== null) this.sink.set(uid, this.currentJob);
+  }
+}
+
+/** Batch order, except layers marked `last` move to the end (stable). */
+function ordered(batch: readonly PCB[]): readonly PCB[] {
+  if (!batch.some(j => (j.handle as ThreeLayer).last === true)) return batch;
+  return [
+    ...batch.filter(j => (j.handle as ThreeLayer).last !== true),
+    ...batch.filter(j => (j.handle as ThreeLayer).last === true),
+  ];
+}
+
+/** True when the browser exposes WebGPU and hands out an adapter. */
+export async function isWebGPUAvailable(): Promise<boolean> {
+  const gpu = (globalThis.navigator as (Navigator & { gpu?: { requestAdapter(): Promise<unknown> } }) | undefined)?.gpu;
+  if (!gpu) return false;
+  try {
+    return (await gpu.requestAdapter()) != null;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Runs scheduler batches on a WebGPURenderer. Each job's handle is a
+ * ThreeLayer. GPU time comes from timestamp queries when the device supports
+ * them (create the renderer with trackTimestamp: true), otherwise from wall
+ * time around encode + queue.onSubmittedWorkDone().
+ */
+export class ThreeAdapter implements Adapter {
+  readonly renderer: WebGPURenderer;
+  private pressureValue: number;
+  private readonly clock: () => number;
+  private readonly beforeBatch: ((timeSec: number, frame: number) => void) | undefined;
+  private readonly recorder = new PassRecorder();
+  /** Last batch, for debugging and the dashboard. */
+  lastResult: BatchResult | null = null;
+  /** 'timestamp' when the last batch was timed with GPU queries, else 'wallclock'. */
+  lastTiming: 'timestamp' | 'wallclock' = 'wallclock';
+
+  constructor(renderer: WebGPURenderer, opts: ThreeAdapterOptions = {}) {
+    this.renderer = renderer;
+    this.pressureValue = opts.pressure ?? 1;
+    const t0 = globalThis.performance.now();
+    this.clock = opts.clock ?? (() => (globalThis.performance.now() - t0) / 1000);
+    this.beforeBatch = opts.beforeBatch;
+    renderer.inspector = this.recorder;
+  }
+
+  get pressure(): number {
+    return this.pressureValue;
+  }
+
+  /** GPU load knob: every layer is drawn ceil(weight * x) times. x >= 0. */
+  setPressure(x: number): void {
+    this.pressureValue = Math.max(0, Number.isFinite(x) ? x : 1);
+  }
+
+  repeatsFor(layer: ThreeLayer): number {
+    const w = layer.weight ?? 1;
+    if (w <= 0) return 1;
+    return Math.max(1, Math.ceil(w * this.pressureValue));
+  }
+
+  /** Whether batches are timed with GPU timestamp queries. Valid after renderer.init(). */
+  get hasTimestamps(): boolean {
+    return this.backend.trackTimestamp === true;
+  }
+
+  private get backend(): BackendLike {
+    return this.renderer.backend as unknown as BackendLike;
+  }
+
+  /** Seconds on the adapter's clock. */
+  now(): number {
+    return this.clock();
+  }
+
+  /** Encodes the layers in the order given, outside the scheduler (warm-up, resize). */
+  renderLayers(layers: readonly ThreeLayer[], timeSec = this.clock()): void {
+    this.beforeBatch?.(timeSec, -1);
+    for (const layer of layers) layer.render(this.renderer, layer.target, timeSec, 1);
+  }
+
+  /** Precompiles every layer that supports it; errors are ignored (render compiles too). */
+  async compileLayers(layers: readonly ThreeLayer[]): Promise<void> {
+    for (const layer of layers) {
+      try {
+        await layer.compile?.(this.renderer);
+      } catch {
+        /* first render compiles synchronously instead */
+      }
+    }
+  }
+
+  /** Resolves once the GPU has finished all work submitted so far. */
+  async gpuIdle(): Promise<void> {
+    const device = this.backend.device;
+    if (device) await device.queue.onSubmittedWorkDone();
+  }
+
+  async runBatch(batch: readonly PCB[], frame: number): Promise<BatchResult> {
+    const timeSec = this.clock();
+    this.beforeBatch?.(timeSec, frame);
+
+    const passes = new Map<string, JobId>();
+    const start = globalThis.performance.now();
+    this.recorder.sink = passes;
+    try {
+      for (const job of ordered(batch)) {
+        const layer = job.handle as ThreeLayer;
+        this.recorder.currentJob = job.id;
+        layer.render(this.renderer, layer.target, timeSec, this.repeatsFor(layer));
+      }
+    } finally {
+      this.recorder.currentJob = null;
+      this.recorder.sink = null;
+    }
+
+    let result: BatchResult | null = null;
+    if (this.hasTimestamps && passes.size > 0) result = await this.readTimestamps(passes, batch, frame);
+    if (result === null) {
+      await this.gpuIdle();
+      result = { frame, perJobMs: null, totalMs: globalThis.performance.now() - start };
+      this.lastTiming = 'wallclock';
+    } else {
+      this.lastTiming = 'timestamp';
+    }
+    this.lastResult = result;
+    return result;
+  }
+
+  /**
+   * Resolves the renderer's timestamp queries until every pass of this batch
+   * has a duration. Resolving maps a readback buffer, so it also waits for the
+   * GPU. Another in-flight batch may own the pending resolve, hence the retries.
+   */
+  private async readTimestamps(
+    passes: Map<string, JobId>,
+    batch: readonly PCB[],
+    frame: number,
+  ): Promise<BatchResult | null> {
+    const perJob = new Map<JobId, number>();
+    for (const j of batch) perJob.set(j.id, 0);
+    const pending = new Set(passes.keys());
+
+    for (let attempt = 0; attempt < 4 && pending.size > 0; attempt++) {
+      if (attempt > 0) await this.gpuIdle();
+      await this.renderer.resolveTimestampsAsync('render');
+      // Read right away: the pool replaces its uid map on the next resolve.
+      const pool = this.backend.timestampQueryPool?.['render'];
+      if (!pool) return null;
+      for (const uid of [...pending]) {
+        if (!pool.hasTimestampQuery(uid)) continue;
+        const id = passes.get(uid)!;
+        perJob.set(id, (perJob.get(id) ?? 0) + pool.getTimestamp(uid));
+        pending.delete(uid);
+      }
+    }
+    if (pending.size > 0) return null;
+
+    let total = 0;
+    for (const ms of perJob.values()) total += ms;
+    return { frame, perJobMs: perJob, totalMs: total };
+  }
+}

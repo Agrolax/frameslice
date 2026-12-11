@@ -28,6 +28,8 @@ export interface SchedulerOptions {
   defaultCostMs?: number;
   /** Clock for overhead measurement; injectable for tests. */
   now?: () => number;
+  /** Frame records kept for metrics and the dashboard. Default 5000. */
+  traceLimit?: number;
 }
 
 export type SchedulerEvents = {
@@ -51,6 +53,7 @@ export class Scheduler {
   private readonly alpha: number;
   private readonly defaultCostMs: number;
   private readonly now: () => number;
+  private readonly traceLimit: number;
 
   private readonly jobs: PCB[] = [];
   private readonly byId = new Map<number, PCB>();
@@ -71,6 +74,24 @@ export class Scheduler {
     this.alpha = opts.emaAlpha ?? 0.3;
     this.defaultCostMs = opts.defaultCostMs ?? 1;
     this.now = opts.now ?? (() => globalThis.performance.now());
+    this.traceLimit = opts.traceLimit ?? 5000;
+  }
+
+  /** Zero the counters and trace (e.g. after switching policy in the demo),
+   * so metrics describe only what happened since. Jobs and states are kept. */
+  resetStats(): void {
+    this.trace.length = 0;
+    for (const j of this.jobs) {
+      j.served = 0;
+      j.totalMs = 0;
+      j.maxWaitFrames = j.waitFrames;
+    }
+  }
+
+  private record(r: FrameRecord): void {
+    this.trace.push(r);
+    // Drop the oldest quarter in one go so a long-running demo stays bounded.
+    if (this.trace.length > this.traceLimit) this.trace.splice(0, Math.ceil(this.traceLimit / 4));
   }
 
   /** Adds a job in state NEW. It is admitted to READY at the next tick. */
@@ -114,7 +135,7 @@ export class Scheduler {
       record.deferred = true;
       this.ageWaiting(new Set());
       record.overheadMs = this.now() - t0;
-      this.trace.push(record);
+      this.record(record);
       this.events.emit('frame', record);
       return record;
     }
@@ -144,7 +165,7 @@ export class Scheduler {
 
     if (ordered.length > 0) this.submit(ordered, frame);
     record.overheadMs = this.now() - t0;
-    this.trace.push(record);
+    this.record(record);
     this.events.emit('frame', record);
     return record;
   }

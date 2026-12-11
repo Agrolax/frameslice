@@ -1,0 +1,22 @@
+{
+  "name": "@frameslice/demo",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@frameslice/adapter-fake": "0.0.0",
+    "@frameslice/adapter-three": "0.0.0",
+    "@frameslice/core": "0.0.0",
+    "@frameslice/dashboard": "0.0.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "vite": "^8.4.2"
+  }
+}

@@ -144,3 +144,20 @@ describe('scheduler mechanics', () => {
     expect(sched.getJob('grass')!.served).toBe(10);
   });
 });
+
+describe('trace cap and resetStats', () => {
+  it('keeps the trace bounded and resetStats clears counters', async () => {
+    const { Scheduler, RoundRobin } = await import('@frameslice/core');
+    const { FakeAdapter } = await import('@frameslice/adapter-fake');
+    const sched = new Scheduler({ policy: new RoundRobin(), adapter: new FakeAdapter({ seed: 1 }), frameBudgetMs: 16, traceLimit: 40, now: () => 0 });
+    sched.register({ name: 'a', color: '#f80', handle: { meanMs: 1 } });
+    for (let i = 0; i < 200; i++) { sched.tick(); await sched.idle(); }
+    sched.settleNow();
+    expect(sched.getTrace().length).toBeLessThanOrEqual(40);
+    expect(sched.getJob('a')?.color).toBe('#f80');
+    expect(sched.getJob('a')!.served).toBeGreaterThan(100);
+    sched.resetStats();
+    expect(sched.getTrace().length).toBe(0);
+    expect(sched.getJob('a')!.served).toBe(0);
+  });
+});
