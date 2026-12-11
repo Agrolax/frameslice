@@ -63,7 +63,7 @@ export function mount(container: HTMLElement, sched: Scheduler, opts: MountOptio
   const root = el('div', 'fs-dash');
 
   const top = el('div', 'fs-top');
-  const title = el('h2', 'fs-title', 'Frameslice scheduler');
+  const title = el('h2', 'fs-title', 'Scheduler');
   const frameInfo = el('div', 'fs-frame');
   top.append(title, frameInfo);
 
@@ -138,7 +138,7 @@ export function mount(container: HTMLElement, sched: Scheduler, opts: MountOptio
   // Gantt
   const ganttCard = el('section', 'fs-card');
   const ganttHead = el('h3', 'fs-h');
-  ganttHead.append(document_text('Gantt'), el('span', 'fs-h-aside', `last ${GANTT_WINDOW} frames`));
+  ganttHead.append(document_text('Gantt chart'), el('span', 'fs-h-aside', `last ${GANTT_WINDOW} frames`));
   const ganttWrap = el('div', 'fs-gantt-wrap');
   const canvas = el('canvas', 'fs-gantt');
   canvas.setAttribute('role', 'img');
@@ -236,7 +236,7 @@ export function mount(container: HTMLElement, sched: Scheduler, opts: MountOptio
       }
     }
     frameInfo.replaceChildren(
-      document_text('frame '),
+      document_text('Frame '),
       el('b', undefined, String(trace.length ? frame : '–')),
       document_text(` · ${sched.policy.name}`),
     );
@@ -282,9 +282,9 @@ export function mount(container: HTMLElement, sched: Scheduler, opts: MountOptio
         entry.last[c.key] = v;
         const td = entry.cells[c.key];
         if (c.key === 'state') {
-          const chip = td.firstElementChild as HTMLElement;
-          chip.textContent = v;
-          chip.dataset.state = v;
+          const state = td.firstElementChild as HTMLElement;
+          state.textContent = v.charAt(0) + v.slice(1).toLowerCase();
+          state.dataset.state = v;
         } else if (c.key === 'name') {
           td.title = v;
           entry.name.data = v;
@@ -303,7 +303,7 @@ export function mount(container: HTMLElement, sched: Scheduler, opts: MountOptio
     const tr = el('tr');
     const cells = {} as Cells;
     const name = document_text('');
-    const mand = el('span', 'fs-mand', 'MAND');
+    const mand = el('span', 'fs-mand', 'every frame');
     mand.title = 'Mandatory: runs every frame, not scheduled';
     mand.hidden = true;
     for (const c of PCB_COLUMNS) {
@@ -314,7 +314,7 @@ export function mount(container: HTMLElement, sched: Scheduler, opts: MountOptio
         dot.style.background = sched.getJobs().find(j => j.id === id)?.color ?? jobColor(id);
         td.append(dot, name, mand);
       } else if (c.key === 'state') {
-        td.append(el('span', 'fs-chip'));
+        td.append(el('span', 'fs-state'));
       }
       cells[c.key] = td;
       tr.append(td);

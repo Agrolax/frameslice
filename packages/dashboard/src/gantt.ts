@@ -47,16 +47,16 @@ export function columnX(layout: GanttLayout, model: GanttModel, c: number): numb
   return layout.plotX + (model.window - model.columns.length + c) * layout.cellW;
 }
 
-const INK = '#1c2129';
-const INK_2 = '#4d5562';
-const INK_3 = '#7b8390';
-const LINE = '#e6e2d8';
-const ROW_ALT = '#faf8f3';
-const ABSENT = '#efece4';
+const INK = '#2b2620';
+const INK_2 = '#5a5148';
+const INK_3 = '#8a7f73';
+const LINE = '#ece4d6';
+const ROW_ALT = '#fbf6ee';
+const ABSENT = '#f1eade';
 const DEFERRED = 'rgba(244, 190, 80, 0.32)';
-const ACTUAL = '#5b8fd9';
-const MISS = '#d9483b';
-const BUDGET = '#b42323';
+const ACTUAL = '#6b93cf';
+const MISS = '#c9533c';
+const BUDGET = '#b33a24';
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
 
 let hatch: CanvasPattern | null = null;

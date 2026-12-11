@@ -76,8 +76,12 @@ All in `apps/demo/src/scene/`.
 | `wind.ts`, `world.ts`, `base.ts`, `shared.ts` | helpers | wind field, moving ball, island geometry, shared values |
 
 `index.ts` has `createDemo()`, which builds the renderer, the render targets and the
-job list. `apps/demo/src/main.ts` creates the `Scheduler`, registers the jobs, mounts
-the dashboard and runs the frame loop.
+job list. `apps/demo/src/main.ts` starts a scheduler on the fake adapter first
+(`startSimulated()`), so the dashboard is never empty. `tryLive()` then builds the
+scene, runs the live scheduler until one batch has come back from the GPU, and only
+then swaps the dashboard over. Each start-up step has a timeout, and WebGPU errors
+are caught, so a browser that hangs or fails stays on the simulation and shows the
+error text under the heading.
 
 What to expect when the budget is tight (see `bench/results/summary.md`):
 
@@ -127,12 +131,14 @@ Vercel reads `vercel.json` at the repo root:
 - Build: `npm run build`
 - Output: `apps/demo/dist`
 
-To deploy, import the GitHub repo in Vercel (no settings to change), or run
-`npx vercel` and then `npx vercel --prod` from the repo root. The site is fully
-static: there is no server code and no environment variables.
+The Vercel project `frameslice` is linked to this repo, so every push to `main`
+deploys to https://frameslice.vercel.app. For a fresh setup, import the GitHub repo
+in Vercel (no settings to change), or run `npx vercel` and then `npx vercel --prod`
+from the repo root. The site is static: there is no server code and there are no
+environment variables.
 
-Browsers without WebGPU see a short explanation in place of the island, and the
-dashboard keeps running on a simulated GPU (`runSimulated()` in `main.ts`).
+Browsers without WebGPU see a short note in place of the island, and the dashboard
+keeps running on a simulated GPU (`startSimulated()` in `main.ts`).
 
 ## 7. Adding things
 

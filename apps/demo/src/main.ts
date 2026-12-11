@@ -4,34 +4,58 @@
  *   adapter (Three.js or fake)          ->  runs the chosen batch on the GPU
  *   dashboard (@frameslice/dashboard)   ->  shows PCBs, Gantt and metrics live
  *
- * Without WebGPU (or with ?sim in the URL) the same jobs run on the fake
- * adapter, so the scheduler and dashboard still work and only the 3D view is
- * replaced by an explanation.
+ * The page starts on the fake adapter straight away, so the dashboard is never
+ * empty. Then it tries WebGPU in the background. Only once a real batch has
+ * finished on the GPU does it switch the dashboard over to the live scene. If
+ * anything on that path throws, hangs or reports a GPU error, the simulation
+ * keeps running and the note under the scene says what went wrong.
  */
 import { PriorityAging, Scheduler, type JobSpec } from '@frameslice/core';
 import { FakeAdapter, type FakeJob } from '@frameslice/adapter-fake';
-import { mount } from '@frameslice/dashboard';
+import { mount, type DashboardHandle } from '@frameslice/dashboard';
 import { JOB_COLORS, JOB_COST_HINTS, JOB_NAMES, JOB_PRIORITIES } from './scene/plan';
 
 const BUDGET_MS = 16;
+/** How long each step of the WebGPU start-up may take before we give up on it. */
+const ADAPTER_TIMEOUT_MS = 6000;
+const SCENE_TIMEOUT_MS = 20000;
+const FIRST_BATCH_TIMEOUT_MS = 6000;
 
 const canvas = document.querySelector<HTMLCanvasElement>('#scene')!;
 const panel = document.querySelector<HTMLElement>('#dashboard')!;
-const fallback = document.querySelector<HTMLElement>('#fallback')!;
-const modeChip = document.querySelector<HTMLElement>('#mode')!;
+const note = document.querySelector<HTMLElement>('#note')!;
+const modeLine = document.querySelector<HTMLElement>('#mode')!;
 const params = new URLSearchParams(location.search);
 
+/** Frame number of the scheduler that ticked last. */
 let frame = 0;
 
-function startLoop(sched: Scheduler, onFrame?: () => void): void {
+/** A scheduler, its dashboard and its frame loop, which can be stopped as a unit. */
+interface Running {
+  sched: Scheduler;
+  stop(): void;
+}
+
+function run(sched: Scheduler, onPressure: (x: number) => void): Running {
+  let dash: DashboardHandle | null = mount(panel, sched, { pressure: 1, onPressure });
+  let stopped = false;
   const loop = () => {
+    if (stopped) return;
     // One scheduling decision per display frame. tick() never waits for the
     // GPU: it submits and returns, and defers if two batches are in flight.
     frame = sched.tick().frame;
-    onFrame?.();
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
+  return {
+    sched,
+    stop() {
+      stopped = true;
+      dash?.destroy();
+      dash = null;
+      panel.replaceChildren();
+    },
+  };
 }
 
 function staleness(sched: Scheduler) {
@@ -42,42 +66,7 @@ function staleness(sched: Scheduler) {
   };
 }
 
-function showFallback(reason: string): void {
-  fallback.hidden = false;
-  fallback.innerHTML = `
-    <div class="card">
-      <h2>The 3D view needs WebGPU</h2>
-      <p>${reason}</p>
-      <p>Open this page in a recent Chrome or Edge on desktop, or Safari 26 or later.
-      On Linux, Chrome may need <code>chrome://flags/#enable-unsafe-webgpu</code>.</p>
-      <p>Meanwhile the scheduler is running the same six jobs on a simulated GPU,
-      so the dashboard on the right is live: switch policies, squeeze the budget
-      and watch who gets starved.</p>
-    </div>`;
-}
-
-async function runLive(): Promise<void> {
-  const { createDemo } = await import('./scene');
-  let sched: Scheduler | null = null;
-  const demo = await createDemo(canvas, {
-    staleness: name => (sched ? staleness(sched)(name) : 0),
-  });
-  sched = new Scheduler({ policy: new PriorityAging(), adapter: demo.adapter, frameBudgetMs: BUDGET_MS });
-  for (const job of demo.jobs) sched.register(job);
-
-  const resize = () => demo.resize(canvas.clientWidth, canvas.clientHeight);
-  new ResizeObserver(resize).observe(canvas);
-  resize();
-
-  mount(panel, sched, { pressure: 1, onPressure: x => demo.setPressure(x) });
-  sched.on('error', e => console.error('[frameslice] batch failed', e));
-  modeChip.textContent = demo.adapter.hasTimestamps ? 'WebGPU, GPU timestamps' : 'WebGPU, wall-clock timing';
-  modeChip.classList.add('live');
-  startLoop(sched);
-  Object.assign(globalThis, { frameslice: { sched, demo } });
-}
-
-function runSimulated(reason: string): void {
+function startSimulated(): Running {
   const adapter = new FakeAdapter({ seed: 7 });
   const sched = new Scheduler({ policy: new PriorityAging(), adapter, frameBudgetMs: BUDGET_MS });
   const jobs: JobSpec<FakeJob>[] = JOB_NAMES.map(name => ({
@@ -95,28 +84,150 @@ function runSimulated(reason: string): void {
     handle: { meanMs: JOB_COST_HINTS.composite },
   });
   for (const job of jobs) sched.register(job);
-  mount(panel, sched, { pressure: 1, onPressure: x => (adapter.pressure = x) });
-  showFallback(reason);
-  canvas.hidden = true;
-  modeChip.textContent = 'Simulated GPU';
-  modeChip.classList.add('sim');
-  startLoop(sched);
   Object.assign(globalThis, { frameslice: { sched, adapter } });
+  return run(sched, x => (adapter.pressure = x));
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+}
+
+function showNote(title: string, body: string, detail?: string): void {
+  canvas.hidden = true;
+  note.hidden = false;
+  note.innerHTML = `
+    <div class="note">
+      <h2>${title}</h2>
+      ${body}
+      ${detail ? `<p class="detail">What the browser said: <code>${escapeHtml(detail)}</code></p>` : ''}
+    </div>`;
+}
+
+const SIM_TEXT = `
+  <p>The scheduler panel is still live. It runs the same six jobs on a
+  simulated GPU, so you can switch policies, squeeze the budget and see which
+  jobs starve.</p>`;
+
+function explainNoScene(reason: string, detail?: string): void {
+  showNote(
+    'No 3D view in this browser',
+    `<p>${reason}</p>
+     <p>The scene needs WebGPU: recent Chrome or Edge on a desktop, or Safari 26.
+     On Linux, Chrome may need <code>chrome://flags/#enable-unsafe-webgpu</code>.</p>
+     ${SIM_TEXT}`,
+    detail,
+  );
+  modeLine.textContent = 'Simulated GPU';
+}
+
+/** The parts of GPUDevice used here (the WebGPU types are not installed). */
+interface GpuDeviceLike extends EventTarget {
+  lost?: Promise<{ message: string; reason: string }>;
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`${what} took longer than ${ms / 1000} s`)), ms);
+    p.then(
+      v => (clearTimeout(t), resolve(v)),
+      e => (clearTimeout(t), reject(e)),
+    );
+  });
+}
+
+function message(err: unknown): string {
+  if (err instanceof Error) return err.message || err.name;
+  return String(err);
+}
+
+/** Phones and tablets get a lighter scene: no MSAA, fewer blades. */
+function sceneOptions() {
+  const small = matchMedia('(pointer: coarse)').matches || Math.min(screen.width, screen.height) < 700;
+  return small ? { msaa: 0, grassCount: 12000, maxPixelRatio: 1 } : {};
+}
+
+async function tryLive(sim: Running): Promise<void> {
+  const { isWebGPUAvailable } = await import('@frameslice/adapter-three');
+  if (!(await withTimeout(isWebGPUAvailable(), ADAPTER_TIMEOUT_MS, 'Asking for a GPU adapter'))) {
+    explainNoScene('This browser does not offer WebGPU, or it found no GPU to use.');
+    return;
+  }
+
+  // Errors that escape the scene code (WebGPU validation errors arrive this way).
+  let gpuError: string | null = null;
+  const onError = (e: ErrorEvent) => (gpuError ??= e.message);
+  const onRejection = (e: PromiseRejectionEvent) => (gpuError ??= message(e.reason));
+  addEventListener('error', onError);
+  addEventListener('unhandledrejection', onRejection);
+
+  const { createDemo } = await withTimeout(import('./scene'), SCENE_TIMEOUT_MS, 'Loading the scene code');
+  let sched: Scheduler | null = null;
+  canvas.hidden = false;
+  const demo = await withTimeout(
+    createDemo(canvas, { ...sceneOptions(), staleness: name => (sched ? staleness(sched)(name) : 0) }),
+    SCENE_TIMEOUT_MS,
+    'Setting up the 3D scene',
+  );
+  const device = (demo.renderer.backend as unknown as { device?: GpuDeviceLike }).device;
+  device?.addEventListener('uncapturederror', e => (gpuError ??= (e as Event & { error?: { message?: string } }).error?.message ?? 'GPU error'));
+  void device?.lost?.then(info => (gpuError ??= `GPU device lost: ${info.message || info.reason}`));
+
+  sched = new Scheduler({ policy: new PriorityAging(), adapter: demo.adapter, frameBudgetMs: BUDGET_MS });
+  for (const job of demo.jobs) sched.register(job);
+  const resize = () => demo.resize(canvas.clientWidth, canvas.clientHeight);
+  new ResizeObserver(resize).observe(canvas);
+  resize();
+
+  // Run the live scheduler on its own until one batch comes back from the GPU.
+  const liveSched = sched;
+  let firstBatch: () => void = () => {};
+  const settled = new Promise<void>(r => (firstBatch = r));
+  liveSched.on('settled', () => firstBatch());
+  liveSched.on('error', e => (gpuError ??= message(e)));
+  let warming = true;
+  const warm = () => {
+    if (!warming) return;
+    frame = liveSched.tick().frame;
+    requestAnimationFrame(warm);
+  };
+  requestAnimationFrame(warm);
+  try {
+    await withTimeout(settled, FIRST_BATCH_TIMEOUT_MS, 'The first frame on the GPU');
+  } finally {
+    warming = false;
+  }
+  if (gpuError) throw new Error(gpuError);
+
+  sim.stop();
+  note.hidden = true;
+  const live = run(liveSched, x => demo.setPressure(x));
+  modeLine.textContent = demo.adapter.hasTimestamps ? 'WebGPU, timed with GPU timestamps' : 'WebGPU, timed with the wall clock';
+  Object.assign(globalThis, { frameslice: { sched: liveSched, demo } });
+
+  // A GPU error after the switch: stop the scene and go back to the simulation.
+  const watch = setInterval(() => {
+    if (!gpuError) return;
+    clearInterval(watch);
+    live.stop();
+    demo.dispose();
+    startSimulated();
+    explainNoScene('The 3D scene stopped with a GPU error on this device.', gpuError);
+  }, 1000);
 }
 
 async function main(): Promise<void> {
-  if (params.has('sim')) return runSimulated('Simulated mode was chosen with ?sim in the address.');
-  const { isWebGPUAvailable } = await import('@frameslice/adapter-three');
-  if (!(await isWebGPUAvailable())) {
-    return runSimulated('This browser does not offer WebGPU, or no GPU adapter was found.');
+  const sim = startSimulated();
+  if (params.has('sim')) {
+    explainNoScene('You opened the page with <code>?sim</code>, so it skips WebGPU.');
+    return;
   }
+  showNote('Loading the 3D view…', SIM_TEXT);
+  modeLine.textContent = 'Simulated GPU while the scene loads';
   try {
-    await runLive();
+    await tryLive(sim);
   } catch (err) {
-    console.error('[frameslice] WebGPU setup failed, falling back to simulation', err);
-    panel.replaceChildren();
-    canvas.hidden = false;
-    runSimulated('WebGPU started but the scene could not be set up on this device.');
+    console.error('[frameslice] WebGPU setup failed, staying on the simulation', err);
+    explainNoScene('WebGPU is there, but the scene could not start on this device.', message(err));
   }
 }
 

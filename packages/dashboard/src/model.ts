@@ -368,7 +368,7 @@ export function buildMetricTiles(m: Metrics): MetricTile[] {
       key: 'maxWait',
       label: 'Max wait',
       value: String(m.maxWaitFrames),
-      unit: 'fr',
+      unit: 'frames',
       tone: tone(m.maxWaitFrames > 60, m.maxWaitFrames > 15),
     },
     {

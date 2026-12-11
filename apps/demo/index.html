@@ -9,14 +9,16 @@
   </head>
   <body>
     <header class="app-head">
-      <h1>Frameslice</h1>
-      <p>Every frame, six render jobs compete for a GPU time budget. Starved jobs freeze and turn grey.</p>
-      <span id="mode" class="mode"></span>
+      <div>
+        <h1>Frameslice</h1>
+        <p>Six render jobs share one GPU time budget each frame. A job that is not picked stops updating and fades to grey.</p>
+      </div>
+      <p id="mode" class="mode"></p>
     </header>
     <main class="app-main">
       <section class="stage">
         <canvas id="scene" aria-label="Sunny island scene rendered by scheduled GPU jobs"></canvas>
-        <div id="fallback" class="fallback" hidden></div>
+        <div id="note" class="stage-note" hidden></div>
       </section>
       <aside id="dashboard" class="panel"></aside>
     </main>
