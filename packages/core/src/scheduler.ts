@@ -30,6 +30,22 @@ export interface SchedulerOptions {
   now?: () => number;
   /** Frame records kept for metrics and the dashboard. Default 5000. */
   traceLimit?: number;
+  /** A batch that has not finished after this many ms counts as failed: its
+   * jobs go back to READY and an 'error' is emitted, so one lost batch (a
+   * lost GPU device, a fence that never signals) cannot hold a slot of
+   * maxInFlight forever and freeze the frame loop. 0 turns it off. Default 3000. */
+  batchTimeoutMs?: number;
+}
+
+/** Emitted on 'error' when a batch took longer than batchTimeoutMs. */
+export class BatchTimeoutError extends Error {
+  constructor(
+    readonly frame: number,
+    ms: number,
+  ) {
+    super(`Batch of frame ${frame} did not finish within ${ms} ms`);
+    this.name = 'BatchTimeoutError';
+  }
 }
 
 export type SchedulerEvents = {
@@ -54,6 +70,7 @@ export class Scheduler {
   private readonly defaultCostMs: number;
   private readonly now: () => number;
   private readonly traceLimit: number;
+  private readonly batchTimeoutMs: number;
 
   private readonly jobs: PCB[] = [];
   private readonly byId = new Map<number, PCB>();
@@ -78,6 +95,7 @@ export class Scheduler {
     this.defaultCostMs = opts.defaultCostMs ?? 1;
     this.now = opts.now ?? (() => globalThis.performance.now());
     this.traceLimit = opts.traceLimit ?? 5000;
+    this.batchTimeoutMs = opts.batchTimeoutMs ?? 3000;
   }
 
   /** Zero the counters and trace (e.g. after switching policy in the demo),
@@ -123,6 +141,7 @@ export class Scheduler {
 
     this.settle(frame);
     this.admit(frame);
+    this.parkIdle(frame);
 
     const record: FrameRecord = {
       frame,
@@ -150,6 +169,7 @@ export class Scheduler {
     // left waiting ages by one frame.
     for (const j of this.jobs) {
       if (j.state === 'READY' && !picked.has(j.id) && !depsSatisfied(j, this.byId, batch)) {
+        j.waitingFor = 'deps';
         this.move(j, 'BLOCKED', frame);
       }
     }
@@ -225,7 +245,29 @@ export class Scheduler {
   private admit(frame: number): void {
     for (const j of this.jobs) {
       if (j.state === 'NEW') this.move(j, 'READY', frame);
-      else if (j.state === 'BLOCKED' && depsSatisfied(j, this.byId, [])) this.move(j, 'READY', frame);
+      else if (j.state === 'BLOCKED' && depsSatisfied(j, this.byId, []) && this.hasWork(j)) {
+        j.waitingFor = null;
+        this.move(j, 'READY', frame);
+      }
+    }
+  }
+
+  private hasWork(j: PCB): boolean {
+    if (!j.hasWork) return true;
+    try {
+      return j.hasWork();
+    } catch {
+      return true;
+    }
+  }
+
+  /** READY jobs with nothing to do wait in BLOCKED until they have work. */
+  private parkIdle(frame: number): void {
+    for (const j of this.jobs) {
+      if (j.state === 'READY' && j.hasWork && !this.hasWork(j)) {
+        j.waitingFor = 'work';
+        this.move(j, 'BLOCKED', frame);
+      }
     }
   }
 
@@ -275,7 +317,7 @@ export class Scheduler {
 
   private ageWaiting(picked: ReadonlySet<number>): void {
     for (const j of this.jobs) {
-      if ((j.state === 'READY' || j.state === 'BLOCKED') && !picked.has(j.id)) {
+      if ((j.state === 'READY' || j.state === 'BLOCKED') && !picked.has(j.id) && j.waitingFor !== 'work') {
         j.waitFrames++;
         if (j.waitFrames > j.maxWaitFrames) j.maxWaitFrames = j.waitFrames;
       }
@@ -284,8 +326,26 @@ export class Scheduler {
 
   private submit(batch: readonly PCB[], frame: number): void {
     this.pending.set(frame, batch.map(j => j.id));
-    const p: Promise<void> = this.adapter
-      .runBatch(batch, frame)
+    let run: Promise<BatchResult>;
+    try {
+      run = this.adapter.runBatch(batch, frame);
+    } catch (err) {
+      run = Promise.reject(err);
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = this.batchTimeoutMs;
+    const guarded =
+      limit > 0
+        ? Promise.race([
+            run,
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => reject(new BatchTimeoutError(frame, limit)), limit);
+            }),
+          ])
+        : run;
+    // A batch that times out and then finishes late is simply ignored.
+    run.catch(() => {});
+    const p: Promise<void> = guarded
       .then(result => {
         this.completed.push(result);
       })
@@ -295,6 +355,7 @@ export class Scheduler {
         this.events.emit('error', err);
       })
       .finally(() => {
+        if (timer !== undefined) clearTimeout(timer);
         this.inFlight.delete(p);
       });
     this.inFlight.add(p);

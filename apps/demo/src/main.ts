@@ -22,6 +22,7 @@ import { mount, type DashboardHandle } from '@frameslice/dashboard';
 import { JOB_COLORS, JOB_COST_HINTS, JOB_NAMES, JOB_PRIORITIES } from './scene/plan';
 import { QUALITY_ORDER, isQualityName, type QualityName } from './scene/quality';
 import {
+  SceneStartError,
   ADAPTER_TIMEOUT_MS,
   BUDGET_MS,
   FIRST_BATCH_TIMEOUT_MS,
@@ -38,7 +39,7 @@ import {
 import { SchedulerMirror } from './mirror';
 import type { FromWorker, Snapshot, ToWorker } from './protocol';
 
-const canvas = document.querySelector<HTMLCanvasElement>('#scene')!;
+let canvas = document.querySelector<HTMLCanvasElement>('#scene')!;
 const panel = document.querySelector<HTMLElement>('#dashboard')!;
 const note = document.querySelector<HTMLElement>('#note')!;
 const modeLine = document.querySelector<HTMLElement>('#mode')!;
@@ -245,15 +246,36 @@ function pageMeter(): Meter {
 
 // ---------------------------------------------------------------- scene on the main thread
 
-async function tryMainThread(sim: Running): Promise<void> {
+/** What a running scene (main thread or worker) gives back to the page. */
+interface Live {
+  backend: string;
+  stop(): void;
+}
+
+/** Called once when a running scene breaks. `webgpu`: it was running on WebGPU. */
+type OnFault = (reason: string, webgpu: boolean) => void;
+
+/**
+ * A canvas can hold one kind of context for its whole life, and a transferred
+ * canvas is gone for good, so every restart gets a fresh <canvas>.
+ */
+function freshCanvas(): void {
+  const next = canvas.cloneNode(false) as HTMLCanvasElement;
+  canvas.replaceWith(next);
+  canvas = next;
+}
+
+async function tryMainThread(sim: Running, forceWebGL: boolean, onFault: OnFault): Promise<Live> {
   canvas.hidden = false;
   const r = await startScene(canvas, {
     quality: startQuality(),
-    forceWebGL: params.has('webgl'),
+    forceWebGL,
     mode: loopMode,
     cssSize: { width: canvas.clientWidth, height: canvas.clientHeight },
   });
-  new ResizeObserver(() => r.demo.resize(canvas.clientWidth, canvas.clientHeight)).observe(canvas);
+  const sceneCanvas = canvas;
+  const resize = new ResizeObserver(() => r.demo.resize(sceneCanvas.clientWidth, sceneCanvas.clientHeight));
+  resize.observe(sceneCanvas);
 
   sim.stop();
   note.hidden = true;
@@ -266,34 +288,49 @@ async function tryMainThread(sim: Running): Promise<void> {
     const dashMs = dash && s.fps > 0 ? dash.workMsPerSecond() / s.fps : 0;
     showStats(s, s.cpuMs + dashMs, false);
   }, 500);
-  if (!pinnedQuality) autoQuality(r, () => benching, q => showQuality(q, true));
+  const stopAuto = pinnedQuality ? () => {} : autoQuality(r, () => benching, q => showQuality(q, true));
   Object.assign(globalThis, { frameslice: { sched: r.sched, demo: r.demo, run: r } });
   if (benching) {
     showBenchRunning();
     void runBench(r).then(rows => showBenchTable(rows, r.demo.adapter.backendName, r.demo.quality.name, false));
   }
 
-  // A GPU error after the switch: stop the scene and go back to the simulation.
+  let stopped = false;
+  const live: Live = {
+    backend: r.backend,
+    stop() {
+      if (stopped) return;
+      stopped = true;
+      clearInterval(watch);
+      clearInterval(statsTimer);
+      stopAuto();
+      resize.disconnect();
+      dash?.destroy();
+      panel.replaceChildren();
+      r.stop();
+    },
+  };
   const watch = setInterval(() => {
-    if (!r.gpuError) return;
-    clearInterval(watch);
-    clearInterval(statsTimer);
-    dash?.destroy();
-    r.stop();
-    startSimulated();
-    explainNoScene('The 3D scene stopped with a GPU error on this device.', r.gpuError);
-  }, 1000);
+    if (!r.fault) return;
+    const reason = r.fault;
+    live.stop();
+    onFault(reason, r.backend === 'WebGPU');
+  }, 500);
+  return live;
 }
 
 // ---------------------------------------------------------------- scene in a worker
 
 /** Longest the worker may take from start to its first snapshot. */
 const WORKER_START_MS = ADAPTER_TIMEOUT_MS + SCENE_TIMEOUT_MS + FIRST_BATCH_TIMEOUT_MS;
+/** A running worker that sends no snapshot for this long counts as stuck. */
+const WORKER_SILENT_MS = 5000;
 
-async function tryWorker(sim: Running): Promise<void> {
+async function tryWorker(sim: Running, forceWebGL: boolean, onFault: OnFault): Promise<Live> {
   const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
   const post = (m: ToWorker, transfer: Transferable[] = []) => worker.postMessage(m, transfer);
   canvas.hidden = false;
+  const sceneCanvas = canvas;
   const offscreen = canvas.transferControlToOffscreen();
   post(
     {
@@ -304,7 +341,7 @@ async function tryWorker(sim: Running): Promise<void> {
       devicePixelRatio: globalThis.devicePixelRatio || 1,
       quality: startQuality(),
       autoQuality: !pinnedQuality,
-      forceWebGL: params.has('webgl'),
+      forceWebGL,
       mode: loopMode,
       bench: benching,
     },
@@ -315,8 +352,11 @@ async function tryWorker(sim: Running): Promise<void> {
   let backend = '';
   let timestamps = false;
   const first = await new Promise<Snapshot>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error(`The worker took longer than ${WORKER_START_MS / 1000} s to start the scene`)), WORKER_START_MS);
-    worker.onerror = e => (clearTimeout(t), reject(new Error(e.message || 'The worker script failed to load')));
+    const t = setTimeout(
+      () => reject(new SceneStartError(`The worker took longer than ${WORKER_START_MS / 1000} s to start the scene`, !forceWebGL)),
+      WORKER_START_MS,
+    );
+    worker.onerror = e => (clearTimeout(t), reject(new SceneStartError(e.message || 'The worker script failed to load', false)));
     worker.onmessage = (e: MessageEvent<FromWorker>) => {
       const m = e.data;
       if (m.type === 'ready') {
@@ -327,7 +367,7 @@ async function tryWorker(sim: Running): Promise<void> {
         resolve(m);
       } else if (m.type === 'error') {
         clearTimeout(t);
-        reject(new Error(m.message));
+        reject(new SceneStartError(m.message, m.webgpu));
       }
     };
   }).catch(err => {
@@ -343,16 +383,44 @@ async function tryWorker(sim: Running): Promise<void> {
   if (!dash) showBaselinePanel();
   modeLine.textContent = `${backendLine(backend, timestamps)}, in a worker`;
   showQuality(first.quality, first.qualityLowered);
-  new ResizeObserver(() => post({ type: 'resize', width: canvas.clientWidth, height: canvas.clientHeight })).observe(canvas);
+  const resize = new ResizeObserver(() =>
+    post({ type: 'resize', width: sceneCanvas.clientWidth, height: sceneCanvas.clientHeight }),
+  );
+  resize.observe(sceneCanvas);
   if (benching) showBenchRunning();
 
   // Main-thread time spent taking in snapshots, per second (snapshots arrive ~10 times a second).
   const applied: { t: number; ms: number }[] = [];
   const page = pageMeter();
   let last = first;
-  worker.onerror = null;
+  let lastSeen = performance.now();
+  let stopped = false;
+  const live: Live = {
+    backend,
+    stop() {
+      if (stopped) return;
+      stopped = true;
+      clearInterval(statsTimer);
+      resize.disconnect();
+      worker.terminate();
+      dash?.destroy();
+      panel.replaceChildren();
+    },
+  };
+  const fail = (reason: string, webgpu: boolean) => {
+    if (stopped) return;
+    live.stop();
+    onFault(reason, webgpu);
+  };
+  // An uncaught error inside the worker no longer ends the scene by itself:
+  // the worker's frame loop survives it, and only a fault report or silence does.
+  worker.onerror = e => {
+    e.preventDefault();
+    console.warn('[frameslice] worker error', e.message);
+  };
   worker.onmessage = (e: MessageEvent<FromWorker>) => {
     const m = e.data;
+    lastSeen = performance.now();
     if (m.type === 'snapshot') {
       const t0 = performance.now();
       mirror.apply(m);
@@ -364,38 +432,58 @@ async function tryWorker(sim: Running): Promise<void> {
     } else if (m.type === 'bench') {
       showBenchTable(m.rows, m.backend, m.quality, true);
     } else if (m.type === 'error') {
-      clearInterval(statsTimer);
-      worker.terminate();
-      dash?.destroy();
-      startSimulated();
-      explainNoScene('The 3D scene stopped with a GPU error on this device.', m.message);
+      fail(m.message, m.webgpu);
     }
   };
   const statsTimer = setInterval(() => {
+    // Background tabs throttle timers, so silence only counts while the page is visible.
+    if (document.visibilityState === 'visible' && performance.now() - lastSeen > WORKER_SILENT_MS) {
+      fail(`The worker sent nothing for ${WORKER_SILENT_MS / 1000} s`, backend === 'WebGPU');
+      return;
+    }
     const perSecond = applied.reduce((a, w) => a + w.ms, 0) / 2 + (dash?.workMsPerSecond() ?? 0);
     const fps = page.fps || 60;
     showStats(last.stats, perSecond / fps, true);
   }, 500);
+  document.addEventListener('visibilitychange', () => (lastSeen = performance.now()));
   Object.assign(globalThis, { frameslice: { mirror, worker } });
+  return live;
 }
 
-// ---------------------------------------------------------------- start
+// ---------------------------------------------------------------- start and fall back
 
-async function main(): Promise<void> {
-  const sim = startSimulated();
-  if (params.has('sim')) {
-    explainNoScene('You opened the page with <code>?sim</code>, so it skips the GPU.');
-    return;
-  }
-  const inWorker = wantWorker && canWorker;
-  showThread(inWorker);
-  showNote('Loading the 3D view…', SIM_TEXT);
-  modeLine.textContent = 'Simulated GPU while the scene loads';
+const inWorker = wantWorker && canWorker;
+/**
+ * Renderer order: WebGPU, then WebGL 2 with the full scene, then the
+ * simulated GPU. Each step down happens at start-up (WebGPU would not start)
+ * or while running (device lost, repeated GPU errors, a stuck worker).
+ */
+async function launch(sim: Running, forceWebGL: boolean, fellBack: string | null): Promise<void> {
   try {
-    if (inWorker) await tryWorker(sim);
-    else await tryMainThread(sim);
+    const live = await (inWorker ? tryWorker : tryMainThread)(sim, forceWebGL, (reason, webgpu) => {
+      console.warn('[frameslice] the scene stopped:', reason);
+      const next = startSimulated();
+      freshCanvas();
+      if (webgpu) {
+        showNote('Switching to WebGL 2…', `<p>WebGPU stopped on this device, so the scene is restarting on WebGL 2.</p>${SIM_TEXT}`, reason);
+        modeLine.textContent = 'Simulated GPU while the scene restarts';
+        void launch(next, true, `WebGPU stopped (${reason})`);
+      } else {
+        explainNoScene('The 3D scene stopped with a GPU error on this device.', reason);
+      }
+    });
     if (wantWorker && !canWorker) modeLine.textContent += ' (this browser cannot run it in a worker)';
+    if (fellBack) {
+      modeLine.textContent += ' · fell back from WebGPU';
+      modeLine.title = fellBack;
+    }
+    void live;
   } catch (err) {
+    if (!forceWebGL && err instanceof SceneStartError && err.webgpu) {
+      console.warn('[frameslice] WebGPU could not start, trying WebGL 2:', message(err));
+      freshCanvas();
+      return launch(sim, true, `WebGPU could not start (${message(err)})`);
+    }
     console.error('[frameslice] scene setup failed, staying on the simulation', err);
     if (inWorker) {
       explainNoScene(
@@ -406,6 +494,18 @@ async function main(): Promise<void> {
       explainNoScene('Neither WebGPU nor WebGL 2 could start the scene on this device.', message(err));
     }
   }
+}
+
+async function main(): Promise<void> {
+  const sim = startSimulated();
+  if (params.has('sim')) {
+    explainNoScene('You opened the page with <code>?sim</code>, so it skips the GPU.');
+    return;
+  }
+  showThread(inWorker);
+  showNote('Loading the 3D view…', SIM_TEXT);
+  modeLine.textContent = 'Simulated GPU while the scene loads';
+  await launch(sim, params.has('webgl'), null);
 }
 
 void main();

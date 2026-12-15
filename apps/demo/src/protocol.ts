@@ -23,7 +23,7 @@ export type ToWorker =
   | { type: 'resetStats' };
 
 /** A PCB without its handle (the handle holds GPU objects and cannot be copied). */
-export type PcbData = Omit<PCB, 'handle'> & { handle: null };
+export type PcbData = Omit<PCB, 'handle' | 'hasWork'> & { handle: null };
 
 export interface Snapshot {
   type: 'snapshot';
@@ -43,4 +43,4 @@ export type FromWorker =
   | { type: 'ready'; backend: string; hasTimestamps: boolean }
   | Snapshot
   | { type: 'bench'; rows: BenchRow[]; backend: string; quality: QualityName }
-  | { type: 'error'; message: string; stage: 'start' | 'running' };
+  | { type: 'error'; message: string; stage: 'start' | 'running'; webgpu: boolean };

@@ -1,0 +1,9 @@
+{
+  "name": "frameslice-headless",
+  "private": true,
+  "type": "module",
+  "description": "Dev-only: runs the demo scene on real WebGPU (Dawn) in Node, for screenshots and soak tests. Not part of the workspace build.",
+  "dependencies": {
+    "webgpu": "0.6.2"
+  }
+}

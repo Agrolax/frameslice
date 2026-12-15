@@ -6,7 +6,7 @@
  */
 import type { TransitionEvent } from '@frameslice/core';
 import { defaultPolicies } from '@frameslice/dashboard';
-import { autoQuality, message, runBench, startScene, type SceneRun } from './live';
+import { SceneStartError, autoQuality, message, runBench, startScene, type SceneRun } from './live';
 import type { FromWorker, PcbData, ToWorker } from './protocol';
 
 /** Rows of the trace sent with each snapshot: the Gantt chart shows the last 120 frames. */
@@ -28,7 +28,8 @@ const queued: ToWorker[] = [];
 
 function snapshot(r: SceneRun): void {
   const s = r.sched;
-  const jobs: PcbData[] = s.getJobs().map(j => ({ ...j, handle: null }));
+  // Functions cannot cross postMessage: drop the handle and hasWork.
+  const jobs: PcbData[] = s.getJobs().map(({ handle: _h, hasWork: _w, ...j }) => ({ ...j, handle: null }));
   post({
     type: 'snapshot',
     jobs,
@@ -77,7 +78,7 @@ async function start(m: Extract<ToWorker, { type: 'init' }>): Promise<void> {
       cssSize: { width: m.width, height: m.height },
     });
   } catch (err) {
-    post({ type: 'error', message: message(err), stage: 'start' });
+    post({ type: 'error', message: message(err), stage: 'start', webgpu: err instanceof SceneStartError && err.webgpu });
     return;
   }
   const r = run;
@@ -89,14 +90,18 @@ async function start(m: Extract<ToWorker, { type: 'init' }>): Promise<void> {
   post({ type: 'ready', backend: r.demo.adapter.backendName, hasTimestamps: r.demo.adapter.hasTimestamps });
   snapshot(r);
   const timer = setInterval(() => {
-    if (r.gpuError) {
+    if (r.fault) {
       clearInterval(timer);
-      post({ type: 'error', message: r.gpuError, stage: 'running' });
+      post({ type: 'error', message: r.fault, stage: 'running', webgpu: r.backend === 'WebGPU' });
       r.stop();
       run = null;
       return;
     }
-    snapshot(r);
+    try {
+      snapshot(r);
+    } catch (err) {
+      console.warn('[frameslice] snapshot failed', err);
+    }
   }, SNAPSHOT_MS);
   if (m.autoQuality) autoQuality(r, () => benching, () => (qualityLowered = true));
   if (m.bench) {

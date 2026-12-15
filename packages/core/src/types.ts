@@ -23,6 +23,12 @@ export interface JobSpec<H = unknown> {
   color?: string;
   /** Adapter-specific data: a Three.js scene + target, or fake cost params. */
   handle: H;
+  /** Optional: false when the job has nothing to do right now (e.g. no
+   * terrain chunk is waiting to be built). The job then waits in BLOCKED,
+   * like a process waiting for I/O: it is not picked and does not age, and
+   * it goes back to READY on the first frame this returns true again.
+   * Ignored for mandatory jobs. Default: always has work. */
+  hasWork?: () => boolean;
 }
 
 /** Process control block. One per job, owned by the Scheduler. */
@@ -53,6 +59,10 @@ export interface PCB<H = unknown> {
   totalMs: number;
   /** Display color from JobSpec.color, if any. */
   color?: string;
+  /** Why a BLOCKED job waits: 'deps' (an input has never been produced) or
+   * 'work' (JobSpec.hasWork returned false). null when not BLOCKED. */
+  waitingFor: 'deps' | 'work' | null;
+  hasWork?: () => boolean;
   handle: H;
 }
 
