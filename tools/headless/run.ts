@@ -9,7 +9,8 @@
  *          --soak (log every --every seconds)  --every N  --pressure X
  *          --drive (let the demo's autopilot drive)  --log file.csv
  */
-import { appendFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { FakeCanvas, counters, installWebGPU, writePng } from './gpu-env';
 
 const args = process.argv.slice(2);
@@ -20,6 +21,13 @@ const arg = (k: string, d?: string) => {
 const has = (k: string) => args.includes(`--${k}`);
 
 installWebGPU();
+// Node's fetch has no file: URLs; the scene loads its jeep model with one.
+const realFetch = globalThis.fetch;
+globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const u = input instanceof URL ? input : new URL(String(input));
+  if (u.protocol === 'file:') return new Response(readFileSync(fileURLToPath(u)));
+  return realFetch(input, init);
+}) as typeof fetch;
 const W = Number(arg('w', '960'));
 const H = Number(arg('h', '600'));
 const seconds = Number(arg('seconds', '10'));
@@ -44,10 +52,11 @@ const run = await startScene(canvas as unknown as HTMLCanvasElement, {
   mode: 'scheduled',
   devicePixelRatio: 1,
   cssSize: { width: W, height: H },
+  demo: { startZ: Number(arg('start-z', '0')) },
 });
 console.log(`scene up in ${((performance.now() - t0) / 1000).toFixed(1)} s on ${run.demo.adapter.backendName}`);
 if (arg('pressure')) run.demo.setPressure(Number(arg('pressure')));
-(run.demo as any).setAutopilot?.(true);
+run.demo.setAutopilot(true);
 
 const sample = (t: number) => {
   globalThis.gc?.();
@@ -72,6 +81,7 @@ const sample = (t: number) => {
     lost: counters.lost ?? '',
     sceneError: run.fault ?? "",
     warnings: run.warnings.count,
+    ...(run.demo as any).info?.(),
   };
 };
 if (logFile) writeFileSync(logFile, Object.keys(sample(0)).join(',') + '\n');

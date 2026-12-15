@@ -75,25 +75,72 @@ uses the wall clock.
 | Performance metrics | `packages/core/src/metrics.ts` | miss %, deferred %, fairness index, max wait, mean overhead |
 | Process termination | `scheduler.ts`, `terminate()` | moves a job to TERMINATED |
 
-## 3. The demo scene
+## 3. The demo scene: "hill road"
 
-All in `apps/demo/src/scene/`.
+A jeep drives (by itself, or with the keys) along a winding dirt road through
+hills that never end. Every piece of work that keeps that world going is a
+scheduler job, so the scheduler is not only juggling render passes but also
+the streaming that a real open-world game does. All files are in
+`apps/demo/src/scene/`.
 
-| File | Job | Cost knob (scaled by the pressure slider) |
-| --- | --- | --- |
-| `plan.ts` | (table) | names, colors, priorities and cost guesses shared by the scene, the simulated mode and the benchmark |
-| `grass.ts` | grass | blade count; the grass bends away from the ball and leaves a trail (adapted from Bruno Simon's folio-2025) |
-| `lagoon.ts` | lagoon | ripple layers |
-| `trees.ts` | trees | leaf cards in the wind (adapted from folio-2025) |
-| `clouds.ts` | clouds | cloud puffs |
-| `particles.ts` | particles | pollen and falling leaves |
-| `post.ts` | post | blur taps for bloom and tilt-shift |
-| `composite.ts` | composite (mandatory) | stacks the layers, draws the sky and island base, greys out stale layers (`stale()`) |
-| `wind.ts`, `world.ts`, `base.ts`, `shared.ts` | helpers | wind field, moving ball, island geometry, shared values |
+| Job | Kind | File | What one run does | When it is starved |
+| --- | --- | --- | --- | --- |
+| terrain | CPU, bursty | `chunks.ts`, `terrain.ts` | builds the nearest 64 m ground chunk that is missing (heights, normals, colours, one upload) | ground ahead appears a little later, inside the fog |
+| props | CPU, bursty | `props.ts` | scatters trees, bushes, rocks and flowers on up to two new chunks | new chunks are bare for a moment |
+| grass | CPU, bursty | `grass.ts` | lays out the grass tiles that moved to the front of the 7 x 7 grid | bare ground at the front edge |
+| dust | CPU, bursty | `dust.ts` | moves the dust puffs behind the rear wheels | puffs hang in the air |
+| sky | GPU | `sky.ts` | paints the sky panorama (gradient, sun, clouds) | clouds stop drifting |
+| minimap | GPU | `index.ts` | renders the top-down map | the map greys out and lags |
+| bloom | GPU | `bloom.ts` | quarter-size glow from the brightest pixels | the glow lags behind the camera |
+| draw | GPU, mandatory | `composite.ts`, `index.ts` | renders the 3D scene and composes the frame | never skipped |
 
-`index.ts` has `createDemo()`, which builds the renderer, the render targets and the
-job list. `quality.ts` has the three quality tiers: each scales every job's cost knob,
-the pixel ratio and MSAA.
+The four CPU jobs are **bursty**: they only have work while the jeep moves into
+new ground. `JobSpec.hasWork` tells the scheduler that. A job with no work sits
+in BLOCKED (`waitingFor: 'work'`, the same state an I/O wait would use), does not
+age, and is not counted as starved. When the jeep crosses into a new chunk, all
+four wake up at once, which is exactly when a good policy matters.
+
+Other files: `plan.ts` (job names, colours, priorities and cost guesses, shared
+with the simulated mode and the benchmark), `vehicle.ts` (the arcade driving
+model and the autopilot, plain math), `jeep.ts` (the jeep model, from Md's own
+jeep game, see `THIRD_PARTY_NOTICES.md`), `palette.ts`, and `quality.ts` (three
+tiers: pixel ratio, MSAA, view distance, grass count, prop density, shadow map
+size, fog distance). Controls are in `apps/demo/src/controls.ts`: arrows or WASD
+to drive, Space to brake, P for autopilot, and on a phone hold the left or right
+half of the scene (both halves brake).
+
+Everything a dropped chunk used is freed on the spot: its geometry, and also the
+renderer's per-object state (`mesh.dispatchEvent({ type: 'dispose' })`). Without
+that last line three.js keeps uniform buffers for every pass that ever drew the
+mesh, and the GPU buffer count grew by about 100 a minute in the soak test.
+
+One three.js detail cost an evening: a TSL `uniform()` lives in the object group
+by default, and three only refreshes object-group uniforms when that object
+changes. Static meshes (the ground chunks) kept an old fog camera position, so
+the ground faded to fog colour after 20 seconds. Every uniform that changes per
+frame now calls `.setGroup(renderGroup)`.
+
+### Renderer order and what happens on a crash
+
+1. **WebGPU** first, when `navigator.gpu` gives an adapter.
+2. **WebGL 2** with the full scene (three's WebGPURenderer with `forceWebGL`),
+   when WebGPU is missing, fails to start, or faults while running.
+3. **Simulated GPU** (the fake adapter, no picture) only when neither starts.
+
+Why this order: WebGPU gives real GPU timestamps per job, so the scheduler's cost
+estimates are exact; WebGL 2 runs everywhere but times jobs on the CPU clock;
+the simulation keeps the dashboard useful on any machine. A canvas keeps the
+first kind of context it was given, so a fall back always swaps in a fresh canvas
+(`freshCanvas()` in `main.ts`).
+
+Only real failures stop the scene (`live.ts`): the device or context was lost,
+the GPU reported 5 validation or out-of-memory errors, 3 batches in a row threw,
+or 30 frames in a row failed. Warnings and a single bad frame are counted and
+shown, not fatal. The scheduler's watchdog (`BatchTimeoutError`, 3 s by default)
+stops a batch that never comes back, so a hung GPU cannot freeze the loop. In
+worker mode the page also watches for silence from the worker while the tab is
+visible. A fault on WebGPU restarts the scene on WebGL 2; a fault on WebGL 2 ends
+on the simulation with the reason shown under the heading.
 
 `apps/demo/src/main.ts` starts a scheduler on the fake adapter first
 (`startSimulated()`), so the dashboard is never empty. Then it starts the live
@@ -116,15 +163,20 @@ that hangs or fails stays on the simulation and shows the error text under the
 heading. `live.ts` also has `autoQuality()` (drops a tier under 50 fps) and
 `runBench()` (the `?bench` table).
 
-What to expect when the budget is tight (see `bench/results/summary.md`):
+What to expect when the budget is tight (see `bench/results/summary.md` for numbers):
 
-- **SJF** never runs grass, the most expensive job, so the grass stays frozen and grey.
-- **Priority** (no aging) starves the lowest-priority jobs: post first, then particles and clouds.
-- **Priority + aging** runs everything eventually. Frozen jobs build up priority and catch up.
+- **SJF** never runs terrain, the most expensive bursty job, even with a 16 ms
+  budget; at tighter budgets minimap, sky and bloom freeze too.
+- **Priority** (no aging) keeps terrain and props flowing, and starves sky,
+  minimap and bloom (the lowest priorities) from a 12 ms budget down.
+- **Priority + aging** runs everything eventually: starved passes build up
+  priority and catch up, with waits of about 20 to 30 frames.
 - **Round Robin** is the fairest. Every job stutters a little, and none freezes for long.
-- **FCFS** doesn't starve anyone here, because a job that ran goes to the back of the
-  queue. Its cost is the convoy effect: when the next job doesn't fit, the batch stops,
-  so less of the budget is used (0.77 utilisation at 6 ms, against 0.89 for Round Robin).
+- **FCFS** also starves no one, because a job that ran goes to the back; its cost
+  is the convoy effect, which shows as more missed frames at 8 ms than SJF.
+
+The benchmark gives every job work in every frame, which is harder than the live
+scene, where the four CPU jobs only have work while new ground streams in.
 
 ## 4. The dashboard
 
@@ -176,8 +228,8 @@ in Vercel (no settings to change), or run `npx vercel` and then `npx vercel --pr
 from the repo root. The site is static: there is no server code and there are no
 environment variables.
 
-Browsers without WebGPU get the island on WebGL 2. Only a browser where neither
-works sees a short note in place of the island, and the dashboard keeps running on a
+Browsers without WebGPU get the full scene on WebGL 2. Only a browser where neither
+works sees a short note in place of the scene, and the dashboard keeps running on a
 simulated GPU (`startSimulated()` in `main.ts`).
 
 ## 7. Adding things

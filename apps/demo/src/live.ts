@@ -4,8 +4,8 @@
  * (worker.ts).
  */
 import { PriorityAging, Scheduler } from '@frameslice/core';
-import type { Demo } from './scene';
-import { JOB_NAMES } from './scene/plan';
+import type { Demo, DemoOptions } from './scene';
+import { BURSTY } from './scene/plan';
 import { QUALITY, QUALITY_ORDER, type QualityName } from './scene/quality';
 
 export const BUDGET_MS = 16;
@@ -138,6 +138,8 @@ export interface StartOptions {
   cssSize?: { width: number; height: number };
   /** Called after each frame of the live loop. */
   onFrame?: () => void;
+  /** Passed on to createDemo (dev tools: start further along the road). */
+  demo?: Partial<DemoOptions>;
 }
 
 /** Uncaptured GPU errors tolerated before the scene counts as broken. */
@@ -203,6 +205,7 @@ export async function startScene(canvas: HTMLCanvasElement | OffscreenCanvas, op
         quality: QUALITY[opts.quality],
         forceWebGL: !webgpu,
         devicePixelRatio: opts.devicePixelRatio,
+        ...opts.demo,
         staleness: name => {
           const job = sched?.getJob(name);
           if (!job || mode === 'baseline' || job.lastServedFrame < 0) return 0;
@@ -348,7 +351,11 @@ export interface BenchRow {
   fps: number;
   p95Ms: number;
   cpuMs: number;
-  /** Share of skippable jobs left out per frame, deferred frames counted as all left out. */
+  /**
+   * Share of the steady GPU jobs (sky, minimap, bloom) left out per frame,
+   * deferred frames counted as all left out. The bursty CPU jobs are not
+   * counted: they often have no work, and waiting for work is not a skip.
+   */
   skipped: number | null;
 }
 
@@ -360,7 +367,6 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
  */
 export async function runBench(run: SceneRun): Promise<BenchRow[]> {
   const rows: BenchRow[] = [];
-  const skippable = JOB_NAMES.length;
   for (const pressure of [1, 2, 3]) {
     for (const mode of ['baseline', 'scheduled'] as const) {
       run.mode = mode;
@@ -372,8 +378,9 @@ export async function runBench(run: SceneRun): Promise<BenchRow[]> {
       let skipped: number | null = null;
       if (mode === 'scheduled') {
         const recs = run.sched.getTrace().filter(r => r.frame > f0);
-        const mandatory = new Set(run.sched.getJobs().filter(j => j.mandatory).map(j => j.id));
-        const left = recs.map(r => (r.deferred ? skippable : skippable - r.batch.filter(id => !mandatory.has(id)).length));
+        const steady = new Set(run.sched.getJobs().filter(j => !j.mandatory && !(BURSTY as ReadonlySet<string>).has(j.name)).map(j => j.id));
+        const skippable = Math.max(1, steady.size);
+        const left = recs.map(r => (r.deferred ? skippable : skippable - r.batch.filter(id => steady.has(id)).length));
         skipped = recs.length ? left.reduce((a, b) => a + b, 0) / (recs.length * skippable) : null;
       }
       rows.push({ mode, pressure, fps: run.meter.fps, p95Ms: run.meter.p95Ms, cpuMs: run.meter.cpuMs, skipped });

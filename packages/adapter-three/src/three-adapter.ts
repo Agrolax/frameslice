@@ -78,9 +78,13 @@ interface BackendLike {
 class PassRecorder extends InspectorBase {
   currentJob: JobId | null = null;
   sink: Map<string, JobId> | null = null;
+  /** Jobs that drew at least one pass in the current batch, timed or not. */
+  readonly drew = new Set<JobId>();
 
   override beginRender(uid?: string): void {
-    if (uid !== undefined && this.sink !== null && this.currentJob !== null) this.sink.set(uid, this.currentJob);
+    if (this.currentJob === null) return;
+    this.drew.add(this.currentJob);
+    if (uid !== undefined && this.sink !== null) this.sink.set(uid, this.currentJob);
   }
 }
 
@@ -238,13 +242,17 @@ export class ThreeAdapter implements Adapter {
     this.beforeBatch?.(timeSec, frame);
 
     const passes = new Map<string, JobId>();
+    const cpuMs = new Map<JobId, number>();
     const start = globalThis.performance.now();
     this.recorder.sink = passes;
+    this.recorder.drew.clear();
     try {
       for (const job of ordered(batch)) {
         const layer = job.handle as ThreeLayer;
         this.recorder.currentJob = job.id;
+        const t0 = globalThis.performance.now();
         layer.render(this.renderer, layer.target, timeSec, this.repeatsFor(layer), this.pressureValue);
+        cpuMs.set(job.id, globalThis.performance.now() - t0);
       }
     } finally {
       this.recorder.currentJob = null;
@@ -261,10 +269,14 @@ export class ThreeAdapter implements Adapter {
     await this.gpuIdle();
     const wallMs = globalThis.performance.now() - start;
 
+    // A job that drew passes costs its GPU time; a job that drew nothing (CPU
+    // work such as building geometry) costs the CPU time it took. Without GPU
+    // timing for every job that drew, the batch falls back to the wall clock.
+    const drew = new Set(this.recorder.drew);
     let perJobMs: Map<JobId, number> | null = new Map();
     let total = 0;
     for (const j of batch) {
-      const ms = this.latestMs.get(j.id);
+      const ms = drew.has(j.id) ? (this.hasTimestamps ? this.latestMs.get(j.id) : undefined) : cpuMs.get(j.id);
       if (ms === undefined) {
         perJobMs = null;
         break;

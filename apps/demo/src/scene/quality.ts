@@ -1,26 +1,35 @@
 /**
- * Quality tiers. The scene was first tuned without real hardware, at what is
- * now "high"; on a small GPU (GT 1030 class, or integrated graphics) that is
- * too much work for 60 frames a second. Lower tiers draw fewer grass blades,
- * leaf cards, cloud puffs, particles, ripple layers and blur taps, turn off
- * MSAA and, on "low", render at three quarters of the screen resolution.
+ * Quality tiers. "medium" is the default on desktops and "low" on phones;
+ * the page steps down by itself when it cannot hold 50 fps (unless the tier
+ * is pinned with ?quality=). Only the pixel ratio changes live; the rest is
+ * fixed when the world is built.
  */
 export type QualityName = 'low' | 'medium' | 'high';
 
 export interface Quality {
   name: QualityName;
-  /** Multiplier on every job's work knob (instance counts, loop lengths). */
-  scale: number;
   /** Cap on devicePixelRatio. Below 1 renders fewer pixels and lets the browser scale up. */
   pixelRatio: number;
-  /** MSAA samples for the layer targets. Fixed when the scene is built. */
+  /** MSAA samples for the main scene target. */
   msaa: 0 | 4;
+  /** Chunks kept around the jeep, in chunk widths (64 m). */
+  radius: number;
+  /** Grid squares per chunk side. */
+  segments: number;
+  /** Grass blades per 8 m tile. */
+  grassPerTile: number;
+  /** Multiplier on trees, bushes, rocks and flowers. */
+  density: number;
+  /** Sun shadow map size, 0 = no shadow map. */
+  shadowMap: number;
+  /** Where the fog starts and where it is complete (m). */
+  fog: [number, number];
 }
 
 export const QUALITY: Record<QualityName, Quality> = {
-  low: { name: 'low', scale: 0.35, pixelRatio: 0.75, msaa: 0 },
-  medium: { name: 'medium', scale: 0.6, pixelRatio: 1, msaa: 0 },
-  high: { name: 'high', scale: 1, pixelRatio: 1, msaa: 4 },
+  low: { name: 'low', pixelRatio: 0.75, msaa: 0, radius: 3, segments: 18, grassPerTile: 300, density: 0.6, shadowMap: 0, fog: [45, 175] },
+  medium: { name: 'medium', pixelRatio: 1, msaa: 0, radius: 4, segments: 24, grassPerTile: 650, density: 0.85, shadowMap: 1024, fog: [55, 235] },
+  high: { name: 'high', pixelRatio: 1, msaa: 4, radius: 5, segments: 28, grassPerTile: 1000, density: 1, shadowMap: 2048, fog: [65, 300] },
 };
 
 export const QUALITY_ORDER: readonly QualityName[] = ['low', 'medium', 'high'];

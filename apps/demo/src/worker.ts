@@ -52,6 +52,12 @@ function handle(r: SceneRun, m: ToWorker): void {
     case 'pressure':
       r.demo.setPressure(m.x);
       break;
+    case 'drive':
+      r.demo.setInput(m.input);
+      break;
+    case 'autopilot':
+      r.demo.setAutopilot(m.on);
+      break;
     case 'budget':
       r.sched.frameBudgetMs = m.ms;
       break;

@@ -2,6 +2,7 @@
 import type { FrameRecord, Metrics, PCB, TransitionEvent } from '@frameslice/core';
 import type { BenchRow, LoopMode, Stats } from './live';
 import type { QualityName } from './scene/quality';
+import type { DriveInput } from './scene/vehicle';
 
 export type ToWorker =
   | {
@@ -20,7 +21,9 @@ export type ToWorker =
   | { type: 'pressure'; x: number }
   | { type: 'budget'; ms: number }
   | { type: 'policy'; name: string }
-  | { type: 'resetStats' };
+  | { type: 'resetStats' }
+  | { type: 'drive'; input: DriveInput }
+  | { type: 'autopilot'; on: boolean };
 
 /** A PCB without its handle (the handle holds GPU objects and cannot be copied). */
 export type PcbData = Omit<PCB, 'handle' | 'hasWork'> & { handle: null };

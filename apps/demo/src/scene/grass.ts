@@ -1,290 +1,231 @@
-/*
- * Grass and trail map adapted from Bruno Simon's folio-2025:
- * - sources/Game/World/Grass.js: one triangle per blade (tip, left, right
- *   picked by vertexIndex % 3), blades turned to face the camera, wind
- *   offset weighted by tipness and height.
- * - sources/Game/Tracks.js: a ribbon drawn additively by a top-down
- *   orthographic camera into a small render target, which the grass samples
- *   to press blades down where something has passed.
- * - sources/Game/Terrain.js: the world-to-uv lookup into that trail map.
- * Changed: the ribbon follows the ball's analytic path back in time instead
- * of a CPU history texture (so the trail recovers with time and survives
- * starvation), it also stores the travel direction so pressed blades lean
- * along it, blades bend away from the ball itself, island-only placement,
- * a blade-count knob, and our own toon coloring.
- *
- * Copyright (c) 2025 Bruno Simon. MIT License, see THIRD_PARTY_NOTICES.md.
+/**
+ * Grass near the jeep: a 7 x 7 grid of 8 m tiles that follows it. Every tile
+ * owns a fixed block of blade instances. When the jeep moves on, the tiles
+ * that fell behind are reused for the ground ahead: the "grass" job lays out
+ * their blades again (position on the height field, lean, colour from the
+ * ground). A starved grass job leaves bare ground at the front edge for a
+ * moment; the blades fade out with distance so the edge is soft.
  */
 import {
-  AdditiveBlending,
+  BufferAttribute,
   BufferGeometry,
-  DoubleSide,
-  Float32BufferAttribute,
-  HalfFloatType,
-  LinearFilter,
-  Mesh,
-  MeshBasicNodeMaterial,
-  OrthographicCamera,
-  PlaneGeometry,
-  RenderTarget,
-  Scene,
-  Sphere,
+  DynamicDrawUsage,
+  InstancedBufferAttribute,
+  InstancedMesh,
+  Matrix4,
+  MeshLambertNodeMaterial,
+  Quaternion,
   Vector3,
-  type WebGPURenderer,
+  type Group,
+  type Node,
 } from 'three/webgpu';
 import {
-  Fn,
-  abs,
-  atan,
-  attribute,
-  cameraPosition,
-  clamp,
-  dot,
+  distance,
   float,
-  length,
-  max,
+  instanceIndex,
+  instancedBufferAttribute,
   mix,
-  normalize,
-  positionGeometry,
-  pow,
-  rotateUV,
-  sign,
+  positionLocal,
+  renderGroup,
+  sin,
   smoothstep,
-  step,
-  texture,
+  time,
   uniform,
-  uniformArray,
   uv,
-  varying,
   vec2,
   vec3,
   vec4,
-  vertexIndex,
 } from 'three/tsl';
-import { renderPass } from '@frameslice/adapter-three';
-import { createOccluders, type IslandGeometry } from './base';
-import { PALETTE, col, knobFactor, rng, sunDir } from './shared';
-import { windOffset } from './wind';
-import {
-  BALL_R,
-  ISLAND_TOP,
-  LAGOON,
-  SAND_R,
-  SHADOW_TINT,
-  TREES,
-  ballPos,
-  ballXZNode,
-  groundShadow,
-  rimRadius,
-  sceneTime,
-} from './world';
+import { PALETTE, linear, mixRgb } from './palette';
+import { hash2, type World } from './terrain';
 
-/** Side of the square the trail map covers, centred on the island. */
-const TRACK_SIZE = 10.4;
-const TRACK_HALF = TRACK_SIZE / 2;
-const TRACK_RES = 256;
-/** How far back in time the trail reaches; blades recover over this span. */
-const TRAIL_SECONDS = 7;
-const TRAIL_SEGMENTS = 96;
-const TRAIL_HALF_WIDTH = BALL_R * 1.25;
+export const GRASS_TILE = 8;
+const GRID = 7;
 
-/** Normal blade count at pressure 1. The knob scales it up to KNOB_MAX_PRESSURE times. */
-export const GRASS_BASE_COUNT = 40000;
-
-/**
- * The trail map. Each texel holds (travel.x * a, travel.z * a, a) summed
- * additively, where a is how pressed the grass is there.
- */
-function createTracks() {
-  const target = new RenderTarget(TRACK_RES, TRACK_RES, {
-    type: HalfFloatType,
-    depthBuffer: false,
-    minFilter: LinearFilter,
-    magFilter: LinearFilter,
-  });
-  const camera = new OrthographicCamera(-TRACK_HALF, TRACK_HALF, TRACK_HALF, -TRACK_HALF, 0.1, 10);
-  camera.position.y = 5;
-  camera.rotation.x = -Math.PI * 0.5;
-  const scene = new Scene();
-  scene.add(camera);
-
-  const geometry = new PlaneGeometry(1, 1, TRAIL_SEGMENTS, 1);
-  geometry.translate(0.5, 0, 0);
-  const material = new MeshBasicNodeMaterial({ depthTest: false, depthWrite: false, transparent: true });
-  material.blending = AdditiveBlending;
-
-  // Ratio 0 = the ball now, 1 = where it was TRAIL_SECONDS ago.
-  const ratio = uv().x;
-  const age = ratio.mul(TRAIL_SECONDS);
-  const here = ballXZNode(sceneTime.sub(age));
-  const before = ballXZNode(sceneTime.sub(age).sub(0.08));
-  const travel = normalize(here.sub(before));
-
-  material.positionNode = Fn(() => {
-    const side = sign(positionGeometry.y).mul(-1);
-    const across = vec2(travel.y.negate(), travel.x).mul(side).mul(TRAIL_HALF_WIDTH);
-    return vec3(here.x.add(across.x), 0, here.y.add(across.y));
-  })();
-
-  material.outputNode = Fn(() => {
-    const endAlpha = float(1).sub(smoothstep(0.05, 1, ratio));
-    const startAlpha = smoothstep(0, 0.012, ratio);
-    const edgeAlpha = pow(max(float(1).sub(abs(uv().y.sub(0.5)).mul(2)), 0), 0.6);
-    const alpha = endAlpha.mul(startAlpha).mul(edgeAlpha);
-    return vec4(travel.x, travel.y, 1, alpha);
-  })();
-
-  const mesh = new Mesh(geometry, material);
-  mesh.frustumCulled = false;
-  scene.add(mesh);
-
-  return {
-    texture: target.texture,
-    render(renderer: WebGPURenderer) {
-      renderPass(renderer, scene, camera, target, true, 0x000000, 0);
-    },
-    async compile(renderer: WebGPURenderer) {
-      const prev = renderer.getRenderTarget();
-      renderer.setRenderTarget(target);
-      try {
-        await renderer.compileAsync(scene, camera);
-      } finally {
-        renderer.setRenderTarget(prev);
-      }
-    },
-    dispose() {
-      target.dispose();
-      geometry.dispose();
-      material.dispose();
-    },
-  };
-}
-
-/** Blade roots scattered over the island top, in random order so any prefix is an even subset. */
-function bladeGeometry(maxCount: number): BufferGeometry {
-  const rand = rng(21);
-  const position = new Float32Array(maxCount * 9);
-  const blade = new Float32Array(maxCount * 6);
-  let placed = 0;
-  for (let tries = 0; placed < maxCount && tries < maxCount * 4; tries++) {
-    const a = rand() * Math.PI * 2;
-    const rim = rimRadius(a) - 0.08;
-    const r = Math.sqrt(rand()) * rim;
-    const x = Math.cos(a) * r;
-    const z = Math.sin(a) * r;
-    const toLagoon = Math.hypot(x - LAGOON.x, z - LAGOON.z);
-    if (toLagoon < SAND_R - 0.05) continue;
-    if (TREES.some(t => Math.hypot(x - t.x, z - t.z) < 0.17)) continue;
-    // Shorter towards the rim and the sand, so edges read as a soft lawn.
-    const edge = Math.min(1, (rim - r) / 0.45) * Math.min(1, (toLagoon - SAND_R + 0.05) / 0.35);
-    const height = (0.55 + rand() * 0.45) * (0.35 + 0.65 * edge);
-    const hue = rand();
-    for (let v = 0; v < 3; v++) {
-      position.set([x, ISLAND_TOP, z], placed * 9 + v * 3);
-      blade.set([height, hue], placed * 6 + v * 2);
-    }
-    placed++;
-  }
+function bladeGeometry(): BufferGeometry {
+  // A tapered blade, 3 triangles, base at y = 0, height 1, width 0.12.
+  const w = 0.06;
+  const pos = [-w, 0, 0, w, 0, 0, -w * 0.7, 0.45, 0.02, w * 0.7, 0.45, 0.02, 0, 1, 0.08];
+  const uvs = [0, 0, 1, 0, 0, 0.45, 1, 0.45, 0.5, 1];
   const g = new BufferGeometry();
-  g.setAttribute('position', new Float32BufferAttribute(position.subarray(0, placed * 9), 3));
-  g.setAttribute('blade', new Float32BufferAttribute(blade.subarray(0, placed * 6), 2));
-  g.boundingSphere = new Sphere(new Vector3(0, ISLAND_TOP, 0), 6);
+  g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
+  g.setAttribute('uv', new BufferAttribute(new Float32Array(uvs), 2));
+  g.setAttribute('normal', new BufferAttribute(new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]), 3));
+  // Both windings, so the back is a front face too: with side: DoubleSide the
+  // back would get its normal flipped downwards and turn dark.
+  g.setIndex([0, 1, 2, 2, 1, 3, 2, 3, 4, 2, 1, 0, 3, 1, 2, 4, 3, 2]);
   return g;
 }
 
-export function createGrass(geo: IslandGeometry, baseCount = GRASS_BASE_COUNT, maxFactor = 4) {
-  const scene = new Scene();
-  const tracks = createTracks();
-  const geometry = bladeGeometry(Math.round(baseCount * maxFactor));
-  const maxBlades = geometry.getAttribute('position').count / 3;
+interface Tile {
+  /** World tile coordinates this block currently holds. */
+  tx: number;
+  tz: number;
+  /** Needs laying out again. */
+  dirty: boolean;
+}
 
-  const bladeWidth = uniform(0.022);
-  const bladeHeight = uniform(0.3);
+const ZERO = new Matrix4().makeScale(0, 0, 0);
+const _m = new Matrix4();
+const _q = new Quaternion();
+const _q2 = new Quaternion();
+const _p = new Vector3();
+const _s = new Vector3();
+const _y = new Vector3(0, 1, 0);
+const _x = new Vector3(1, 0, 0);
 
-  // Blade shape: tip, left, right (from Bruno's Grass.js).
-  const bladeShape = uniformArray([0, 1, 1, 0, -1, 0], 'float' as const);
-  const vertexLoopIndex = varying(vertexIndex.toFloat().mod(3));
-  const tipness = varying(step(vertexLoopIndex, 0.5));
+const COL = {
+  light: linear(PALETTE.grassLight),
+  dark: linear(PALETTE.grassDark),
+  dry: linear(PALETTE.dryGrass),
+};
 
-  const root = positionGeometry;
-  const rootXZ = vec2(root.x, root.z);
-  const data = attribute<'vec2'>('blade', 'vec2');
+export class Grass {
+  readonly mesh: InstancedMesh;
+  private readonly tint: InstancedBufferAttribute;
+  /** Blade root (world x, z) per instance, for the wind phase and the distance fade. */
+  private readonly root: InstancedBufferAttribute;
+  private readonly tiles: Tile[] = [];
+  private readonly material: MeshLambertNodeMaterial;
+  /** Where the blades fade out, for the shader. renderGroup: refreshed every render (see index.ts). */
+  readonly focus = uniform(new Vector3()).setGroup(renderGroup);
+  private cx = Number.NaN;
+  private cz = Number.NaN;
+  private uploadPending = false;
 
-  // Trail map lookup: same world-to-uv mapping as Bruno's Terrain.js.
-  const track = texture(tracks.texture, rootXZ.add(TRACK_HALF).div(TRACK_SIZE));
-  const press = clamp(track.b, 0, 1);
-  const travel = track.rg.div(max(track.b, 0.001));
+  constructor(
+    private readonly world: World,
+    group: Group,
+    private readonly perTile: number,
+  ) {
+    const n = GRID * GRID * perTile;
+    const geo = bladeGeometry();
+    this.tint = new InstancedBufferAttribute(new Float32Array(n * 3), 3);
+    this.tint.setUsage(DynamicDrawUsage);
+    this.root = new InstancedBufferAttribute(new Float32Array(n * 2), 2);
+    this.root.setUsage(DynamicDrawUsage);
+    const root = instancedBufferAttribute(this.root, 'vec2') as unknown as Node<'vec2'>;
+    const m = new MeshLambertNodeMaterial();
+    const t = instancedBufferAttribute(this.tint, 'vec3') as unknown as Node<'vec3'>;
+    const tip = uv().y;
+    m.colorNode = vec4(t.mul(mix(float(0.78), float(1.12), tip)), 1);
+    // Sway with the wind, more at the tip; shrink with distance from the jeep.
+    const sway = sin(time.mul(1.7).add(float(instanceIndex).mul(0.731)))
+      .mul(0.08)
+      .add(sin(time.mul(0.6).add(root.x.mul(0.05)).add(root.y.mul(0.04))).mul(0.12));
+    const bend = tip.mul(tip);
+    const swayed = positionLocal.add(vec3(sway.mul(bend), 0, sway.mul(bend).mul(0.5)));
+    // Fade by shrinking (no transparency): blades within 18 m full size, gone by 27 m.
+    const fade = smoothstep(27, 18, distance(root, vec2(this.focus.x, this.focus.z)));
+    m.positionNode = swayed.mul(vec3(1, fade, 1));
+    this.material = m;
+    this.mesh = new InstancedMesh(geo, m, n);
+    this.mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.mesh.frustumCulled = false;
+    this.mesh.receiveShadow = true;
+    this.mesh.layers.set(1);
+    for (let i = 0; i < n; i++) this.mesh.setMatrixAt(i, ZERO);
+    for (let i = 0; i < GRID * GRID; i++) this.tiles.push({ tx: Number.NaN, tz: Number.NaN, dirty: false });
+    group.add(this.mesh);
+  }
 
-  // Bend away from the ball itself.
-  const toBall = rootXZ.sub(vec2(ballPos.x, ballPos.z));
-  const push = float(1).sub(smoothstep(BALL_R * 0.6, BALL_R * 2.8, length(toBall)));
-  const away = toBall.div(max(length(toBall), 0.001));
+  /** Every frame: which world tiles should be around (x, z); marks blocks that must be laid out again. */
+  focusOn(x: number, z: number): void {
+    this.focus.value.set(x, 0, z);
+    const cx = Math.floor(x / GRASS_TILE);
+    const cz = Math.floor(z / GRASS_TILE);
+    if (cx === this.cx && cz === this.cz) return;
+    this.cx = cx;
+    this.cz = cz;
+    const half = (GRID - 1) / 2;
+    for (let j = -half; j <= half; j++) {
+      for (let i = -half; i <= half; i++) {
+        const tx = cx + i;
+        const tz = cz + j;
+        // Each world tile always maps to the same block, so tiles that stay in range keep their blades.
+        const b = (((tx % GRID) + GRID) % GRID) + (((tz % GRID) + GRID) % GRID) * GRID;
+        const tile = this.tiles[b]!;
+        if (tile.tx !== tx || tile.tz !== tz) {
+          tile.tx = tx;
+          tile.tz = tz;
+          tile.dirty = true;
+        }
+      }
+    }
+  }
 
-  const pressV = varying(max(press, push.mul(0.6)));
-  const shadeV = varying(groundShadow(rootXZ));
-  const hueV = varying(data.y);
+  /** Tiles waiting to be laid out. */
+  get pending(): number {
+    let n = 0;
+    for (const t of this.tiles) if (t.dirty) n++;
+    return n;
+  }
 
-  const material = new MeshBasicNodeMaterial({ side: DoubleSide });
-  material.positionNode = Fn(() => {
-    const height = bladeHeight
-      .mul(data.x)
-      .mul(float(1).sub(press.mul(0.72)))
-      .mul(float(1).sub(push.mul(0.5)));
-    const i = vertexLoopIndex.mul(2).toInt();
-    const shape = vec3(bladeShape.element(i).mul(bladeWidth), bladeShape.element(i.add(1)).mul(height), 0);
-    const p = vec3(root.x, root.y, root.z).add(shape).toVar();
+  /** Lays out up to `count` dirty tiles, nearest first. The "grass" job. */
+  layout(count: number): number {
+    const dirty = this.tiles
+      .map((t, b) => ({ t, b }))
+      .filter(e => e.t.dirty)
+      .sort((a, b) => (a.t.tx - this.cx) ** 2 + (a.t.tz - this.cz) ** 2 - ((b.t.tx - this.cx) ** 2 + (b.t.tz - this.cz) ** 2));
+    let done = 0;
+    for (const { t, b } of dirty) {
+      if (done >= count) break;
+      this.layTile(t, b);
+      t.dirty = false;
+      done++;
+    }
+    if (done > 0) this.uploadPending = true;
+    return done;
+  }
 
-    // Face the camera: rotate the blade around its root in the ground plane.
-    const angleToCamera = atan(root.z.sub(cameraPosition.z), root.x.sub(cameraPosition.x)).add(-Math.PI * 0.5);
-    p.xz.assign(rotateUV(p.xz, angleToCamera, rootXZ));
+  private layTile(t: Tile, block: number): void {
+    const w = this.world;
+    const base = block * this.perTile;
+    const x0 = t.tx * GRASS_TILE;
+    const z0 = t.tz * GRASS_TILE;
+    for (let k = 0; k < this.perTile; k++) {
+      const h1 = hash2(t.tx * 4096 + k, t.tz, 11);
+      const h2 = hash2(t.tx, t.tz * 4096 + k, 23);
+      const h3 = hash2(k, t.tx ^ t.tz, 37);
+      const x = x0 + h1 * GRASS_TILE;
+      const z = z0 + h2 * GRASS_TILE;
+      const ny = w.normalY(x, z, 0.8);
+      const kind = w.ground(x, z, ny);
+      if (kind === 'dirt' || kind === 'rock') {
+        this.mesh.setMatrixAt(base + k, ZERO);
+        continue;
+      }
+      const y = w.height(x, z) - 0.05;
+      _p.set(x, y, z);
+      _q.setFromAxisAngle(_y, h3 * 6.283);
+      _q2.setFromAxisAngle(_x, (h1 - 0.5) * 0.5);
+      _q.multiply(_q2);
+      const hgt = (kind === 'dry' ? 0.42 : 0.3) + h2 * 0.3;
+      _s.set(1 + h3, hgt, 1);
+      this.mesh.setMatrixAt(base + k, _m.compose(_p, _q, _s));
+      const mt = w.mottle(x, z);
+      const c =
+        kind === 'dry'
+          ? mixRgb(COL.dry, COL.light, h3 * 0.4)
+          : mixRgb(COL.light, COL.dark, Math.min(1, Math.max(0, mt * 1.1 - 0.15 + (h3 - 0.5) * 0.3)));
+      this.tint.setXYZ(base + k, c[0], c[1], c[2]);
+      this.root.setXY(base + k, x, z);
+    }
+  }
 
-    // Wind, then the trail lean and the push away from the ball.
-    const w = windOffset(rootXZ).mul(tipness).mul(height).mul(2);
-    const lean = travel.mul(press).mul(bladeHeight.mul(data.x).mul(0.85)).add(away.mul(push).mul(0.22)).mul(tipness);
-    p.addAssign(vec3(w.x.add(lean.x), 0, w.y.add(lean.y)));
-    return p;
-  })();
+  /** Uploads the instance buffers if any tile changed. */
+  flush(): void {
+    if (!this.uploadPending) return;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.tint.needsUpdate = true;
+    this.root.needsUpdate = true;
+    this.uploadPending = false;
+  }
 
-  // Fragment: dark sage root to golden tips, lighter where pressed, lavender shade under trees.
-  const tipCol = mix(col(PALETTE.bladeMid), col(PALETTE.bladeTip), hueV);
-  let c = mix(col(PALETTE.bladeBase), tipCol, pow(tipness, 0.9));
-  c = mix(c, col(PALETTE.bladePressed), pressV.mul(0.55).mul(tipness.mul(0.6).add(0.4)));
-  c = mix(c, c.mul(col(SHADOW_TINT)).mul(1.2), shadeV);
-  // Golden-hour backlight through the tips when looking towards the sun.
-  const viewDir = normalize(cameraPosition.sub(vec3(root.x, root.y, root.z)));
-  const backlight = pow(max(dot(viewDir.negate(), sunDir), 0), 3).mul(tipness).mul(0.35);
-  material.colorNode = vec4(c.add(col(PALETTE.sunGlow).mul(backlight)), 1);
-
-  const mesh = new Mesh(geometry, material);
-  mesh.frustumCulled = false;
-  scene.add(createOccluders(geo, ['trunks', 'ball']), mesh);
-
-  let blades = Math.min(maxBlades, baseCount);
-  const setCount = (n: number) => {
-    blades = Math.max(1, Math.min(maxBlades, Math.round(n)));
-    geometry.setDrawRange(0, blades * 3);
-    // Denser grass gets thinner blades, so coverage stays about the same.
-    bladeWidth.value = 0.022 * Math.min(1.6, Math.max(0.7, Math.sqrt(baseCount / blades)));
-  };
-  setCount(blades);
-
-  return {
-    scene,
-    get count() {
-      return blades;
-    },
-    knob(pressure: number) {
-      setCount(baseCount * knobFactor(pressure));
-    },
-    /** Draws the trail map; runs before the blades in the same job. */
-    before(renderer: WebGPURenderer) {
-      tracks.render(renderer);
-    },
-    compileExtra: (renderer: WebGPURenderer) => tracks.compile(renderer),
-    dispose() {
-      tracks.dispose();
-      geometry.dispose();
-      material.dispose();
-    },
-  };
+  dispose(): void {
+    this.mesh.removeFromParent();
+    this.mesh.geometry.dispose();
+    this.mesh.dispose();
+    this.material.dispose();
+  }
 }

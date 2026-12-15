@@ -1,71 +1,98 @@
+/**
+ * "Hill road": an endless hilly world with a jeep on a winding dirt road.
+ * Everything that changes as the jeep moves is a scheduler job:
+ *
+ *   terrain  CPU  builds the 64 m ground chunks coming into range (nearest first)
+ *   props    CPU  scatters trees, bushes, rocks and flowers on new chunks
+ *   grass    CPU  lays out the grass tiles around the jeep
+ *   dust     CPU  moves the dust puffs behind the wheels
+ *   sky      GPU  repaints the sky panorama (drifting clouds)
+ *   minimap  GPU  draws the top-down map in the corner
+ *   bloom    GPU  blurs the brightest parts of last frame into a glow
+ *   draw     GPU  (mandatory) draws the frame and the final composite
+ *
+ * The CPU jobs only have work some of the time, so they use the core's
+ * `hasWork`: with nothing to do they wait in BLOCKED like a process waiting
+ * on I/O, and do not age. A starved job shows: chunks pop in late, trees
+ * appear after the ground, clouds and the minimap freeze, dust hangs.
+ */
 import type { JobSpec } from '@frameslice/core';
-import { SceneLayer, ThreeAdapter, renderPass, type ThreeLayer } from '@frameslice/adapter-three';
+import { ThreeAdapter, renderPass, type ThreeLayer } from '@frameslice/adapter-three';
 import {
+  Color,
+  DirectionalLight,
+  Group,
+  HalfFloatType,
+  HemisphereLight,
   MathUtils,
+  MeshLambertNodeMaterial,
+  NeutralToneMapping,
+  OrthographicCamera,
+  PCFShadowMap,
   PerspectiveCamera,
   RenderTarget,
-  SRGBColorSpace,
-  UnsignedByteType,
+  Scene,
   Vector2,
+  Vector3,
   WebGPURenderer,
 } from 'three/webgpu';
-import { uniform } from 'three/tsl';
-import { buildIslandGeometry, createBase } from './base';
-import { createClouds } from './clouds';
-import { createComposite, stackLayers, updateSky, type StackLayer } from './composite';
-import { createGrass } from './grass';
-import { createLagoon } from './lagoon';
-import { createParticles } from './particles';
-import { createPost } from './post';
-import { KNOB_MAX_PRESSURE } from './shared';
-import { createTrees } from './trees';
-import { QUALITY, type Quality } from './quality';
-import { updateWorld } from './world';
+import { distance, fog, positionWorld, renderGroup, smoothstep, uniform, vec3 } from 'three/tsl';
+import { ChunkField, CHUNK_SIZE } from './chunks';
+import { createBloom } from './bloom';
+import { createComposite } from './composite';
+import { Dust } from './dust';
+import { Grass } from './grass';
+import { JeepModel } from './jeep';
+import { PALETTE, SUN_DIR, linear } from './palette';
 import { JOB_COLORS, JOB_COST_HINTS, JOB_PRIORITIES, type JobName } from './plan';
+import { Props } from './props';
+import { QUALITY, type Quality } from './quality';
+import { createSky } from './sky';
+import { World } from './terrain';
+import { Autopilot, Vehicle, type DriveInput } from './vehicle';
 
-export { JOB_COLORS, JOB_COST_HINTS, JOB_PRIORITIES, JOB_NAMES, type JobName } from './plan';
+export { JOB_COLORS, JOB_COST_HINTS, JOB_PRIORITIES, JOB_NAMES, BURSTY, type JobName } from './plan';
 export { QUALITY, QUALITY_ORDER, isQualityName, type Quality, type QualityName } from './quality';
+export { isWebGPUAvailable } from '@frameslice/adapter-three';
+export type { DriveInput } from './vehicle';
 
-/** Layers the composite stacks. 'base' (island body, trunks, ball) is drawn by the composite job itself. */
-export type LayerName = 'base' | 'clouds' | 'lagoon' | 'grass' | 'trees' | 'particles';
-
-/**
- * Back-to-front stacking order of the composite. Layers share no depth
- * buffer: each one draws the island parts that should hide it depth-only
- * first, and the order covers the rest (clouds only ever sit below or behind
- * the island top, grass never reaches up into a canopy).
- */
-export const LAYER_ORDER: readonly LayerName[] = ['base', 'clouds', 'lagoon', 'grass', 'trees', 'particles'];
-
-/** Staleness (frames since a job last ran) at which a layer starts to grey out, and is fully grey. */
+/** Staleness (frames since a job last ran) at which the minimap starts to grey out, and is fully grey. */
 export const STALE_FROM_FRAMES = 2;
 export const STALE_FULL_FRAMES = 90;
 
 export interface DemoOptions {
-  /** Use three's WebGL 2 backend even if WebGPU is there. The same TSL
-   * shaders compile to GLSL, so the scene looks the same. Default false: three
-   * tries WebGPU first and falls back to WebGL 2 by itself. */
+  /** Use three's WebGL 2 backend even if WebGPU is there. Default false. */
   forceWebGL?: boolean;
-  /** Starting quality tier. Its scale and pixel ratio can change later with
-   * setQuality(); its MSAA cannot. Default "medium". Explicit maxPixelRatio,
-   * msaa and grassCount below override it. */
+  /** Quality tier. Default "medium". */
   quality?: Quality;
-  /** The screen's devicePixelRatio. Pass it in a worker, which has none. Default: the global one, or 1. */
+  /** The screen's devicePixelRatio. Pass it in a worker, which has none. */
   devicePixelRatio?: number;
-  /** Cap on devicePixelRatio for the canvas and every layer target. Default 1
-   * (six MSAA targets add up fast on integrated GPUs). */
-  maxPixelRatio?: number;
-  /** MSAA samples for layer targets (0 or 4). Default 4. */
-  msaa?: number;
-  /** Grass blade count at pressure 1. Default 40000. */
-  grassCount?: number;
-  /** Multipliers on each job's cost knob at pressure 1 (blade count, ripple
-   * layers, puffs, particles, leaf cards, blur taps), to fit a given GPU. Default 1. */
-  knobScale?: Partial<Record<JobName, number>>;
   /** Starting pressure. Default 1. */
   pressure?: number;
-  /** Frames since the job last ran. The composite greys out stale layers with it. */
+  /** Frames since the job last ran; the minimap greys out with it. */
   staleness?: (jobName: string) => number;
+  /** World seed. Default 1337. */
+  seed?: number;
+  /** Loads the jeep model. Default: fetch(). Return null to use the box jeep. */
+  fetchBinary?: (url: URL) => Promise<ArrayBuffer | null>;
+  /** Start with the jeep driving itself. Default true. */
+  autopilot?: boolean;
+  /** Where along the road the jeep starts (m). Default 0. */
+  startZ?: number;
+}
+
+export interface WorldInfo {
+  chunks: number;
+  chunksBuilt: number;
+  chunksDropped: number;
+  chunksPending: number;
+  props: number;
+  propsOverflow: number;
+  grassPending: number;
+  speed: number;
+  odometer: number;
+  autopilot: boolean;
+  jeepModel: boolean;
 }
 
 export interface Demo {
@@ -74,48 +101,82 @@ export interface Demo {
   /** Register these, in this order, with the Scheduler. */
   jobs: JobSpec<ThreeLayer>[];
   camera: PerspectiveCamera;
-  /** Each layer's own render target, plus the post job's half-res target, e.g. for thumbnails. */
-  targets: Record<LayerName | 'post', RenderTarget>;
-  /** CSS pixel size of the canvas. Re-renders every layer so none is left blank. */
+  targets: { scene: RenderTarget; sky: RenderTarget; minimap: RenderTarget };
   resize(width: number, height: number): void;
   setPressure(x: number): void;
-  /** Current quality tier. */
   readonly quality: Quality;
-  /** Changes the work scale and pixel ratio at once (MSAA stays as built). */
+  /** Changes the pixel ratio and the view distance at once. */
   setQuality(q: Quality): void;
-  /** Renders every layer once, with no scheduler and no timing: the baseline to compare against. */
+  /** Runs every job once, with no scheduler and no timing: the baseline to compare against. */
   renderAll(): void;
+  /** Keys or touch: throttle and steer in -1..1. Any input turns the autopilot off. */
+  setInput(input: DriveInput): void;
+  setAutopilot(on: boolean): void;
+  readonly autopilot: boolean;
+  info(): WorldInfo;
   dispose(): void;
 }
 
-const BASE_FOV = 40;
+const FOV = 55;
+const MAP_SIZE = 256;
+/** Half the width of the ground the minimap shows (m). */
+const MAP_HALF = 90;
 
-const floatUniform = () => uniform(0);
-type FloatUniform = ReturnType<typeof floatUniform>;
-
-function layerTarget(samples: number): RenderTarget {
-  const rt = new RenderTarget(1, 1, { samples, depthBuffer: true, type: UnsignedByteType });
-  // rgba8unorm-srgb: stored gamma-encoded (less banding), decoded to linear on sample.
-  rt.texture.colorSpace = SRGBColorSpace;
-  return rt;
-}
-
-/** 0 at STALE_FROM_FRAMES or less, 1 at STALE_FULL_FRAMES, easing out so a fresh freeze already shows. */
 function staleAmount(frames: number): number {
   if (Number.isNaN(frames)) return 0;
   const t = Math.min(1, Math.max(0, (frames - STALE_FROM_FRAMES) / (STALE_FULL_FRAMES - STALE_FROM_FRAMES)));
   return t * (2 - t);
 }
 
-/**
- * Builds the "Sunny island" demo: six schedulable jobs that each render into
- * their own target (the post job into blur/bloom textures), plus a mandatory
- * composite job that draws the cheap island base and stacks everything on
- * the canvas. A job the scheduler skips keeps last frame's pixels, so starved
- * layers visibly freeze (and drift out of step with the orbiting camera);
- * with `staleness` they also fade towards grey the longer they wait.
- */
+async function defaultFetch(url: URL): Promise<ArrayBuffer | null> {
+  try {
+    const r = await fetch(url);
+    return r.ok ? await r.arrayBuffer() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A job whose work is CPU only (plus the buffer upload it causes at draw time). */
+class CpuLayer implements ThreeLayer {
+  readonly target = null;
+  readonly weight = 0;
+  constructor(private readonly work: (timeSec: number) => void) {}
+  render(_r: WebGPURenderer, _t: RenderTarget | null, timeSec: number): void {
+    this.work(timeSec);
+  }
+}
+
+/** A job that draws its own passes; `repeats` grows with pressure. */
+class GpuLayer implements ThreeLayer {
+  readonly target = null;
+  constructor(
+    private readonly draw: (r: WebGPURenderer, timeSec: number, repeats: number) => void,
+    private readonly compileFn: (r: WebGPURenderer) => Promise<void>,
+    readonly weight = 1,
+    readonly last = false,
+  ) {}
+  compile(r: WebGPURenderer): Promise<void> {
+    return this.compileFn(r);
+  }
+  render(r: WebGPURenderer, _t: RenderTarget | null, timeSec: number, repeats: number): void {
+    this.draw(r, timeSec, repeats);
+  }
+}
+
+async function compileInto(r: WebGPURenderer, scene: Parameters<WebGPURenderer['compileAsync']>[0], cam: Parameters<WebGPURenderer['compileAsync']>[1], target: RenderTarget | null) {
+  const prev = r.getRenderTarget();
+  r.setRenderTarget(target);
+  try {
+    await r.compileAsync(scene, cam);
+  } finally {
+    r.setRenderTarget(prev);
+  }
+}
+
 export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, opts: DemoOptions = {}): Promise<Demo> {
+  const jeepData = (opts.fetchBinary ?? defaultFetch)(new URL('./assets/jeep.bin', import.meta.url)).catch(() => null);
+
   const renderer = new WebGPURenderer({
     canvas,
     antialias: false,
@@ -127,214 +188,307 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
   await renderer.init();
   let quality = opts.quality ?? QUALITY.medium;
   const dpr = opts.devicePixelRatio ?? (globalThis.devicePixelRatio || 1);
-  const pixelRatioFor = (q: Quality) => Math.min(dpr, opts.maxPixelRatio ?? q.pixelRatio);
-  renderer.setPixelRatio(pixelRatioFor(quality));
+  renderer.setPixelRatio(Math.min(dpr, quality.pixelRatio));
+  renderer.toneMapping = NeutralToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  renderer.shadowMap.enabled = quality.shadowMap > 0;
+  renderer.shadowMap.type = PCFShadowMap;
 
-  const camera = new PerspectiveCamera(BASE_FOV, 1, 0.1, 400);
-  const orbit = (t: number) => {
-    const a = 0.9 + t * 0.045;
-    const r = 15.5;
-    camera.position.set(Math.cos(a) * r, 4.6 + Math.sin(t * 0.13) * 0.35, Math.sin(a) * r);
-    camera.lookAt(0, 0.15, 0);
+  const world = new World(opts.seed ?? 1337);
+  const vehicle = new Vehicle(world);
+  vehicle.placeOnRoad(opts.startZ ?? 0);
+  const pilot = new Autopilot(world);
+  let autopilot = opts.autopilot ?? true;
+  let manual: DriveInput = { throttle: 0, steer: 0, brake: false };
+
+  // --- Scene ---------------------------------------------------------------
+  const scene = new Scene();
+  const fogColor = new Color().setRGB(...linear(PALETTE.fog));
+  // renderGroup: refreshed on every render() call. A plain uniform sits in the
+  // object group, which three only refreshes when the object itself changes, so
+  // static meshes (the ground chunks) kept the camera position from their first frame.
+  const camPos = uniform(new Vector3()).setGroup(renderGroup);
+  scene.fogNode = fog(
+    vec3(...linear(PALETTE.fog)),
+    smoothstep(quality.fog[0], quality.fog[1], distance(positionWorld, camPos)).pow(1.6),
+  );
+
+  const hemi = new HemisphereLight(PALETTE.hemiSky, PALETTE.hemiGround, 1.25);
+  scene.add(hemi);
+  const sun = new DirectionalLight(PALETTE.sun, 3.6);
+  sun.castShadow = quality.shadowMap > 0;
+  if (sun.castShadow) {
+    sun.shadow.mapSize.set(quality.shadowMap, quality.shadowMap);
+    const sc = sun.shadow.camera;
+    sc.left = sc.bottom = -42;
+    sc.right = sc.top = 42;
+    sc.near = 1;
+    sc.far = 320;
+    sun.shadow.bias = -0.0006;
+    sun.shadow.normalBias = 0.05;
+  }
+  scene.add(sun, sun.target);
+
+  const ground = new Group();
+  const terrainMat = new MeshLambertNodeMaterial({ vertexColors: true });
+  scene.add(ground);
+  const field = new ChunkField(world, ground, terrainMat, quality.radius, quality.segments);
+
+  const propsGroup = new Group();
+  scene.add(propsGroup);
+  const maxChunks = Math.ceil(Math.PI * (quality.radius + 1.6) ** 2) + 6;
+  const props = new Props(world, propsGroup, { maxChunks, density: quality.density, shadows: quality.shadowMap > 0 });
+  field.onDrop = c => props.release(c);
+
+  const grass = new Grass(world, scene as unknown as Group, quality.grassPerTile);
+  const dust = new Dust(scene as unknown as Group);
+  const jeep = new JeepModel(await jeepData);
+  scene.add(jeep.root);
+
+  const sky = createSky();
+  scene.add(sky.dome);
+
+  // --- Cameras -------------------------------------------------------------
+  const camera = new PerspectiveCamera(FOV, 1, 0.3, 1000);
+  camera.layers.enable(1);
+  const look = new Vector3();
+  const mapCam = new OrthographicCamera(-MAP_HALF, MAP_HALF, MAP_HALF, -MAP_HALF, 1, 600);
+
+  const placeCamera = (dt: number) => {
+    const fx = vehicle.forwardX;
+    const fz = vehicle.forwardZ;
+    const back = 8.5;
+    const wantX = vehicle.x - fx * back;
+    const wantZ = vehicle.z - fz * back;
+    let wantY = vehicle.y + 3.4;
+    wantY = Math.max(wantY, world.height(wantX, wantZ) + 1.6);
+    const k = dt <= 0 ? 1 : 1 - Math.exp(-dt * 4.5);
+    const p = camera.position;
+    p.x += (wantX - p.x) * k;
+    p.z += (wantZ - p.z) * k;
+    p.y += (wantY - p.y) * k;
+    p.y = Math.max(p.y, world.height(p.x, p.z) + 1.2);
+    look.set(vehicle.x + fx * 4, vehicle.y + 0.8, vehicle.z + fz * 4);
+    camera.lookAt(look);
+    camPos.value.copy(p);
+    sky.dome.position.copy(p);
   };
 
-  // Staleness uniforms: 0 = fresh, 1 = fully grey.
-  const jobNames: JobName[] = ['grass', 'lagoon', 'trees', 'clouds', 'particles', 'post'];
-  const staleU = Object.fromEntries(jobNames.map(n => [n, uniform(0)])) as Record<JobName, FloatUniform>;
-  const updateStaleness = () => {
-    const f = opts.staleness;
-    for (const n of jobNames) {
-      staleU[n].value = f ? staleAmount(f(n)) : 0;
-    }
+  // --- Frame state, advanced once per batch ---------------------------------
+  let lastT = Number.NaN;
+  const beforeBatch = (t: number) => {
+    const dt = Number.isNaN(lastT) ? 0 : Math.min(0.1, Math.max(0, t - lastT));
+    lastT = t;
+    vehicle.update(dt, autopilot ? pilot.input(vehicle) : manual);
+    jeep.sync(vehicle);
+    placeCamera(dt);
+    field.focus(vehicle.x, vehicle.z);
+    grass.focusOn(vehicle.x, vehicle.z);
+    sun.target.position.set(vehicle.x, vehicle.y, vehicle.z);
+    sun.position.set(vehicle.x + SUN_DIR[0] * 150, vehicle.y + SUN_DIR[1] * 150, vehicle.z + SUN_DIR[2] * 150);
+    sky.clock.value = t;
+    composite.mapStale.value = opts.staleness ? staleAmount(opts.staleness('minimap')) : 0;
   };
 
-  const adapter = new ThreeAdapter(renderer, {
-    pressure: opts.pressure ?? 1,
-    beforeBatch: t => {
-      orbit(t);
-      updateWorld(t, camera);
-      updateSky(camera);
-      updateStaleness();
-    },
-  });
+  const adapter = new ThreeAdapter(renderer, { pressure: opts.pressure ?? 1, beforeBatch });
 
-  const samples = opts.msaa ?? quality.msaa;
-  const layerTargets = Object.fromEntries(LAYER_ORDER.map(n => [n, layerTarget(samples)])) as Record<
-    LayerName,
-    RenderTarget
-  >;
+  // --- Targets and passes --------------------------------------------------
+  const sceneRT = new RenderTarget(1, 1, { type: HalfFloatType, samples: quality.msaa, depthBuffer: true });
+  const mapRT = new RenderTarget(MAP_SIZE, MAP_SIZE, { depthBuffer: true, samples: 0 });
+  const bloom = createBloom(sceneRT.texture);
+  const composite = createComposite({ scene: sceneRT.texture, bloom: bloom.texture, minimap: mapRT.texture });
 
-  const k = (n: JobName) => Math.max(0.05, opts.knobScale?.[n] ?? 1);
-  const geo = buildIslandGeometry();
-  const base = createBase(geo);
-  const grass = createGrass(geo, Math.round((opts.grassCount ?? 40000) * k('grass')), KNOB_MAX_PRESSURE);
-  const lagoon = createLagoon(geo, Math.max(2, Math.round(12 * k('lagoon'))));
-  const trees = createTrees(geo, Math.round(2400 * k('trees')), KNOB_MAX_PRESSURE);
-  const clouds = createClouds(geo, Math.max(3, Math.round(18 * k('clouds'))));
-  const particles = createParticles(geo, Math.round(5000 * k('particles')), KNOB_MAX_PRESSURE);
-
-  const stackInputs: StackLayer[] = LAYER_ORDER.map(n => ({
-    texture: layerTargets[n].texture,
-    stale: n === 'base' ? uniform(0) : staleU[n],
-    tint: n === 'base' ? JOB_COLORS.composite : JOB_COLORS[n],
-  }));
-  const post = createPost(u => stackLayers(stackInputs, u), Math.max(3, 2 * Math.round(4 * k('post')) + 1));
-  const composite = createComposite({
-    layers: stackInputs,
-    tilt: post.tilt,
-    bloom: post.bloom,
-    postStale: staleU.post,
-    postTint: JOB_COLORS.post,
-  });
-
-  // Knob layers do not repeat until pressure passes KNOB_MAX_PRESSURE.
-  const weight = 1 / KNOB_MAX_PRESSURE;
-  const layers: Record<JobName, SceneLayer> = {
-    grass: new SceneLayer({
-      scene: grass.scene,
-      camera,
-      target: layerTargets.grass,
-      weight,
-      knob: p => grass.knob(p * quality.scale),
-      before: r => grass.before(r),
-      compileExtra: grass.compileExtra,
-    }),
-    lagoon: new SceneLayer({ scene: lagoon.scene, camera, target: layerTargets.lagoon, weight, knob: p => lagoon.knob(p * quality.scale) }),
-    trees: new SceneLayer({ scene: trees.scene, camera, target: layerTargets.trees, weight, knob: p => trees.knob(p * quality.scale) }),
-    clouds: new SceneLayer({ scene: clouds.scene, camera, target: layerTargets.clouds, weight, knob: p => clouds.knob(p * quality.scale) }),
-    particles: new SceneLayer({
-      scene: particles.scene,
-      camera,
-      target: layerTargets.particles,
-      weight,
-      knob: p => particles.knob(p * quality.scale),
-    }),
-    post: new SceneLayer({
-      scene: post.quad,
-      camera: post.quad.camera,
-      target: post.target,
-      weight,
-      // After the other layers of the same batch, so the blur sees this frame's pixels.
-      order: 1,
-      clearAlpha: 1,
-      knob: p => post.knob(p * quality.scale),
-      after: r => post.after(r),
-      compileExtra: r => post.compileExtra(r),
-    }),
-  };
-  const compositeLayer = new SceneLayer({
-    scene: composite.quad,
-    camera: composite.quad.camera,
-    target: null,
-    weight: 0,
-    last: true,
-    clearAlpha: 1,
-    update: () => base.update(),
-    // The island base is cheap and always fresh: drawn here, every frame.
-    before: r => renderPass(r, base.scene, camera, layerTargets.base),
-    compileExtra: async r => {
-      const prev = r.getRenderTarget();
-      r.setRenderTarget(layerTargets.base);
-      try {
-        await r.compileAsync(base.scene, camera);
-      } finally {
-        r.setRenderTarget(prev);
+  // --- Jobs ------------------------------------------------------------------
+  let lastDust = Number.NaN;
+  const wheelDust: [number, number, number][] = [
+    [0, 0, 0],
+    [0, 0, 0],
+  ];
+  const layers: Record<JobName | 'draw', ThreeLayer> = {
+    terrain: new CpuLayer(() => field.build(1, 4)),
+    props: new CpuLayer(() => {
+      let n = 0;
+      for (const c of field.chunks.values()) {
+        if (c.mesh && !c.propsPlaced) {
+          props.place(c);
+          if (++n >= 2) break;
+        }
       }
-    },
-  });
+      props.flush();
+    }),
+    grass: new CpuLayer(() => {
+      grass.layout(3);
+      grass.flush();
+    }),
+    dust: new CpuLayer(t => {
+      const dt = Number.isNaN(lastDust) ? 1 / 60 : Math.min(0.1, Math.max(0, t - lastDust));
+      lastDust = t;
+      for (let i = 0; i < 2; i++) {
+        const [x, z] = vehicle.toWorld(i === 0 ? -0.65 : 0.65, -1.25);
+        const p = wheelDust[i]!;
+        p[0] = x;
+        p[1] = world.height(x, z) + 0.25;
+        p[2] = z;
+      }
+      dust.emit(wheelDust, vehicle.speed, dt);
+      dust.step(dt);
+    }),
+    sky: new GpuLayer(
+      (r, _t, repeats) => {
+        for (let i = 0; i < repeats; i++) renderPass(r, sky.quad, sky.quad.camera, sky.target);
+      },
+      r => compileInto(r, sky.quad, sky.quad.camera, sky.target),
+    ),
+    minimap: new GpuLayer(
+      (r, _t, repeats) => {
+        mapCam.position.set(vehicle.x, vehicle.y + 300, vehicle.z);
+        mapCam.up.set(vehicle.forwardX, 0, vehicle.forwardZ);
+        mapCam.lookAt(vehicle.x, vehicle.y, vehicle.z);
+        for (let i = 0; i < repeats; i++) renderPass(r, scene, mapCam, mapRT, true, fogColor.getHex(), 1);
+      },
+      r => compileInto(r, scene, mapCam, mapRT),
+    ),
+    bloom: new GpuLayer(
+      (r, _t, repeats) => bloom.render(r, repeats),
+      r => bloom.compile(r),
+    ),
+    draw: new GpuLayer(
+      r => {
+        renderPass(r, scene, camera, sceneRT, true, fogColor.getHex(), 1);
+        renderPass(r, composite.quad, composite.quad.camera, null, true, 0, 1);
+      },
+      async r => {
+        await compileInto(r, scene, camera, sceneRT);
+        await compileInto(r, composite.quad, composite.quad.camera, null);
+      },
+      0,
+      true,
+    ),
+  };
 
-  const job = (name: JobName, priority: number): JobSpec<ThreeLayer> => ({
+  const hasWork: Partial<Record<JobName, () => boolean>> = {
+    terrain: () => field.pending > 0,
+    props: () => {
+      for (const c of field.chunks.values()) if (c.mesh && !c.propsPlaced) return true;
+      return false;
+    },
+    grass: () => grass.pending > 0,
+    dust: () => dust.busy || Math.abs(vehicle.speed) > 2.5,
+  };
+  const optional: JobName[] = ['terrain', 'props', 'grass', 'dust', 'sky', 'minimap', 'bloom'];
+  const jobs: JobSpec<ThreeLayer>[] = optional.map(name => ({
     name,
-    priority,
+    priority: JOB_PRIORITIES[name],
     costHintMs: JOB_COST_HINTS[name],
     color: JOB_COLORS[name],
     handle: layers[name],
-  });
-  const jobs: JobSpec<ThreeLayer>[] = [
-    job('grass', JOB_PRIORITIES.grass),
-    job('lagoon', JOB_PRIORITIES.lagoon),
-    job('trees', JOB_PRIORITIES.trees),
-    job('clouds', JOB_PRIORITIES.clouds),
-    job('particles', JOB_PRIORITIES.particles),
-    job('post', JOB_PRIORITIES.post),
-    {
-      name: 'composite',
-      mandatory: true,
-      costHintMs: JOB_COST_HINTS.composite,
-      color: JOB_COLORS.composite,
-      handle: compositeLayer,
-    },
-  ];
-  const all: ThreeLayer[] = [...jobNames.map(n => layers[n]), compositeLayer];
+    ...(hasWork[name] ? { hasWork: hasWork[name] } : {}),
+  }));
+  jobs.push({ name: 'draw', mandatory: true, costHintMs: JOB_COST_HINTS.draw, color: JOB_COLORS.draw, handle: layers.draw });
+  const all: ThreeLayer[] = [...optional.map(n => layers[n]), layers.draw];
 
+  // --- Size ------------------------------------------------------------------
   const size = new Vector2();
+  let cssW = 1;
+  let cssH = 1;
   const applySize = (width: number, height: number) => {
     const w = Math.max(1, Math.floor(width));
     const h = Math.max(1, Math.floor(height));
+    cssW = w;
+    cssH = h;
     renderer.setSize(w, h, false);
     renderer.getDrawingBufferSize(size);
-    for (const rt of Object.values(layerTargets)) rt.setSize(size.x, size.y);
-    post.resize(size.x, size.y);
+    sceneRT.setSize(size.x, size.y);
+    bloom.resize(size.x, size.y);
+    composite.resize(w, h);
     const aspect = w / h;
     camera.aspect = aspect;
-    // Keep the island in frame on tall screens by widening the vertical fov.
-    const halfTan = Math.tan(MathUtils.degToRad(BASE_FOV / 2));
-    camera.fov = aspect < 1.2 ? Math.min(80, MathUtils.radToDeg(2 * Math.atan((halfTan * 1.2) / aspect))) : BASE_FOV;
+    // Tall phone screens: widen the vertical view so the road ahead still shows.
+    const halfTan = Math.tan(MathUtils.degToRad(FOV / 2));
+    camera.fov = aspect < 1.2 ? Math.min(78, MathUtils.radToDeg(2 * Math.atan((halfTan * 1.2) / aspect))) : FOV;
     camera.updateProjectionMatrix();
-  };
-  let cssW = 1;
-  let cssH = 1;
-  const resize = (width: number, height: number) => {
-    cssW = width;
-    cssH = height;
-    applySize(width, height);
-    // Resizing wipes the targets; refill them so a starved layer is frozen, not empty.
-    adapter.renderLayers(all);
   };
 
   const cw = 'clientWidth' in canvas ? canvas.clientWidth : 0;
   const ch = 'clientHeight' in canvas ? canvas.clientHeight : 0;
-  cssW = cw || canvas.width || 1;
-  cssH = ch || canvas.height || 1;
-  applySize(cssW, cssH);
-  orbit(0);
-  updateWorld(0, camera);
-  // Build pipelines up front so the first scheduled frames are not compile stalls.
+  applySize(cw || canvas.width || 1, ch || canvas.height || 1);
+
+  // --- Warm-up: the whole neighbourhood exists before the first frame -------
+  beforeBatch(0);
+  field.build(Infinity);
+  for (const c of field.chunks.values()) if (c.mesh && !c.propsPlaced) props.place(c);
+  props.flush();
+  grass.layout(Infinity);
+  grass.flush();
   await adapter.compileLayers(all);
   adapter.renderLayers(all);
   await adapter.gpuIdle();
+  lastT = Number.NaN;
 
   return {
     renderer,
     adapter,
     jobs,
     camera,
-    targets: { ...layerTargets, post: post.target },
-    resize,
+    targets: { scene: sceneRT, sky: sky.target, minimap: mapRT },
+    resize(width, height) {
+      applySize(width, height);
+      adapter.renderLayers([layers.bloom, layers.minimap, layers.draw]);
+    },
     setPressure: x => adapter.setPressure(x),
     get quality() {
       return quality;
     },
     setQuality(q) {
       quality = q;
-      renderer.setPixelRatio(pixelRatioFor(q));
-      resize(cssW, cssH);
+      renderer.setPixelRatio(Math.min(dpr, q.pixelRatio));
+      // The view distance can shrink live; the prop pools were sized for the starting tier.
+      field.setRadius(Math.min(q.radius, field.maxRadius));
+      applySize(cssW, cssH);
     },
     renderAll: () => adapter.renderUnscheduled(all),
+    setInput(input) {
+      manual = input;
+      if (input.throttle !== 0 || input.steer !== 0 || input.brake) autopilot = false;
+    },
+    setAutopilot(on) {
+      autopilot = on;
+    },
+    get autopilot() {
+      return autopilot;
+    },
+    info() {
+      const counts = props.counts();
+      return {
+        chunks: field.chunks.size,
+        chunksBuilt: field.built,
+        chunksDropped: field.dropped,
+        chunksPending: field.pending,
+        props: Object.values(counts).reduce((a, b) => a + b, 0),
+        propsOverflow: props.overflow,
+        grassPending: grass.pending,
+        speed: vehicle.speed,
+        odometer: vehicle.odometer,
+        autopilot,
+        jeepModel: jeep.fromFile,
+      };
+    },
     dispose() {
-      base.dispose();
+      field.dispose();
+      props.dispose();
       grass.dispose();
-      lagoon.dispose();
-      trees.dispose();
-      clouds.dispose();
-      particles.dispose();
-      post.dispose();
+      dust.dispose();
+      jeep.dispose();
+      sky.dispose();
+      bloom.dispose();
       composite.dispose();
-      geo.dispose();
-      for (const rt of Object.values(layerTargets)) rt.dispose();
+      terrainMat.dispose();
+      sceneRT.dispose();
+      mapRT.dispose();
+      sun.shadow.map?.dispose();
       renderer.dispose();
     },
   };
 }
 
-export { isWebGPUAvailable } from '@frameslice/adapter-three';
+export { CHUNK_SIZE };

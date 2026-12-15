@@ -1,18 +1,24 @@
 # Third-party notices
 
+## Jeep model
+
+`apps/demo/src/scene/assets/jeep.bin` is converted (by `tools/jeep2bin.mjs`)
+from `public/jeep.glb` in Md's own "Infinite Jeep World" project. That
+project does not record where the model first came from; check its licence
+before showing the demo outside the course.
+
 ## folio-2025 by Bruno Simon
 
 Source: https://github.com/brunosimon/folio-2025 (license file: `license.md`, MIT).
 
-Parts of the demo scene adapt code from this project. Only code was adapted;
-no models, textures, sounds or other assets were copied. Each file that holds
-adapted code says so in a header comment:
+The current "hill road" scene is our own code. folio-2025 was read for ideas
+(cheap stylised grass, foliage that sways, a light-weight arcade car), and no
+models, textures, sounds or other assets were copied.
 
-| Our file | Adapted from | What |
-| --- | --- | --- |
-| `apps/demo/src/scene/grass.ts` | `sources/Game/World/Grass.js`, `sources/Game/Tracks.js`, `sources/Game/Terrain.js` | One-triangle blades shaped by `vertexIndex % 3` and turned to face the camera, wind weighted by tipness and height; a ribbon drawn additively by a top-down orthographic camera into a trail map that presses the grass down, and its world-to-uv lookup |
-| `apps/demo/src/scene/trees.ts` | `sources/Game/World/Foliage.js` | Leaf cards scattered in a ball with a surface bias, shading normals blended 85% towards the ball normal, two-color mix by sun facing, leaf shape rotated by wind strength |
-| `apps/demo/src/scene/wind.ts` | `sources/Game/Wind.js` | Wind offset from two noise lookups scrolling along one direction |
+The earlier "sunny island" scene (removed on 2026-12-15, still in the git
+history) adapted code from folio-2025 in `apps/demo/src/scene/grass.ts`,
+`trees.ts` and `wind.ts` (blade shaping and wind, leaf cards, the wind
+offset). Its MIT licence is kept here for those commits:
 
 ```
 MIT License

@@ -1,5 +1,5 @@
 /**
- * Benchmark harness (Node, no GPU). Runs every policy against the island job
+ * Benchmark harness (Node, no GPU). Runs every policy against the Hill road job
  * set on the seeded fake adapter, across a range of frame budgets, and writes
  *   bench/results/sweep.csv   one row per (policy, budget, seed)
  *   bench/results/summary.md  mean of the seeds, as a table for the report
@@ -9,7 +9,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FCFS, PriorityAging, RoundRobin, SJF, type Policy } from '@frameslice/core';
-import { buildIsland, ISLAND_COST_MS } from './island';
+import { buildWorld, WORLD_COST_MS } from './world';
 import { runFrames } from './scene';
 
 const arg = (name: string, dflt: number) => {
@@ -39,7 +39,7 @@ async function main() {
   for (const [policy, make] of Object.entries(POLICIES)) {
     for (const budgetMs of BUDGETS) {
       for (let seed = 1; seed <= SEEDS; seed++) {
-        const { sched } = buildIsland(make(), budgetMs, seed);
+        const { sched } = buildWorld(make(), budgetMs, seed);
         await runFrames(sched, FRAMES);
         const m = sched.metrics();
         const trace = sched.getTrace();
@@ -69,9 +69,9 @@ async function main() {
 
   const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
   const lines = [
-    `# Benchmark: island jobs on the fake adapter`,
+    `# Benchmark: Hill road jobs on the fake adapter`,
     ``,
-    `${FRAMES} frames, ${SEEDS} seeds, all jobs need ${ISLAND_COST_MS} ms per frame. Means over seeds.`,
+    `${FRAMES} frames, ${SEEDS} seeds, all jobs need ${WORLD_COST_MS} ms per frame. Means over seeds.`,
     `"Least served" is the share of frames in which the most neglected job ran.`,
     ``,
     `| Policy | Budget (ms) | Miss % | Fairness | Max wait (frames) | Utilisation | Least served % | Never ran |`,

@@ -1,21 +1,17 @@
-import {
-  Color,
-  MeshBasicNodeMaterial,
-  QuadMesh,
-  Vector2,
-  Vector3,
-  type Node,
-  type PerspectiveCamera,
-  type Texture,
-} from 'three/webgpu';
+/**
+ * The last pass of every frame, drawn by the mandatory "draw" job: the scene
+ * target, plus the bloom job's glow, a light warm grade and vignette, and the
+ * minimap job's picture in a round inset with an arrow for the jeep.
+ */
+import { MeshBasicNodeMaterial, QuadMesh, Vector4, type Texture } from 'three/webgpu';
 import {
   abs,
-  exp,
   float,
   length,
   luminance,
+  min,
   mix,
-  screenSize,
+  renderGroup,
   screenUV,
   smoothstep,
   texture,
@@ -24,112 +20,60 @@ import {
   vec3,
   vec4,
 } from 'three/tsl';
-import { PALETTE, SUN_DIR, col, type F1, type V3 } from './shared';
-import { ISLAND_TOP } from './world';
-
-// Sky state, set once per batch by updateSky().
-const sunUv = uniform(new Vector2(0.5, -0.5));
-const sunFacing = uniform(0);
-/** Screen-space height of the island centre, where the tilt-shift is sharp. */
-export const focusY = uniform(0.5);
-
-const _v = new Vector3();
-const _fwd = new Vector3();
-
-/** Projects the sun and the island centre for the sky glow and the tilt-shift band. */
-export function updateSky(camera: PerspectiveCamera): void {
-  camera.updateMatrixWorld();
-  _v.copy(camera.position).addScaledVector(SUN_DIR, 500).project(camera);
-  sunUv.value.set((_v.x + 1) / 2, (1 - _v.y) / 2);
-  camera.getWorldDirection(_fwd);
-  const f = _fwd.dot(SUN_DIR);
-  sunFacing.value = Math.min(1, Math.max(0, (f + 0.1) / 0.5));
-  _v.set(0, ISLAND_TOP + 0.2, 0).project(camera);
-  focusY.value = Math.min(0.8, Math.max(0.2, (1 - _v.y) / 2));
-}
-
-/** Cream golden-hour sky with a warm glow towards the sun. Screen space, y = 0 at the top. */
-export function skyColor(u: Node<'vec2'>): V3 {
-  const y = u.y;
-  let c = mix(col(PALETTE.skyTop), col(PALETTE.skyMid), smoothstep(0.0, 0.55, y));
-  c = mix(c, col(PALETTE.skyLow), smoothstep(0.6, 1.0, y));
-  const aspect = screenSize.x.div(screenSize.y);
-  const d = length(u.sub(sunUv).mul(vec2(aspect, 1)));
-  const glow = exp(d.mul(-2.6)).mul(0.42).add(exp(d.mul(-11)).mul(0.5)).mul(sunFacing);
-  const disc = float(1).sub(smoothstep(0.027, 0.034, d)).mul(sunFacing).mul(0.55);
-  return c.add(col(PALETTE.sunGlow).mul(glow)).add(vec3(disc));
-}
-
-/** One stacked layer: its target, how stale it is (0 fresh, 1 fully grey) and its job color. */
-export interface StackLayer {
-  texture: Texture;
-  stale: Node<'float'>;
-  tint: string;
-}
-
-/** Job color scaled to luminance 1, so a tinted grey keeps its brightness. */
-function tintNode(css: string): V3 {
-  const c = new Color(css);
-  const l = Math.max(0.05, 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b);
-  return vec3(c.r / l, c.g / l, c.b / l);
-}
-
-/**
- * Desaturates a (premultiplied) color towards grey by k, with a faint tint
- * of the job's color, so a starved layer looks like an old photo of itself.
- */
-export function stale(rgb: V3, k: F1, tint: V3): V3 {
-  const l = luminance(rgb);
-  const grey = mix(vec3(l), tint.mul(l), 0.15);
-  return mix(rgb, grey, k);
-}
-
-/** Stacks layer targets back to front over the sky with premultiplied "over". */
-export function stackLayers(layers: readonly StackLayer[], u: Node<'vec2'>): V3 {
-  let acc: V3 = skyColor(u);
-  for (const layer of layers) {
-    const s = texture(layer.texture, u);
-    const rgb = stale(s.rgb, layer.stale, tintNode(layer.tint));
-    acc = rgb.add(acc.mul(float(1.0).sub(s.a)));
-  }
-  return acc;
-}
 
 export interface CompositeInputs {
-  layers: readonly StackLayer[];
-  /** Blurred scene from the post job (tilt-shift source) and its bloom. */
-  tilt: Texture;
+  scene: Texture;
   bloom: Texture;
-  postStale: Node<'float'>;
-  postTint: string;
+  minimap: Texture;
 }
 
-/**
- * Final pass: one full-screen triangle that stacks the layer targets over
- * the sky, then mixes in the post job's textures: the blurred copy outside
- * the focus band (tilt-shift) and the bloom. When the post job is starved
- * its textures are simply older (and greyer), never missing.
- */
 export function createComposite(inputs: CompositeInputs) {
+  // renderGroup: refreshed on every render() call (see index.ts).
+  /** Minimap circle in uv: centre x, centre y, radius in x, radius in y. */
+  const mapRect = uniform(new Vector4(0.88, 0.85, 0.1, 0.1)).setGroup(renderGroup);
+  /** 0 = fresh, 1 = the minimap job has been starved a long time. */
+  const mapStale = uniform(0).setGroup(renderGroup);
   const u = screenUV;
-  const sharp = stackLayers(inputs.layers, u);
-  const pt = tintNode(inputs.postTint);
-  const tilt = stale(texture(inputs.tilt, u).rgb, inputs.postStale, pt);
-  const bloom = stale(texture(inputs.bloom, u).rgb, inputs.postStale, pt);
 
-  const band = smoothstep(0.1, 0.42, abs(u.y.sub(focusY))).mul(0.92);
-  let c = mix(sharp, tilt, band);
-  c = c.add(bloom.mul(0.32));
-  // Very light warm vignette.
+  let c = texture(inputs.scene, u).rgb;
+  c = c.add(texture(inputs.bloom, u).rgb.mul(0.22));
+  // Warm grade: a touch of gold in the mid-tones.
+  const l = luminance(c);
+  c = mix(c, c.mul(vec3(1.05, 1.0, 0.92)), smoothstep(0.05, 0.6, l).mul(0.6));
   const d = length(u.sub(0.5));
-  c = mix(c, c.mul(col(0xf3d6c2)), smoothstep(0.5, 0.9, d).mul(0.3));
+  c = mix(c, c.mul(vec3(0.93, 0.86, 0.8)), smoothstep(0.45, 0.85, d).mul(0.5));
+
+  // Minimap: local coordinates in -1..1 inside the circle.
+  const p = u.sub(vec2(mapRect.x, mapRect.y)).div(vec2(mapRect.z, mapRect.w));
+  const r = length(p);
+  const inside = float(1).sub(smoothstep(0.97, 1.0, r));
+  let m = texture(inputs.minimap, p.mul(0.5).add(0.5)).rgb;
+  const grey = vec3(luminance(m));
+  m = mix(m, grey.mul(vec3(1.0, 0.97, 0.92)), mapStale.mul(0.85));
+  // Jeep arrow at the centre, pointing up (the map turns with the jeep).
+  // Screen y grows downwards, so the tip is at negative p.y.
+  const ax = abs(p.x);
+  const arrow = smoothstep(0.012, 0.0, ax.sub(p.y.add(0.1).mul(0.36)))
+    .mul(smoothstep(0.075, 0.06, p.y))
+    .mul(smoothstep(-0.105, -0.095, p.y));
+  m = mix(m, vec3(0.95, 0.3, 0.18), arrow);
+  const ring = smoothstep(0.9, 0.95, r).mul(float(1).sub(smoothstep(0.995, 1.02, r)));
+  m = mix(m, vec3(1.0, 0.96, 0.88), ring);
+  c = mix(c, m, inside.mul(min(1, mapRect.z.mul(1000))));
 
   const material = new MeshBasicNodeMaterial({ depthTest: false, depthWrite: false });
-  material.colorNode = vec4(c, 1.0);
+  material.colorNode = vec4(c, 1);
   const quad = new QuadMesh(material);
 
   return {
     quad,
+    mapStale,
+    /** Places the minimap in the top-right corner for a canvas of w × h CSS px. */
+    resize(w: number, h: number) {
+      const px = Math.max(64, Math.min(170, Math.min(w, h) * 0.26));
+      const margin = 16;
+      mapRect.value.set(1 - (px / 2 + margin) / w, (px / 2 + margin + (w < 700 ? 56 : 0)) / h, px / 2 / w, px / 2 / h);
+    },
     dispose() {
       material.dispose();
     },

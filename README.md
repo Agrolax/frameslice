@@ -7,11 +7,17 @@ burst time. Every display frame the scheduler picks the jobs that fit a GPU time
 budget, using FCFS, SJF, Round Robin or Priority with aging, and hands that batch to
 the GPU.
 
-The demo is a small floating island at golden hour. Six jobs compete for each frame:
-grass, lagoon, trees, clouds, particles and post. A job that is skipped keeps its
-last picture, so it freezes, and it fades to grey the longer it waits. The
-dashboard beside the island shows the PCBs, a Gantt chart and live metrics. Switch the
-policy or squeeze the budget, and you can see starvation and aging happen.
+The demo is a jeep on a winding dirt road through sunny hills that never end.
+Eight jobs compete for each frame. Four are CPU work that streams the world in as
+the jeep drives (terrain chunks, props, grass, dust) and only have work when new
+ground comes into range; three are GPU passes (sky, minimap, bloom); "draw"
+renders the frame and always runs. A skipped job keeps its last result: the
+clouds stop, the minimap greys out, new ground arrives late. The dashboard beside
+the scene shows the PCBs, a Gantt chart and live metrics. Switch the policy or
+squeeze the budget, and you can see starvation and aging happen.
+
+Drive with the arrow keys or WASD (Space brakes, P toggles the autopilot). On a
+phone, hold the left or right half of the scene.
 
 > This is not an operating system and it does not preempt shaders. The GPU runs
 > whatever it is given; scheduling happens between frames, in JavaScript, the same
@@ -21,7 +27,7 @@ policy or squeeze the budget, and you can see starvation and aging happen.
 
 ```bash
 npm ci
-npm test            # 59 unit and integration tests, no GPU needed
+npm test            # 69 unit and integration tests, no GPU needed
 npm run typecheck
 npm run bench       # policy x budget sweep, writes bench/results/
 npm run dev         # demo at http://localhost:5173
@@ -29,11 +35,12 @@ npm run build       # static site in apps/demo/dist
 ```
 
 Node 20 or later. The demo uses WebGPU where the browser offers it and falls back
-to WebGL 2 everywhere else, the same way Bruno Simon's folio-2025 does: one Three.js
-`WebGPURenderer` runs the same TSL shaders on either API. The line under the title
+to WebGL 2 everywhere else: one Three.js `WebGPURenderer` runs the same TSL shaders
+on either API. If WebGPU fails while running (device lost, repeated GPU errors), the
+scene restarts on WebGL 2 by itself; see [the guide](docs/guide.md) for the rules. The line under the title
 says which one is in use and how jobs are timed (GPU timer queries when the browser
 has them, the wall clock otherwise). The page always starts on a simulated GPU, so
-the dashboard works at once, and switches to the island when the first real frame
+the dashboard works at once, and switches to the scene when the first real frame
 comes back. If neither API can start the scene, it stays on the simulation and shows
 the browser's error message.
 
@@ -62,9 +69,10 @@ Live copy: https://frameslice.vercel.app
 | `packages/adapter-fake` | A seeded fake GPU, so tests and the benchmark run in Node. |
 | `packages/adapter-three` | Runs a batch on Three.js `WebGPURenderer`, one render target per job, and measures GPU time. |
 | `packages/dashboard` | PCB table, Gantt chart, metrics and the controls (policy, budget, pressure). Plain TypeScript and canvas. |
-| `apps/demo` | The web page: the Sunny island scene and the wiring in `src/main.ts`. |
+| `apps/demo` | The web page: the hill road scene (`src/scene/`), controls, and the wiring in `src/main.ts`. |
 | `bench` | Benchmark harness and its results. |
-| `tests` | Vitest unit and integration tests. |
+| `tests` | Vitest unit, integration and world tests. |
+| `tools/headless` | Runs the real scene on WebGPU in Node (Dawn) for soak tests and screenshots. |
 | `docs/guide.md` | Start here. Maps every OS concept to the exact file and function, and explains how to run, test and deploy. |
 
 ## Deploying
@@ -74,8 +82,8 @@ The repo is set up for Vercel (`vercel.json`): install `npm ci`, build
 
 ## Credits
 
-- The grass with its trail, the tree foliage and the wind are adapted from
-  [folio-2025](https://github.com/brunosimon/folio-2025) by Bruno Simon (MIT).
-  The adapted files keep his copyright notice. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-  No models, textures or other assets were copied; all shapes in the scene are our own.
+- [folio-2025](https://github.com/brunosimon/folio-2025) by Bruno Simon (MIT) was read
+  for ideas; the earlier island scene adapted some of its code. No models, textures or
+  other assets were copied. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- The jeep model comes from Md's own "Infinite Jeep World" project.
 - Built with [three.js](https://threejs.org) (MIT), Vite and Vitest.

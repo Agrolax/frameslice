@@ -19,7 +19,8 @@
 import { PriorityAging, Scheduler, type JobSpec } from '@frameslice/core';
 import { FakeAdapter, type FakeJob } from '@frameslice/adapter-fake';
 import { mount, type DashboardHandle } from '@frameslice/dashboard';
-import { JOB_COLORS, JOB_COST_HINTS, JOB_NAMES, JOB_PRIORITIES } from './scene/plan';
+import { attachControls } from './controls';
+import { BURSTY, JOB_COLORS, JOB_COST_HINTS, JOB_NAMES, JOB_PRIORITIES } from './scene/plan';
 import { QUALITY_ORDER, isQualityName, type QualityName } from './scene/quality';
 import {
   SceneStartError,
@@ -63,19 +64,22 @@ interface Running {
 function startSimulated(): Running {
   const adapter = new FakeAdapter({ seed: 7 });
   const sched = new Scheduler({ policy: new PriorityAging(), adapter, frameBudgetMs: BUDGET_MS });
-  const jobs: JobSpec<FakeJob>[] = JOB_NAMES.map(name => ({
+  // The CPU jobs have work in bursts, as when the jeep drives into new ground.
+  const burst = (phase: number) => () => Math.sin(performance.now() / 1300 + phase) > 0.1;
+  const jobs: JobSpec<FakeJob>[] = JOB_NAMES.map((name, i) => ({
     name,
     priority: JOB_PRIORITIES[name],
     costHintMs: JOB_COST_HINTS[name],
     color: JOB_COLORS[name],
     handle: { meanMs: JOB_COST_HINTS[name] },
+    ...(BURSTY.has(name) ? { hasWork: burst(i * 1.7) } : {}),
   }));
   jobs.push({
-    name: 'composite',
+    name: 'draw',
     mandatory: true,
-    costHintMs: JOB_COST_HINTS.composite,
-    color: JOB_COLORS.composite,
-    handle: { meanMs: JOB_COST_HINTS.composite },
+    costHintMs: JOB_COST_HINTS.draw,
+    color: JOB_COLORS.draw,
+    handle: { meanMs: JOB_COST_HINTS.draw },
   });
   for (const job of jobs) sched.register(job);
   Object.assign(globalThis, { frameslice: { sched, adapter } });
@@ -117,8 +121,8 @@ function showNote(title: string, body: string, detail?: string): void {
 }
 
 const SIM_TEXT = `
-  <p>The scheduler panel is still live. It runs the same six jobs on a
-  simulated GPU, so you can switch policies, squeeze the budget and see which
+  <p>The scheduler panel is still live. It runs the same eight jobs on a
+  simulated GPU (the CPU jobs get work in bursts, as if the jeep were driving), so you can switch policies, squeeze the budget and see which
   jobs starve.</p>`;
 
 function explainNoScene(reason: string, detail?: string): void {
@@ -276,6 +280,7 @@ async function tryMainThread(sim: Running, forceWebGL: boolean, onFault: OnFault
   const sceneCanvas = canvas;
   const resize = new ResizeObserver(() => r.demo.resize(sceneCanvas.clientWidth, sceneCanvas.clientHeight));
   resize.observe(sceneCanvas);
+  const stopControls = attachControls(sceneCanvas, { input: i => r.demo.setInput(i), autopilot: on => r.demo.setAutopilot(on) });
 
   sim.stop();
   note.hidden = true;
@@ -304,6 +309,7 @@ async function tryMainThread(sim: Running, forceWebGL: boolean, onFault: OnFault
       clearInterval(watch);
       clearInterval(statsTimer);
       stopAuto();
+      stopControls();
       resize.disconnect();
       dash?.destroy();
       panel.replaceChildren();
@@ -387,6 +393,10 @@ async function tryWorker(sim: Running, forceWebGL: boolean, onFault: OnFault): P
     post({ type: 'resize', width: sceneCanvas.clientWidth, height: sceneCanvas.clientHeight }),
   );
   resize.observe(sceneCanvas);
+  const stopControls = attachControls(sceneCanvas, {
+    input: input => post({ type: 'drive', input }),
+    autopilot: on => post({ type: 'autopilot', on }),
+  });
   if (benching) showBenchRunning();
 
   // Main-thread time spent taking in snapshots, per second (snapshots arrive ~10 times a second).
@@ -401,6 +411,7 @@ async function tryWorker(sim: Running, forceWebGL: boolean, onFault: OnFault): P
       if (stopped) return;
       stopped = true;
       clearInterval(statsTimer);
+      stopControls();
       resize.disconnect();
       worker.terminate();
       dash?.destroy();

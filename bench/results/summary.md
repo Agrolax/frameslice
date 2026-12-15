@@ -1,32 +1,32 @@
-# Benchmark: island jobs on the fake adapter
+# Benchmark: Hill road jobs on the fake adapter
 
-600 frames, 5 seeds, all jobs need 12.5 ms per frame. Means over seeds.
+600 frames, 5 seeds, all jobs need 16.8 ms per frame. Means over seeds.
 "Least served" is the share of frames in which the most neglected job ran.
 
 | Policy | Budget (ms) | Miss % | Fairness | Max wait (frames) | Utilisation | Least served % | Never ran |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| FCFS | 16 | 0.0 | 1.00 | 0 | 0.80 | 100 | - |
-| FCFS | 12 | 0.5 | 0.84 | 1 | 0.94 | 50 | - |
-| FCFS | 10 | 8.1 | 0.80 | 1 | 0.92 | 50 | - |
-| FCFS | 8 | 5.0 | 1.00 | 1 | 0.84 | 50 | - |
-| FCFS | 6 | 1.0 | 1.00 | 2 | 0.77 | 33 | - |
-| SJF | 16 | 0.0 | 1.00 | 0 | 0.80 | 100 | - |
-| SJF | 12 | 0.0 | 0.80 | 600 | 0.82 | 0 | grass |
-| SJF | 10 | 18.5 | 0.80 | 600 | 0.97 | 0 | grass |
-| SJF | 8 | 11.0 | 0.66 | 600 | 0.97 | 0 | grass |
-| SJF | 6 | 3.9 | 0.52 | 600 | 0.95 | 0 | grass |
-| Round Robin | 16 | 0.0 | 1.00 | 0 | 0.80 | 100 | - |
-| Round Robin | 12 | 0.0 | 1.00 | 1 | 0.90 | 83 | - |
-| Round Robin | 10 | 12.3 | 0.93 | 1 | 0.94 | 67 | - |
-| Round Robin | 8 | 12.2 | 0.86 | 2 | 0.96 | 50 | - |
-| Round Robin | 6 | 2.9 | 0.86 | 2 | 0.89 | 33 | - |
-| Priority | 16 | 0.0 | 1.00 | 0 | 0.80 | 100 | - |
-| Priority | 12 | 0.4 | 0.80 | 600 | 0.94 | 0 | post |
-| Priority | 10 | 16.7 | 0.60 | 600 | 0.97 | 0 | post |
-| Priority | 8 | 10.1 | 0.40 | 600 | 0.96 | 0 | clouds, particles, post |
-| Priority | 6 | 3.7 | 0.20 | 600 | 0.94 | 0 | trees, clouds, particles, post |
-| Priority + aging | 16 | 0.0 | 1.00 | 0 | 0.80 | 100 | - |
-| Priority + aging | 12 | 0.4 | 0.84 | 5 | 0.94 | 17 | - |
-| Priority + aging | 10 | 13.0 | 0.68 | 11 | 0.96 | 8 | - |
-| Priority + aging | 8 | 8.5 | 0.52 | 16 | 0.95 | 6 | - |
-| Priority + aging | 6 | 3.3 | 0.41 | 22 | 0.93 | 5 | - |
+| FCFS | 16 | 10.7 | 0.86 | 1 | 0.96 | 50 | - |
+| FCFS | 12 | 7.5 | 0.93 | 2 | 0.92 | 38 | - |
+| FCFS | 10 | 5.2 | 1.00 | 4 | 0.88 | 25 | - |
+| FCFS | 8 | 35.6 | 1.00 | 5 | 0.96 | 17 | - |
+| FCFS | 6 | 97.8 | 1.00 | 6 | 1.00 | 14 | - |
+| SJF | 16 | 0.0 | 0.83 | 600 | 0.88 | 0 | terrain |
+| SJF | 12 | 11.2 | 0.66 | 600 | 0.90 | 0 | terrain, minimap |
+| SJF | 10 | 0.0 | 0.48 | 600 | 0.90 | 0 | terrain, minimap |
+| SJF | 8 | 4.9 | 0.17 | 600 | 0.93 | 0 | terrain, props, sky, minimap, bloom |
+| SJF | 6 | 82.8 | 0.00 | 600 | 1.00 | 0 | terrain, props, grass, sky, minimap, bloom |
+| Round Robin | 16 | 17.0 | 0.99 | 1 | 0.96 | 83 | - |
+| Round Robin | 12 | 26.6 | 0.95 | 2 | 0.97 | 49 | - |
+| Round Robin | 10 | 16.3 | 0.75 | 4 | 0.94 | 25 | - |
+| Round Robin | 8 | 45.2 | 0.79 | 5 | 0.97 | 17 | - |
+| Round Robin | 6 | 97.8 | 1.00 | 6 | 1.00 | 14 | - |
+| Priority | 16 | 10.4 | 0.86 | 6 | 0.96 | 49 | - |
+| Priority | 12 | 36.1 | 0.48 | 600 | 0.98 | 0 | sky, minimap, bloom |
+| Priority | 10 | 18.4 | 0.28 | 600 | 0.95 | 0 | props, sky, minimap, bloom |
+| Priority | 8 | 100.0 | 0.00 | 600 | 1.00 | 0 | props, grass, dust, sky, minimap, bloom |
+| Priority | 6 | 100.0 | 0.00 | 600 | 1.00 | 0 | props, grass, dust, sky, minimap, bloom |
+| Priority + aging | 16 | 10.4 | 0.86 | 5 | 0.96 | 49 | - |
+| Priority + aging | 12 | 35.2 | 0.54 | 21 | 0.97 | 5 | - |
+| Priority + aging | 10 | 19.5 | 0.40 | 31 | 0.95 | 3 | - |
+| Priority + aging | 8 | 82.8 | 0.41 | 31 | 0.99 | 3 | - |
+| Priority + aging | 6 | 99.2 | 0.34 | 33 | 1.00 | 3 | - |
