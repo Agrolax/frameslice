@@ -10,7 +10,7 @@
  *          --drive (let the demo's autopilot drive)  --log file.csv
  *          --time day|dusk|night|dawn|0..1  --still (time of day stays put)
  *          --load terrain=8,sky=4 (heavy jobs)  --policy name
- *          --input throttle,steer (drive by hand)  --input-after seconds
+ *          --input throttle,steer (drive by hand)  --input-after seconds  --boost
  */
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -78,7 +78,10 @@ run.demo.setAutopilot(true);
 // --input throttle,steer: drive by hand instead (e.g. off the road, to see the wheel tracks).
 if (arg('input')) {
   const [throttle, steer] = arg('input')!.split(',').map(Number);
-  setTimeout(() => run.demo.setInput({ throttle: throttle ?? 0, steer: steer ?? 0, brake: false }), Number(arg('input-after', '0')) * 1000);
+  setTimeout(() => run.demo.setInput({ throttle: throttle ?? 0, steer: steer ?? 0, brake: false, boost: has('boost') }), Number(arg('input-after', '0')) * 1000);
+} else if (has('boost')) {
+  // Autopilot keeps driving; the boost raises its cruise speed.
+  run.demo.setInput({ throttle: 0, steer: 0, brake: false, boost: true });
 }
 
 const sample = (t: number) => {

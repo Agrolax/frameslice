@@ -1,5 +1,6 @@
 /**
- * Driving controls on the page: arrow keys or WASD, Space to brake, P to
+ * Driving controls on the page: arrow keys or WASD, Space to brake, Shift
+ * to boost (Bruno's; it also works while the autopilot drives), P to
  * hand the wheel back to the autopilot. On a touch screen, hold the left or
  * right half of the scene to steer that way while driving forward, and both
  * halves to brake. Any key or touch turns the autopilot off.
@@ -11,7 +12,7 @@ export interface DriveSink {
   autopilot(on: boolean): void;
 }
 
-const KEYS: Record<string, 'up' | 'down' | 'left' | 'right' | 'brake'> = {
+const KEYS: Record<string, 'up' | 'down' | 'left' | 'right' | 'brake' | 'boost'> = {
   ArrowUp: 'up',
   KeyW: 'up',
   ArrowDown: 'down',
@@ -21,6 +22,8 @@ const KEYS: Record<string, 'up' | 'down' | 'left' | 'right' | 'brake'> = {
   ArrowRight: 'right',
   KeyD: 'right',
   Space: 'brake',
+  ShiftLeft: 'boost',
+  ShiftRight: 'boost',
 };
 
 /** Starts listening; returns a function that stops. */
@@ -45,7 +48,7 @@ export function attachControls(target: HTMLElement, sink: DriveSink): () => void
         steer = sides.has('left') ? 1 : -1;
       }
     }
-    sink.input({ throttle, steer, brake });
+    sink.input({ throttle, steer, brake, boost: held.has('boost') });
   };
 
   const typing = (e: KeyboardEvent) => {

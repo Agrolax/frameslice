@@ -54,6 +54,7 @@ import { defaultMaterial, type ShadingContext } from './foliage';
 import { QUALITY, type Quality } from './quality';
 import { createSky } from './sky';
 import { Track, Tracks } from './tracks';
+import { Boost } from './boost';
 import { World } from './terrain';
 import { waterMaterial } from './water';
 import { Autopilot, Vehicle, WHEELS, type DriveInput } from './vehicle';
@@ -107,6 +108,8 @@ export interface WorldInfo {
   speed: number;
   odometer: number;
   autopilot: boolean;
+  /** Bruno's boost is on (Shift held, driving forward). */
+  boosting: boolean;
   jeepModel: boolean;
   /** day, dusk, night or dawn. */
   timeOfDay: string;
@@ -310,6 +313,8 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
   const fireflies = new Fireflies(world, scene as unknown as Group, cycle.night, quality.radius >= 3 ? 140 : 90);
   const jeep = new JeepModel(await jeepData);
   scene.add(jeep.root);
+  const boost = new Boost(scene as unknown as Group);
+  const _boostTarget = new Vector3();
 
   const sky = createSky(cycle);
   scene.add(sky.dome);
@@ -348,7 +353,7 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
   const beforeBatch = (t: number) => {
     const dt = held ? 1 / 60 : Number.isNaN(lastT) ? 0 : Math.min(0.1, Math.max(0, t - lastT));
     lastT = t;
-    vehicle.update(dt, autopilot ? pilot.input(vehicle) : manual);
+    vehicle.update(dt, autopilot ? pilot.input(vehicle, !!manual.boost) : manual);
     cycle.advance(dt);
     sun.color.copy(cycle.lightColor);
     sun.intensity = 3.6 * Math.min(1.5, cycle.state.intensity / 1.2) * (1 - 0.35 * cycle.state.night);
@@ -369,6 +374,20 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
     }
     tracks.focusPoint.set(vehicle.x, vehicle.z);
     placeCamera(dt);
+    // Bruno's boost ribbons from the back corners, and his speed lines (VisualVehicle and View update).
+    const ribbonAlpha = vehicle.boosting ? 1 : 0;
+    for (const [trail, side] of [
+      [boost.left, -0.62],
+      [boost.right, 0.62],
+    ] as const) {
+      const [bx, bz] = vehicle.toWorld(side, -1.45);
+      trail.position.set(bx, vehicle.y - 0.35 - Math.sin(vehicle.pitch) * 1.45, bz);
+      trail.alpha = ribbonAlpha;
+      trail.update(held ? 1 / 60 : dt);
+    }
+    boost.speedLines.strength = vehicle.boosting && vehicle.speed > 20 ? 1 : 0;
+    _boostTarget.set(vehicle.x, vehicle.y, vehicle.z);
+    boost.speedLines.update(held ? 1 / 60 : dt, t, _boostTarget, camera);
     field.focus(vehicle.x, vehicle.z);
     // The field sits a little ahead of the jeep, where the camera looks.
     const ahead = grass.size * 0.18;
@@ -599,6 +618,7 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
         speed: vehicle.speed,
         odometer: vehicle.odometer,
         autopilot,
+        boosting: vehicle.boosting,
         jeepModel: jeep.fromFile,
         timeOfDay: cycle.label,
         dayProgress: cycle.progress,
@@ -614,6 +634,7 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
       fireflies.dispose();
       water.dispose();
       jeep.dispose();
+      boost.dispose();
       sky.dispose();
       bloom.dispose();
       composite.dispose();

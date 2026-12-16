@@ -34,6 +34,10 @@ folio-2025, and include material taken from it:
   history and ribbon shader, and the `Tracks` render target and top-down
   camera) and the way his `World/Terrain.js` lowers the grass where the wheels
   went.
+- `apps/demo/src/scene/boost.ts` ports his boost: `Trails.js` (the glowing
+  ribbons, their rotation matrix and gradient colours), the speed lines from
+  `View.js`, and the stronger engine and higher top speed from
+  `Physics/PhysicsVehicle.js` (in `apps/demo/src/scene/vehicle.ts`).
 - `apps/demo/src/scene/chunks.ts` and the terrain material in
   `apps/demo/src/scene/index.ts` use his floor (`World/Floor.js`) and the grass
   and dirt colours from `World/Terrain.js`.

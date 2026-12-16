@@ -14,6 +14,8 @@ export interface DriveInput {
   /** -1 (left) .. 1 (right). */
   steer: number;
   brake: boolean;
+  /** Bruno's boost (Shift): pulls harder and raises the top speed. */
+  boost?: boolean;
 }
 
 /** Wheel positions in the jeep's frame: x right, z forward (metres). FL, FR, RL, RR. */
@@ -32,6 +34,10 @@ const G = 9.8;
 const ENGINE = 7.5;
 const BRAKE = 14;
 const MAX_SPEED = 24;
+/** Top speed while boosting (his PhysicsVehicle raises it the same way). */
+export const MAX_BOOST_SPEED = 36;
+/** His boostMultiplier: the engine pulls (1 + 2) times harder. */
+const BOOST_MULTIPLIER = 2;
 const MAX_REVERSE = 6;
 const MAX_STEER = 0.55;
 
@@ -51,6 +57,8 @@ export class Vehicle {
   wheelSpin = 0;
   /** Metres driven so far. */
   odometer = 0;
+  /** True while the boost is held and the jeep is driving forward under throttle. */
+  boosting = false;
   private vy = 0;
   private vPitch = 0;
   private vRoll = 0;
@@ -121,9 +129,14 @@ export class Vehicle {
       a -= Math.sign(this.speed) * BRAKE;
       if (Math.abs(this.speed) < BRAKE * dt) this.speed = 0;
     } else {
-      a += t * ENGINE;
+      a += t * ENGINE * (input.boost && t > 0 ? 1 + BOOST_MULTIPLIER : 1);
     }
-    this.speed = Math.max(-MAX_REVERSE, Math.min(MAX_SPEED, this.speed + a * dt));
+    this.boosting = !!input.boost && t > 0 && this.speed > 0;
+    // Past the top speed (after letting go of the boost) the jeep coasts down to it rather than snapping.
+    const top = input.boost ? MAX_BOOST_SPEED : MAX_SPEED;
+    const next = this.speed + a * dt;
+    const cap = this.speed > top ? Math.max(top, this.speed - 4 * dt) : top;
+    this.speed = Math.max(-MAX_REVERSE, Math.min(cap, next));
 
     // Steering: smoothed, and less lock at speed so the jeep stays drivable.
     const lock = MAX_STEER / (1 + Math.abs(this.speed) / 14);
@@ -160,10 +173,12 @@ export class Vehicle {
  */
 export class Autopilot {
   cruise = 12;
+  /** Cruise speed while the boost is held. */
+  boostCruise = 22;
 
   constructor(private readonly world: World) {}
 
-  input(v: Vehicle): DriveInput {
+  input(v: Vehicle, boost = false): DriveInput {
     const w = this.world;
     const look = 9 + Math.abs(v.speed) * 0.7;
     const tz = v.z + look;
@@ -174,8 +189,8 @@ export class Autopilot {
     while (diff < -Math.PI) diff += 2 * Math.PI;
     // How much the road bends over the next stretch.
     const bend = Math.abs(Math.atan(w.roadSlope(v.z + 40)) - Math.atan(w.roadSlope(v.z)));
-    const target = this.cruise * (1 - Math.min(0.5, bend * 1.6));
+    const target = (boost ? this.boostCruise : this.cruise) * (1 - Math.min(0.5, bend * 1.6));
     const throttle = Math.max(-1, Math.min(1, (target - v.speed) * 0.5));
-    return { throttle, steer: Math.max(-1, Math.min(1, diff * 2.4)), brake: false };
+    return { throttle, steer: Math.max(-1, Math.min(1, diff * 2.4)), brake: false, boost };
   }
 }
