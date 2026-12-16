@@ -88,3 +88,11 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Dashboard UI
+
+The React dashboard (`apps/demo/src/components/ui`) copies component code from
+shadcn/ui (https://github.com/shadcn-ui/ui), MIT License, Copyright (c) 2023
+shadcn. It uses Radix UI (MIT), lucide-react (ISC), roughjs (MIT, Preet Shihn)
+and the fonts Bricolage Grotesque, IBM Plex Sans and Caveat (SIL Open Font
+License 1.1) through Fontsource.

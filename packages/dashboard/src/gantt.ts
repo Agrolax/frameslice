@@ -63,24 +63,38 @@ export interface GanttMarks {
   selected?: number | null;
 }
 
-const INK = '#2b2620';
-const INK_2 = '#5a5148';
-const INK_3 = '#8a7f73';
-const LINE = '#ece4d6';
-const ROW_ALT = '#fbf6ee';
-const ABSENT = '#f1eade';
-const DEFERRED = 'rgba(244, 190, 80, 0.32)';
-const SKIP = '#d4553a';
-const SKIP_FILL = 'rgba(212, 85, 58, 0.16)';
-const WAIT = 'rgba(217, 139, 28, 0.28)';
-const IDLE = '#d9d0c2';
-const ACTUAL = '#6b93cf';
-const MISS = '#c9533c';
-const BUDGET = '#b33a24';
-const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
 
-let hatch: CanvasPattern | null = null;
-function blockedPattern(ctx: CanvasRenderingContext2D): CanvasPattern | string {
+/** Colours and font of the chart. Hosts with their own look pass a partial override. */
+export const GANTT_THEME = {
+  INK: '#2b2620',
+  INK_2: '#5a5148',
+  INK_3: '#8a7f73',
+  LINE: '#ece4d6',
+  ROW_ALT: '#fbf6ee',
+  ABSENT: '#f1eade',
+  DEFERRED: 'rgba(244, 190, 80, 0.32)',
+  SKIP: '#d4553a',
+  SKIP_FILL: 'rgba(212, 85, 58, 0.16)',
+  WAIT: 'rgba(217, 139, 28, 0.28)',
+  IDLE: '#d9d0c2',
+  ACTUAL: '#6b93cf',
+  MISS: '#c9533c',
+  BUDGET: '#b33a24',
+  FONT: 'system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif',
+  HOVER: 'rgba(43, 38, 32, 0.07)',
+  SELECTED: 'rgba(255, 196, 64, 0.18)',
+  SELECTED_LINE: '#c98a12',
+  DEFER_MARK: '#d98b1c',
+  HATCH_BG: '#fbe9cf',
+  HATCH_LINE: '#d98b1c',
+  LABEL_BG: 'rgba(255, 255, 255, 0.85)',
+};
+export type GanttTheme = typeof GANTT_THEME;
+
+const hatches = new Map<string, CanvasPattern>();
+function blockedPattern(ctx: CanvasRenderingContext2D, T: GanttTheme): CanvasPattern | string {
+  const key = T.HATCH_BG + T.HATCH_LINE;
+  const hatch = hatches.get(key);
   if (hatch) return hatch;
   const doc = ctx.canvas.ownerDocument;
   if (!doc) return '#f4c98a';
@@ -88,9 +102,9 @@ function blockedPattern(ctx: CanvasRenderingContext2D): CanvasPattern | string {
   c.width = c.height = 6;
   const g = c.getContext('2d');
   if (!g) return '#f4c98a';
-  g.fillStyle = '#fbe9cf';
+  g.fillStyle = T.HATCH_BG;
   g.fillRect(0, 0, 6, 6);
-  g.strokeStyle = '#d98b1c';
+  g.strokeStyle = T.HATCH_LINE;
   g.lineWidth = 1.6;
   g.beginPath();
   g.moveTo(-1, 7);
@@ -100,8 +114,9 @@ function blockedPattern(ctx: CanvasRenderingContext2D): CanvasPattern | string {
   g.moveTo(5, 7);
   g.lineTo(7, 5);
   g.stroke();
-  hatch = ctx.createPattern(c, 'repeat');
-  return hatch ?? '#f4c98a';
+  const made = ctx.createPattern(c, 'repeat');
+  if (made) hatches.set(key, made);
+  return made ?? '#f4c98a';
 }
 
 function withAlpha(hex: string, a: number): string {
@@ -116,7 +131,8 @@ function ellipsize(ctx: CanvasRenderingContext2D, text: string, maxW: number): s
   return t + '…';
 }
 
-export function drawGantt(ctx: CanvasRenderingContext2D, model: GanttModel, L: GanttLayout, marks: GanttMarks = {}): void {
+export function drawGantt(ctx: CanvasRenderingContext2D, model: GanttModel, L: GanttLayout, marks: GanttMarks = {}, theme: Partial<GanttTheme> = {}): void {
+  const T: GanttTheme = { ...GANTT_THEME, ...theme };
   const { columns, rows } = model;
   const n = columns.length;
   ctx.clearRect(0, 0, L.width, L.height);
@@ -129,45 +145,45 @@ export function drawGantt(ctx: CanvasRenderingContext2D, model: GanttModel, L: G
   const cwFill = cw + 0.35;
 
   // Row backgrounds and labels.
-  ctx.font = `600 13px ${FONT}`;
+  ctx.font = `600 13px ${T.FONT}`;
   rows.forEach((row, r) => {
     const y = L.rowsY + r * L.rowH;
     if (r % 2 === 1) {
-      ctx.fillStyle = ROW_ALT;
+      ctx.fillStyle = T.ROW_ALT;
       ctx.fillRect(L.plotX, y, L.plotW, L.rowH);
     }
     ctx.fillStyle = row.color;
     ctx.beginPath();
     ctx.arc(PAD + 5, y + L.rowH / 2, 5, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = row.mandatory ? INK_2 : INK;
-    ctx.font = `600 13px ${FONT}`;
+    ctx.fillStyle = row.mandatory ? T.INK_2 : T.INK;
+    ctx.font = `600 13px ${T.FONT}`;
     const main = row.label ?? row.name;
     const shown = ellipsize(ctx, main, L.labelW - 20);
     ctx.fillText(shown, PAD + 15, y + L.rowH / 2 + 0.5);
     if (row.label && row.label !== row.name) {
       const used = ctx.measureText(shown).width;
-      ctx.font = `11px ${FONT}`;
-      ctx.fillStyle = INK_3;
+      ctx.font = `11px ${T.FONT}`;
+      ctx.fillStyle = T.INK_3;
       const room = L.labelW - 24 - used;
       if (room > 30) ctx.fillText(ellipsize(ctx, row.name, room), PAD + 19 + used, y + L.rowH / 2 + 1);
     }
   });
   if (rows.length === 0) {
-    ctx.fillStyle = INK_3;
-    ctx.font = `13px ${FONT}`;
+    ctx.fillStyle = T.INK_3;
+    ctx.font = `13px ${T.FONT}`;
     ctx.fillText('No jobs registered', L.plotX + 6, L.rowsY + L.rowH / 2);
   }
 
   // Deferred frames: a band through rows and strip.
-  ctx.fillStyle = DEFERRED;
+  ctx.fillStyle = T.DEFERRED;
   for (let c = 0; c < n; c++) {
     if (!columns[c]!.deferred) continue;
     ctx.fillRect(x0 + c * cw, L.rowsY, cwFill, L.axisY - L.rowsY);
   }
 
   // Tick gridlines behind the cells.
-  ctx.strokeStyle = LINE;
+  ctx.strokeStyle = T.LINE;
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let c = 0; c < n; c++) {
@@ -198,26 +214,26 @@ export function drawGantt(ctx: CanvasRenderingContext2D, model: GanttModel, L: G
           ctx.fillRect(x, y + 2, cwFill, h - 4);
           break;
         case 'blocked':
-          ctx.fillStyle = blockedPattern(ctx);
+          ctx.fillStyle = blockedPattern(ctx, T);
           ctx.fillRect(x, y + 1, cwFill, h - 2);
           break;
         case 'skipped':
-          ctx.fillStyle = SKIP_FILL;
+          ctx.fillStyle = T.SKIP_FILL;
           ctx.fillRect(x, y, cwFill, h);
-          ctx.fillStyle = SKIP;
+          ctx.fillStyle = T.SKIP;
           ctx.fillRect(x, y, cwFill, 2);
           ctx.fillRect(x, y + h - 2, cwFill, 2);
           break;
         case 'waiting':
-          ctx.fillStyle = WAIT;
+          ctx.fillStyle = T.WAIT;
           ctx.fillRect(x, y + 3, cwFill, h - 6);
           break;
         case 'idle':
-          ctx.fillStyle = IDLE;
+          ctx.fillStyle = T.IDLE;
           ctx.fillRect(x, y + h / 2 - 1, cwFill, 2);
           break;
         case 'absent':
-          ctx.fillStyle = ABSENT;
+          ctx.fillStyle = T.ABSENT;
           ctx.fillRect(x, y + h / 2 - 1, cwFill, 2);
           break;
         default:
@@ -230,7 +246,7 @@ export function drawGantt(ctx: CanvasRenderingContext2D, model: GanttModel, L: G
   const sy = L.stripY;
   const sh = L.stripH;
   const yOf = (ms: number) => sy + sh - (Math.min(ms, model.scaleMs) / model.scaleMs) * sh;
-  ctx.strokeStyle = LINE;
+  ctx.strokeStyle = T.LINE;
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(L.plotX, sy + 0.5);
@@ -239,15 +255,15 @@ export function drawGantt(ctx: CanvasRenderingContext2D, model: GanttModel, L: G
   ctx.lineTo(plotRight, sy + sh + 0.5);
   ctx.stroke();
 
-  ctx.fillStyle = INK_2;
-  ctx.font = `600 12px ${FONT}`;
+  ctx.fillStyle = T.INK_2;
+  ctx.font = `600 12px ${T.FONT}`;
   ctx.textAlign = 'left';
   ctx.fillText('Frame time', PAD, sy + 8);
-  ctx.fillStyle = INK_3;
-  ctx.font = `11px ${FONT}`;
+  ctx.fillStyle = T.INK_3;
+  ctx.font = `11px ${T.FONT}`;
   ctx.fillText('ms per batch', PAD, sy + 24);
-  ctx.fillStyle = INK_3;
-  ctx.font = `12px ${FONT}`;
+  ctx.fillStyle = T.INK_3;
+  ctx.font = `12px ${T.FONT}`;
   ctx.textAlign = 'right';
   ctx.fillText(`${fmtNum0(model.scaleMs)} ms`, L.plotX - 6, sy + 8);
   ctx.fillText('0', L.plotX - 6, sy + sh - 4);
@@ -258,12 +274,12 @@ export function drawGantt(ctx: CanvasRenderingContext2D, model: GanttModel, L: G
     const col = columns[c]!;
     if (col.actualMs === null) continue;
     const top = yOf(col.actualMs);
-    ctx.fillStyle = col.miss ? MISS : ACTUAL;
+    ctx.fillStyle = col.miss ? T.MISS : T.ACTUAL;
     ctx.fillRect(x0 + c * cw, top, barW, sy + sh - top);
   }
 
   // Predicted: step line.
-  ctx.strokeStyle = INK;
+  ctx.strokeStyle = T.INK;
   ctx.lineWidth = 1.6;
   ctx.beginPath();
   let started = false;
@@ -285,7 +301,7 @@ export function drawGantt(ctx: CanvasRenderingContext2D, model: GanttModel, L: G
 
   // Budget: dashed step line, labelled at the right end.
   if (n > 0) {
-    ctx.strokeStyle = BUDGET;
+    ctx.strokeStyle = T.BUDGET;
     ctx.lineWidth = 1.6;
     ctx.setLineDash([5, 4]);
     ctx.beginPath();
@@ -299,13 +315,13 @@ export function drawGantt(ctx: CanvasRenderingContext2D, model: GanttModel, L: G
     ctx.stroke();
     ctx.setLineDash([]);
     const last = columns[n - 1]!;
-    ctx.font = `600 12px ${FONT}`;
+    ctx.font = `600 12px ${T.FONT}`;
     const label = `budget ${fmtMs(last.budgetMs)} ms`;
     const tw = ctx.measureText(label).width;
     const ly = Math.max(sy + 8, yOf(last.budgetMs) - 9);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.fillStyle = T.LABEL_BG;
     ctx.fillRect(plotRight - tw - 8, ly - 8, tw + 6, 16);
-    ctx.fillStyle = BUDGET;
+    ctx.fillStyle = T.BUDGET;
     ctx.textAlign = 'right';
     ctx.fillText(label, plotRight - 5, ly);
     ctx.textAlign = 'left';
@@ -324,14 +340,14 @@ export function drawGantt(ctx: CanvasRenderingContext2D, model: GanttModel, L: G
       ctx.strokeRect(x - (w - cw) / 2 + 0.75, L.rowsY + 0.75, w - 1.5, L.axisY - L.rowsY - 1.5);
     }
   };
-  mark(marks.hover, 'rgba(43, 38, 32, 0.07)', null);
-  mark(marks.selected, 'rgba(255, 196, 64, 0.18)', '#c98a12');
+  mark(marks.hover, T.HOVER, null);
+  mark(marks.selected, T.SELECTED, T.SELECTED_LINE);
 
   // Axis: seconds before the newest frame when the frames carry times, else frame numbers.
   const newest = n > 0 ? columns[n - 1]!.timeMs : null;
   if (newest !== null && n > 1) {
-    ctx.font = `12px ${FONT}`;
-    ctx.fillStyle = INK_3;
+    ctx.font = `12px ${T.FONT}`;
+    ctx.fillStyle = T.INK_3;
     ctx.textAlign = 'center';
     const oldest = columns[0]!.timeMs ?? newest;
     const spanS = (newest - oldest) / 1000;
@@ -348,7 +364,7 @@ export function drawGantt(ctx: CanvasRenderingContext2D, model: GanttModel, L: G
     for (let i = 0; i < n; i++) {
       if (!columns[i]!.deferred) continue;
       const x = x0 + i * cw;
-      ctx.fillStyle = '#d98b1c';
+      ctx.fillStyle = T.DEFER_MARK;
       ctx.beginPath();
       ctx.moveTo(x + cw / 2, L.axisY);
       ctx.lineTo(x + cw / 2 - 3.5, L.axisY + 6);
@@ -358,23 +374,23 @@ export function drawGantt(ctx: CanvasRenderingContext2D, model: GanttModel, L: G
     }
     return;
   }
-  ctx.font = `12px ${FONT}`;
-  ctx.fillStyle = INK_3;
+  ctx.font = `12px ${T.FONT}`;
+  ctx.fillStyle = T.INK_3;
   ctx.textAlign = 'center';
-  ctx.strokeStyle = LINE;
+  ctx.strokeStyle = T.LINE;
   ctx.lineWidth = 1;
   for (let c = 0; c < n; c++) {
     const col = columns[c]!;
     const x = x0 + c * cw;
     if (col.deferred) {
-      ctx.fillStyle = '#d98b1c';
+      ctx.fillStyle = T.DEFER_MARK;
       ctx.beginPath();
       ctx.moveTo(x + cw / 2, L.axisY);
       ctx.lineTo(x + cw / 2 - 3.5, L.axisY + 6);
       ctx.lineTo(x + cw / 2 + 3.5, L.axisY + 6);
       ctx.closePath();
       ctx.fill();
-      ctx.fillStyle = INK_3;
+      ctx.fillStyle = T.INK_3;
     }
     if (col.frame % L.tickEvery === 0) {
       const tx = Math.min(plotRight - 14, Math.max(L.plotX + 14, x));

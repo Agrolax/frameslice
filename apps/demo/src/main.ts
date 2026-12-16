@@ -18,7 +18,8 @@
  */
 import { PriorityAging, Scheduler, type JobSpec } from '@frameslice/core';
 import { FakeAdapter, type FakeJob } from '@frameslice/adapter-fake';
-import { mount, type DashboardHandle } from '@frameslice/dashboard';
+import { mount, type DashboardHandle, type MountOptions, type SchedulerView } from '@frameslice/dashboard';
+import { mountDashboard } from './dash';
 import { attachControls } from './controls';
 import {
   BURSTY,
@@ -90,6 +91,16 @@ const ABOUT_REAL = {
   ],
 };
 
+// ---------------------------------------------------------------- dashboard
+
+/** ?classic keeps the older single-column dashboard. */
+const CLASSIC = new URLSearchParams(location.search).has('classic');
+
+function mountPanel(el: HTMLElement, sched: SchedulerView, opts: MountOptions): DashboardHandle {
+  document.body.classList.toggle('classic', CLASSIC);
+  return CLASSIC ? mount(el, sched, opts) : mountDashboard(el, sched, { ...opts, kinds: JOB_KIND, slots: 2 });
+}
+
 // ---------------------------------------------------------------- simulation
 
 /** The simulated scheduler, its dashboard and its frame loop, stopped as a unit. */
@@ -122,7 +133,7 @@ function startSimulated(): Running {
 
   let paused = false;
   let steps = 0;
-  let dash: DashboardHandle | null = mount(panel, sched, {
+  let dash: DashboardHandle | null = mountPanel(panel, sched, {
     pressure: 1,
     onPressure: x => (adapter.pressure = x),
     labels: JOB_LABELS,
@@ -372,7 +383,7 @@ async function tryMainThread(sim: Running, forceWebGL: boolean, onFault: OnFault
   note.hidden = true;
   const dash =
     loopMode === 'scheduled'
-      ? mount(panel, r.sched, {
+      ? mountPanel(panel, r.sched, {
           pressure: 1,
           onPressure: x => r.demo.setPressure(x),
           labels: JOB_LABELS,
@@ -500,7 +511,7 @@ async function tryWorker(sim: Running, forceWebGL: boolean, onFault: OnFault): P
   mirror.apply(first);
   const dash =
     loopMode === 'scheduled'
-      ? mount(panel, mirror, {
+      ? mountPanel(panel, mirror, {
           pressure: 1,
           onPressure: x => post({ type: 'pressure', x }),
           labels: JOB_LABELS,

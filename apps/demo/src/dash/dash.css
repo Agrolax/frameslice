@@ -1,0 +1,167 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import '@fontsource-variable/bricolage-grotesque';
+@import '@fontsource/ibm-plex-sans/400.css';
+@import '@fontsource/ibm-plex-sans/500.css';
+@import '@fontsource/ibm-plex-sans/600.css';
+@import '@fontsource/caveat/600.css';
+
+/*
+ * "Hill station": the colours of the world the jobs build. Sage-white paper,
+ * pine for the rail, marigold (the road) for whatever is selected, and one
+ * colour per kind of moment that stays the same in every view.
+ */
+:root {
+  --radius: 0.6rem;
+  --background: #f3f6f0;
+  --foreground: #1c2b29;
+  --card: #ffffff;
+  --card-foreground: #1c2b29;
+  --popover: #ffffff;
+  --popover-foreground: #1c2b29;
+  --primary: #f5a524;
+  --primary-foreground: #1c2b29;
+  --secondary: #e4ebdf;
+  --secondary-foreground: #1c2b29;
+  --muted: #e7ece3;
+  --muted-foreground: #5b6a64;
+  --accent: #eaf0e5;
+  --accent-foreground: #1c2b29;
+  --destructive: #c8352b;
+  --border: #d8e0d2;
+  --input: #cbd5c5;
+  --ring: #f5a524;
+
+  --rail: #1f3b35;
+  --rail-foreground: #d7e5d3;
+  --pine: #1f4a40;
+
+  /* One colour per kind of moment, everywhere. */
+  --beat-ran: #3d9a50;
+  --beat-ready: #3e8ed0;
+  --beat-held: #e8743f;
+  --beat-starve: #c8352b;
+  --beat-idle: #8b6cc9;
+  --beat-busy: #9ccfa5;
+  --beat-none: #d3dbce;
+}
+
+@theme inline {
+  --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-display: 'Bricolage Grotesque Variable', 'IBM Plex Sans', ui-sans-serif, sans-serif;
+  --font-hand: 'Caveat', 'Comic Sans MS', cursive;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-rail: var(--rail);
+  --color-rail-foreground: var(--rail-foreground);
+  --color-pine: var(--pine);
+  --color-ran: var(--beat-ran);
+  --color-ready: var(--beat-ready);
+  --color-held: var(--beat-held);
+  --color-starve: var(--beat-starve);
+  --color-idle: var(--beat-idle);
+  --color-busy: var(--beat-busy);
+  --color-none: var(--beat-none);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+}
+
+.fsx {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+.fsx .num {
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fsx *,
+  .fsx *::before,
+  .fsx *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* The AI helper keeps its own markup; give it this palette. */
+.fsx-helper {
+  --fs-bg: #ffffff;
+  --fs-ink: #1c2b29;
+  --fs-ink-2: #3f4e49;
+  --fs-ink-3: #5b6a64;
+  --fs-line: #d8e0d2;
+  --fs-line-2: #e7ece3;
+  --fs-accent: #c77d0a;
+  --fs-warn: #a2630f;
+  --fs-bad: #c8352b;
+  color: var(--fs-ink);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.fsx-helper .fs-card {
+  background: #fff;
+  border: 1px solid var(--fs-line);
+  border-radius: 14px;
+  padding: 16px 18px;
+}
+.fsx-helper .fs-h {
+  margin: 0;
+  font: 600 18px/1.2 var(--font-display);
+}
+.fsx-helper .fs-h-aside {
+  font-size: 13px;
+  color: var(--fs-ink-3);
+}
+.fsx-helper .fs-btn {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--fs-line);
+  background: #fff;
+  color: var(--fs-ink);
+  cursor: pointer;
+}
+.fsx-helper .fs-btn[type='submit'] {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+.fsx-helper .fs-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.fsx-helper .fs-agent-models,
+.fsx-helper .fs-agent-off {
+  background: #fbf3df;
+  border-color: #f0dfb4;
+}
+.fsx-helper .fs-agent-you {
+  background: #fdebc4;
+}
+.fsx-helper .fs-agent-log {
+  max-height: none;
+}
