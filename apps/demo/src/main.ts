@@ -26,6 +26,7 @@ import {
   JOB_COLORS,
   JOB_COST_HINTS,
   JOB_EFFECTS,
+  JOB_KIND,
   JOB_LABELS,
   JOB_NAMES,
   JOB_PRIORITIES,
@@ -48,6 +49,7 @@ import {
   type Stats,
 } from './live';
 import { SchedulerMirror } from './mirror';
+import { mountAgent } from './agent/panel';
 import type { FromWorker, Snapshot, ToWorker } from './protocol';
 
 let canvas = document.querySelector<HTMLCanvasElement>('#scene')!;
@@ -138,6 +140,14 @@ function startSimulated(): Running {
     onPause: p => ((paused = p), (steps = 0)),
     onStep: () => steps++,
     about: ABOUT_REAL,
+  });
+  mountAgent(dash, {
+    sched,
+    labels: JOB_LABELS,
+    effects: JOB_EFFECTS,
+    kinds: JOB_KIND,
+    simulated: true,
+    mode: () => 'Simulated GPU: no usable GPU was found (or ?sim is in the address), so every job is a timer with a made-up cost and nothing is drawn',
   });
   let stopped = false;
   const loop = () => {
@@ -374,6 +384,19 @@ async function tryMainThread(sim: Running, forceWebGL: boolean, onFault: OnFault
         })
       : null;
   showDayTime(t => r.demo.setTimeOfDay(t as 'day'));
+  if (dash)
+    mountAgent(dash, {
+      sched: r.sched,
+      labels: JOB_LABELS,
+      effects: JOB_EFFECTS,
+      kinds: JOB_KIND,
+      simulated: false,
+      mode: () =>
+        `Real GPU through ${r.demo.adapter.backendName}, scene on the page's main thread` +
+        (r.demo.adapter.hasTimestamps ? ', with GPU timestamps' : ', timed on the CPU (no GPU timestamps)'),
+      timeOfDay: () => r.demo.info().timeOfDay,
+      setTimeOfDay: t => r.demo.setTimeOfDay(t),
+    });
   if (!dash) showBaselinePanel();
   modeLine.textContent = backendLine(r.demo.adapter.backendName, r.demo.adapter.hasTimestamps);
   showQuality(r.demo.quality.name, false);
@@ -489,6 +512,21 @@ async function tryWorker(sim: Running, forceWebGL: boolean, onFault: OnFault): P
         })
       : null;
   showDayTime(t => post({ type: 'time', t }));
+  let timeNow: string | null = typeof startTime === 'string' ? startTime : null;
+  if (dash)
+    mountAgent(dash, {
+      sched: mirror,
+      labels: JOB_LABELS,
+      effects: JOB_EFFECTS,
+      kinds: JOB_KIND,
+      simulated: false,
+      mode: () => `Real GPU through ${backend}, scene in a Web Worker` + (timestamps ? ', with GPU timestamps' : ''),
+      timeOfDay: () => timeNow,
+      setTimeOfDay: t => {
+        timeNow = t;
+        post({ type: 'time', t });
+      },
+    });
   if (!dash) showBaselinePanel();
   modeLine.textContent = `${backendLine(backend, timestamps)}, in a worker`;
   showQuality(first.quality, first.qualityLowered);
