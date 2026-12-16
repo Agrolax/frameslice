@@ -279,7 +279,8 @@ An AI model that can read and drive the scheduler on the page, and explain it.
   (default `gemini-3.8-flash`); `XAI_API_KEY` and optional `XAI_MODEL` (default
   `grok-4.7`) for Grok. A new key takes effect on the next deploy. With no key,
   the card says so and stays off.
-- Busy models: when the service says the model is overloaded or over quota, the
+- Busy models: when the service says the model is overloaded or over quota (or
+  gives no answer within 25 seconds), the
   route tries it once more, then `GEMINI_FALLBACK_MODELS` in order (default
   `gemini-3.6-flash,gemini-3.5-flash-lite`; `none` turns this off). A
   conversation stays on the model that answered it, because Gemini's signatures

@@ -206,6 +206,7 @@ export async function handlePost(req: Request, deps: Deps): Promise<Response> {
         if (!(err instanceof ProviderError)) return json({ error: 'The helper hit an unexpected error on the server.' }, 500);
         if (!err.busy) return json({ error: err.message }, err.status);
         last = err;
+        if (err.timedOut) break; // a second wait on a slow model costs too much; try the next one
       }
     }
   }

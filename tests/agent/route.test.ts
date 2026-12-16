@@ -112,6 +112,34 @@ describe('/api/agent', () => {
     expect((await info.json()).providers.gemini.fallbacks).toEqual([]);
   });
 
+  it('moves to the next model when one is too slow, without waiting on it twice', async () => {
+    const seen: string[] = [];
+    const fetchImpl = async (url: string | URL | Request, init?: RequestInit) => {
+      const model = /models\/([^:]+):/.exec(String(url))![1]!;
+      seen.push(model);
+      if (model === 'gemini-3.8-flash')
+        return new Promise<Response>((_, reject) =>
+          init!.signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))),
+        );
+      return geminiReply([{ text: 'Quick.' }]);
+    };
+    const { PROVIDERS } = await import('../../api/_agent/providers');
+    const real = PROVIDERS.gemini;
+    PROVIDERS.gemini = o => real({ ...o, timeoutMs: 20 });
+    try {
+      const res = await handlePost(post({ provider: 'gemini', messages: [{ role: 'user', text: 'hi' }] }), {
+        env: { GEMINI_API_KEY: KEY },
+        limiter: new RateLimiter(),
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        retryDelayMs: 0,
+      });
+      expect((await res.json()).model).toBe('gemini-3.6-flash');
+      expect(seen).toEqual(['gemini-3.8-flash', 'gemini-3.6-flash']);
+    } finally {
+      PROVIDERS.gemini = real;
+    }
+  });
+
   it('does not try other models when the key itself is refused', async () => {
     let calls = 0;
     const fetchImpl = async () => {

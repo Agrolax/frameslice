@@ -5,6 +5,9 @@
  */
 import { RateLimiter, handleGet, handlePost, type Env } from './_agent/handler.js';
 
+/** Room for a retry and two backup models (each call stops after 25 s). */
+export const maxDuration = 120;
+
 const limiter = new RateLimiter();
 const env = (): Env => ({
   GEMINI_API_KEY: process.env.GEMINI_API_KEY,

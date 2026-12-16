@@ -26,6 +26,8 @@ export class ProviderError extends Error {
     readonly status: number,
     /** The model is overloaded or out of quota: another model may still answer. */
     readonly busy = false,
+    /** It gave no answer in time (no quick retry on the same model). */
+    readonly timedOut = false,
   ) {
     super(message);
   }
@@ -59,7 +61,7 @@ const newId = () => `call_${Date.now().toString(36)}_${(idCounter++).toString(36
 async function post(url: string, headers: Record<string, string>, body: unknown, o: CallOptions): Promise<unknown> {
   const f = o.fetchImpl ?? fetch;
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), o.timeoutMs ?? 45_000);
+  const timer = setTimeout(() => ctl.abort(), o.timeoutMs ?? 25_000);
   let res: Response;
   try {
     res = await f(url, {
@@ -69,10 +71,9 @@ async function post(url: string, headers: Record<string, string>, body: unknown,
       signal: ctl.signal,
     });
   } catch (err) {
-    throw new ProviderError(
-      ctl.signal.aborted ? 'The AI service took too long to answer.' : 'Could not reach the AI service.',
-      502,
-    );
+    // A slow answer is treated like a busy model: another model may be quicker.
+    if (ctl.signal.aborted) throw new ProviderError('The AI service took too long to answer.', 504, true, true);
+    throw new ProviderError('Could not reach the AI service.', 502);
   } finally {
     clearTimeout(timer);
   }
