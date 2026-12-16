@@ -130,6 +130,9 @@ export class AgentSession {
   }
 
   private async call(): Promise<AgentTurn> {
+    // Once a model has answered a step of this question, stay on it for the rest of the question,
+    // so a busy pick only costs its wait once, not once per tool step.
+    const want = this.answeredBy.at(-1) ?? this.picked;
     let res: Response;
     try {
       res = await this.fetchImpl(this.endpoint, {
@@ -138,7 +141,7 @@ export class AgentSession {
         body: JSON.stringify({
           provider: this.provider,
           messages: this.trimmed(),
-          ...(this.picked ? { model: this.picked } : {}),
+          ...(want ? { model: want } : {}),
         }),
       });
     } catch {

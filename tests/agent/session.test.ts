@@ -187,6 +187,27 @@ describe('the helper\'s loop', () => {
     expect(modelName('grok-4.7')).toBe('Grok 4.7');
   });
 
+  it('stays on the backup for the rest of a question once the pick was busy, then tries the pick again', async () => {
+    const { h, sched } = host();
+    await runFrames(sched, 10);
+    const replies = [
+      { turn: { calls: [{ id: 'a', name: 'get_state', args: {} }] }, model: 'gemini-3.5-flash-lite' },
+      { turn: { text: 'Done.' }, model: 'gemini-3.5-flash-lite' },
+      { turn: { text: 'Again.' }, model: 'gemini-3.8-flash' },
+    ];
+    const sent: { model?: string }[] = [];
+    const fetchImpl = (async (_url: unknown, init?: RequestInit) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify(replies.shift()), { status: 200 });
+    }) as unknown as typeof fetch;
+    const s = new AgentSession(makeTools(h), '/api/agent', fetchImpl);
+    s.pick('gemini-3.8-flash');
+    await s.ask('What now?');
+    await s.ask('And now?');
+    expect(sent.map(b => b.model)).toEqual(['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.8-flash']);
+    expect(s.answeredBy).toEqual(['gemini-3.8-flash']);
+  });
+
   it('forgets a failed exchange and shows the server\'s reason', async () => {
     const { h } = host();
     const fetchImpl = (async () =>
