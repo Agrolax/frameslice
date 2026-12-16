@@ -51,11 +51,47 @@ export interface MountOptions {
   about?: { title: string; items: readonly string[] };
 }
 
+/**
+ * The dashboard's controls, driven by code instead of clicks (the AI helper
+ * uses these). Each call updates the panel exactly as the matching click would.
+ */
+export interface DashboardControl {
+  policies(): string[];
+  /** Key of the active policy, or null if it matches none of the offered ones. */
+  policy(): string | null;
+  /** Switches policy (and resets the metrics, like the buttons). False for an unknown key. */
+  setPolicy(key: string): boolean;
+  paused(): boolean;
+  setPaused(p: boolean): void;
+  /** Runs one frame while paused. False when not paused or stepping is not wired. */
+  step(): boolean;
+  budgetMs(): number;
+  /** Clamped to the slider's range; returns the value used. */
+  setBudget(ms: number): number;
+  /** Null when there is no pressure control. */
+  pressure(): number | null;
+  setPressure(x: number): number | null;
+  /** Jobs the heavy control can load, with what "heavier" means for each. */
+  heavyJobs(): Readonly<Record<string, string>>;
+  /** Current extra loads, job name to times (only jobs above ×1). */
+  loads(): Record<string, number>;
+  /** Times is clamped to 1..32. False when the job cannot be made heavy. */
+  setLoad(job: string, times: number): boolean;
+  clearLoads(): void;
+  /** Shows one frame in the inspector (pausing first if needed). */
+  selectFrame(frame: number): boolean;
+}
+
 export interface DashboardHandle {
   /** Main-thread time the dashboard spent redrawing, in ms per second, over the last 2 seconds. */
   workMsPerSecond(): number;
+  control: DashboardControl;
+  /** Where extra panels (the AI helper) can be added, above the timeline. */
+  slot: HTMLElement;
   destroy(): void;
 }
+
+export const LOAD_MAX = 32;
 
 export const BUDGET_MIN_MS = 4;
 export const BUDGET_MAX_MS = 20;
@@ -95,6 +131,7 @@ export function mount(container: HTMLElement, sched: SchedulerView, opts: MountO
 
   // ---- skeleton ----
   const root = el('div', 'fs-dash');
+  const slot = el('div', 'fs-slot');
 
   const top = el('div', 'fs-top');
   const title = el('h2', 'fs-title', 'Scheduler');
@@ -155,6 +192,9 @@ export function mount(container: HTMLElement, sched: SchedulerView, opts: MountO
 
   // Heavy job.
   let heavyCard: HTMLElement | null = null;
+  const loads = new Map<string, number>();
+  let applyLoad = (_job: string, _n: number): boolean => false;
+  let clearLoads = (): void => {};
   if (opts.heavy) {
     const h = opts.heavy;
     heavyCard = el('section', 'fs-card fs-heavy');
@@ -167,13 +207,12 @@ export function mount(container: HTMLElement, sched: SchedulerView, opts: MountO
       o.value = name;
       pick.append(o);
     }
-    const times = slider('Work it does', 1, 32, 1);
+    const times = slider('Work it does', 1, LOAD_MAX, 1);
     times.input.value = '1';
     times.output.value = '×1';
     const resetBtn = el('button', 'fs-btn', 'Back to normal');
     resetBtn.type = 'button';
     const what = el('div', 'fs-heavy-what');
-    const loads = new Map<string, number>();
     const describe = () => {
       const job = pick.value;
       const n = loads.get(job) ?? 1;
@@ -189,20 +228,27 @@ export function mount(container: HTMLElement, sched: SchedulerView, opts: MountO
       times.output.value = `×${n}`;
       describe();
     });
-    times.input.addEventListener('input', () => {
-      const n = Math.round(Number(times.input.value));
-      loads.set(pick.value, n);
+    applyLoad = (job, n) => {
+      if (!(job in h.jobs)) return false;
+      n = clamp(Math.round(n), 1, LOAD_MAX);
+      if (n === 1) loads.delete(job);
+      else loads.set(job, n);
+      pick.value = job;
+      times.input.value = String(n);
       times.output.value = `×${n}`;
-      h.onLoad(pick.value, n);
+      h.onLoad(job, n);
       describe();
-    });
-    resetBtn.addEventListener('click', () => {
+      return true;
+    };
+    clearLoads = () => {
       for (const job of loads.keys()) h.onLoad(job, 1);
       loads.clear();
       times.input.value = '1';
       times.output.value = '×1';
       describe();
-    });
+    };
+    times.input.addEventListener('input', () => applyLoad(pick.value, Number(times.input.value)));
+    resetBtn.addEventListener('click', () => clearLoads());
     row.append(pick, resetBtn);
     heavyCard.append(row, times.wrap, what);
     describe();
@@ -220,29 +266,34 @@ export function mount(container: HTMLElement, sched: SchedulerView, opts: MountO
     const b = el('button', undefined, key);
     b.type = 'button';
     b.setAttribute('aria-pressed', 'false');
-    b.addEventListener('click', () => {
-      const make = policies[key];
-      if (!make) return;
-      sched.policy = make();
-      sched.resetStats(); // metrics now describe the new policy only
-      seenPolicy = sched.policy;
-      activePolicy = key;
-      syncPolicyButtons();
-      domDirty = true;
-    });
+    b.addEventListener('click', () => applyPolicy(key));
     policyButtons.set(key, b);
     seg.append(b);
   }
   policyBox.append(seg);
+  function applyPolicy(key: string): boolean {
+    const make = policies[key];
+    if (!make) return false;
+    sched.policy = make();
+    sched.resetStats(); // metrics now describe the new policy only
+    seenPolicy = sched.policy;
+    activePolicy = key;
+    syncPolicyButtons();
+    domDirty = true;
+    return true;
+  }
 
   const budget = slider('Frame budget', BUDGET_MIN_MS, BUDGET_MAX_MS, 0.5);
   budget.input.value = String(clamp(sched.frameBudgetMs, BUDGET_MIN_MS, BUDGET_MAX_MS));
   budget.output.value = `${fmtMs(sched.frameBudgetMs)} ms`;
-  budget.input.addEventListener('input', () => {
-    const v = clamp(Number(budget.input.value), BUDGET_MIN_MS, BUDGET_MAX_MS);
+  const applyBudget = (x: number): number => {
+    const v = clamp(Math.round(x * 2) / 2, BUDGET_MIN_MS, BUDGET_MAX_MS);
     sched.frameBudgetMs = v;
+    budget.input.value = String(v);
     budget.output.value = `${fmtMs(v)} ms`;
-  });
+    return v;
+  };
+  budget.input.addEventListener('input', () => applyBudget(Number(budget.input.value)));
 
   const pressure = slider('GPU pressure', PRESSURE_MIN, PRESSURE_MAX, 0.05);
   const p0 = opts.pressure ?? 1;
@@ -252,11 +303,17 @@ export function mount(container: HTMLElement, sched: SchedulerView, opts: MountO
     pressure.input.disabled = true;
     pressure.input.title = 'No pressure handler was passed to mount()';
   }
-  pressure.input.addEventListener('input', () => {
-    const v = clamp(Number(pressure.input.value), PRESSURE_MIN, PRESSURE_MAX);
+  let pressureNow = clamp(p0, PRESSURE_MIN, PRESSURE_MAX);
+  const applyPressure = (x: number): number | null => {
+    if (!opts.onPressure) return null;
+    const v = clamp(x, PRESSURE_MIN, PRESSURE_MAX);
+    pressureNow = v;
+    pressure.input.value = String(v);
     pressure.output.value = `×${v.toFixed(2)}`;
-    opts.onPressure?.(v);
-  });
+    opts.onPressure(v);
+    return v;
+  };
+  pressure.input.addEventListener('input', () => applyPressure(Number(pressure.input.value)));
   controls.append(policyBox, budget.wrap, pressure.wrap);
 
   // Metrics
@@ -368,6 +425,7 @@ export function mount(container: HTMLElement, sched: SchedulerView, opts: MountO
 
   root.append(top, timebar, nowCard, controls);
   if (heavyCard) root.append(heavyCard);
+  root.append(slot);
   root.append(ganttCard, inspCard, metricsCard, tableCard);
   if (aboutCard) root.append(aboutCard);
   container.append(root);
@@ -868,7 +926,38 @@ export function mount(container: HTMLElement, sched: SchedulerView, opts: MountO
   requestDraw();
 
   let destroyed = false;
+  const control: DashboardControl = {
+    policies: () => Object.keys(policies),
+    policy: () => activePolicy,
+    setPolicy: key => applyPolicy(key),
+    paused: () => paused,
+    setPaused: p => {
+      if (p !== paused) setPaused(p);
+    },
+    step: () => {
+      if (!paused || !opts.onStep) return false;
+      stepPending = true;
+      opts.onStep();
+      return true;
+    },
+    budgetMs: () => sched.frameBudgetMs,
+    setBudget: ms => applyBudget(ms),
+    pressure: () => (opts.onPressure ? pressureNow : null),
+    setPressure: x => applyPressure(x),
+    heavyJobs: () => opts.heavy?.jobs ?? {},
+    loads: () => Object.fromEntries(loads),
+    setLoad: (job, n) => applyLoad(job, n),
+    clearLoads: () => clearLoads(),
+    selectFrame: f => {
+      if (!paused) setPaused(true);
+      if (!viewTrace().some(r => r.frame === f)) return false;
+      select(f);
+      return true;
+    },
+  };
   return {
+    control,
+    slot,
     workMsPerSecond(): number {
       const t = now();
       return work.filter(w => w.t >= t - 2000).reduce((a, w) => a + w.ms, 0) / 2;

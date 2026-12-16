@@ -13,5 +13,5 @@
     "skipLibCheck": true,
     "types": ["node", "vite/client"]
   },
-  "include": ["packages/*/src", "apps/*/src", "tests", "bench", "vitest.config.ts"]
+  "include": ["packages/*/src", "apps/*/src", "api", "tests", "bench", "vitest.config.ts"]
 }

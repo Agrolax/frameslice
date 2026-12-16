@@ -346,6 +346,14 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
     sun.color.copy(cycle.lightColor);
     sun.intensity = 3.6 * Math.min(1.5, cycle.state.intensity / 1.2) * (1 - 0.35 * cycle.state.night);
     hemi.color.copy(cycle.hemiColor);
+    // The jeep keeps its own colours all day: only the light's brightness reaches it.
+    const lc = sun.color;
+    const hc = hemi.color;
+    jeep.setLightTint(
+      lc.r * sun.intensity + hc.r * hemi.intensity,
+      lc.g * sun.intensity + hc.g * hemi.intensity,
+      lc.b * sun.intensity + hc.b * hemi.intensity,
+    );
     jeep.sync(vehicle);
     placeCamera(dt);
     field.focus(vehicle.x, vehicle.z);

@@ -1,4 +1,4 @@
-export { mount, type MountOptions, type DashboardHandle, type SchedulerView } from './mount';
+export { mount, LOAD_MAX, type MountOptions, type DashboardHandle, type DashboardControl, type SchedulerView } from './mount';
 export {
   BUDGET_MIN_MS,
   BUDGET_MAX_MS,

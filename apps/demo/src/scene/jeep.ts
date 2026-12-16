@@ -13,8 +13,9 @@ import {
   Group,
   Mesh,
   MeshLambertNodeMaterial,
+  Vector3,
 } from 'three/webgpu';
-import { attribute, vec4 } from 'three/tsl';
+import { attribute, renderGroup, uniform, vec4 } from 'three/tsl';
 import type { Vehicle } from './vehicle';
 
 interface Part {
@@ -98,6 +99,12 @@ export class JeepModel {
   private readonly material: MeshLambertNodeMaterial;
   private readonly geos: BufferGeometry[] = [];
   readonly fromFile: boolean;
+  /**
+   * Undoes the colour of the day-cycle light on the jeep, so its paint keeps
+   * its own hue at dusk and at night (the light still dims it). Set by
+   * setLightTint(); 1,1,1 leaves the colours alone.
+   */
+  private readonly tint = uniform(new Vector3(1, 1, 1)).setGroup(renderGroup);
 
   constructor(data: ArrayBuffer | null) {
     let parts: Part[];
@@ -112,7 +119,7 @@ export class JeepModel {
     this.fromFile = fromFile;
     const m = new MeshLambertNodeMaterial();
     const c = attribute<'vec4'>('color', 'vec4');
-    m.colorNode = vec4(c.rgb, 1);
+    m.colorNode = vec4(c.rgb.mul(this.tint), 1);
     // Faces that glowed in the original (lamps) glow here too.
     m.emissiveNode = c.rgb.mul(c.a).mul(1.5);
     this.material = m;
@@ -126,6 +133,17 @@ export class JeepModel {
       this.body.add(mesh);
       if (p.name.startsWith('Wheel_')) this.wheels.push({ mesh, front: p.name.startsWith('Wheel_F') });
     }
+  }
+
+  /**
+   * Takes the combined colour of the lights that reach the jeep and scales
+   * each channel of its paint so that colour cancels out: the jeep gets as
+   * bright or dark as the light, but no pinker at dusk or bluer at night.
+   */
+  setLightTint(r: number, g: number, b: number): void {
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const k = (x: number) => (x > 1e-4 ? Math.min(2.5, Math.max(0.4, lum / x)) : 1);
+    this.tint.value.set(k(r), k(g), k(b));
   }
 
   /** Copies the vehicle's pose onto the model. */
