@@ -30,7 +30,7 @@ export interface Quality {
 
 export const QUALITY: Record<QualityName, Quality> = {
   low: { name: 'low', pixelRatio: 0.75, msaa: 0, radius: 3, segments: 18, grassSize: 44, grassSubdivisions: 150, density: 0.6, shadowMap: 0, fog: [45, 175] },
-  medium: { name: 'medium', pixelRatio: 1, msaa: 0, radius: 4, segments: 24, grassSize: 52, grassSubdivisions: 220, density: 0.85, shadowMap: 1024, fog: [55, 235] },
+  medium: { name: 'medium', pixelRatio: 1, msaa: 0, radius: 4, segments: 24, grassSize: 52, grassSubdivisions: 190, density: 0.85, shadowMap: 1024, fog: [55, 235] },
   high: { name: 'high', pixelRatio: 1, msaa: 4, radius: 5, segments: 28, grassSize: 60, grassSubdivisions: 280, density: 1, shadowMap: 2048, fog: [65, 300] },
 };
 

@@ -34,6 +34,20 @@ folio-2025, and include material taken from it:
   `apps/demo/src/scene/index.ts` use his floor (`World/Floor.js`) and the grass
   and dirt colours from `World/Terrain.js`.
 
+- `apps/demo/src/scene/daycycle.ts` ports the idea of his
+  `Cycles/DayCycles.js`: four presets (day, dusk, night, dawn) blended by the
+  time of day, with his light colours, light strengths and shadow colours
+  (dusk and night lifted a little). The sky, horizon and fog colours are ours.
+- `apps/demo/src/scene/fireflies.ts` ports the fireflies from his
+  `World/PoleLights.js`: small camera-facing discs with his orange emissive
+  radial gradient (`Materials.js`, `createEmissiveGradient`) and his sine
+  flying pattern. Where they appear (around the jeep, over the hills) is ours.
+- `apps/demo/src/scene/water.ts` ports the look of his
+  `World/WaterSurface.js` and the water part of `World/Floor.js`: ripple bands
+  that follow the depth and drift over time, broken up by perlin noise, a white
+  rim at the shore, and a floor that darkens with depth. Lake placement and
+  the basins in the hills are ours.
+
 Placement in the endless world, the pooling per chunk, the camera-facing
 leaf balls, the fog hookup, the ground map that the grass reads on our hills
 and the fade at the edge of the grass field are ours. The rest of the scene

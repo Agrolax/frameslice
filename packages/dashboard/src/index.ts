@@ -5,8 +5,10 @@ export {
   PRESSURE_MIN,
   PRESSURE_MAX,
   GANTT_WINDOW,
+  GANTT_WINDOWS,
   DOM_INTERVAL_MS,
 } from './mount';
 export * from './model';
-export { ganttLayout, columnX, drawGantt, type GanttLayout } from './gantt';
+export { ganttLayout, columnX, drawGantt, hitTest, type GanttLayout, type GanttMarks } from './gantt';
+export * from './explain';
 export { DASHBOARD_CSS, injectStyles } from './styles';

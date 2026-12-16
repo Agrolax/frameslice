@@ -22,6 +22,9 @@ body { display: flex; flex-direction: column; }
 .app-head .mode { margin: 0; font-size: 14px; white-space: nowrap; }
 .app-head .mode + .mode { margin-top: 2px; }
 #stats { font-variant-numeric: tabular-nums; }
+#daytime button { font: inherit; background: none; border: 0; padding: 0; cursor: pointer; color: var(--muted); margin-left: 8px; }
+#daytime button:hover { color: var(--ink); }
+#daytime button[aria-pressed='true'] { color: var(--ink); border-bottom: 1px solid var(--accent); }
 #quality a, #thread a { color: var(--muted); text-decoration: none; margin-left: 8px; }
 #quality a:hover, #thread a:hover { color: var(--ink); }
 #quality a[aria-current], #thread a[aria-current] { color: var(--ink); border-bottom: 1px solid var(--accent); }

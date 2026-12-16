@@ -235,6 +235,10 @@ export interface ShadingContext {
   fogColor: Node<'vec3'>;
   /** Colour the ground bounces up onto the underside of things. */
   bounceColor: Node<'vec3'>;
+  /** Light colour times its strength; his day preset when left out (the day cycle sets it). */
+  lightColor?: Node<'vec3'>;
+  /** Colour shadows are mixed towards; his day preset when left out. */
+  shadowColor?: Node<'vec3'>;
 }
 
 export interface DefaultMaterialParams {
@@ -262,8 +266,8 @@ export function defaultMaterial(ctx: ShadingContext, p: DefaultMaterialParams): 
   m.alphaTest = 0.1;
   const normal = p.normalNode ?? (normalWorld as unknown as Node<'vec3'>);
   const alpha = p.alphaNode ?? float(1);
-  const lightColor = color(LIGHT.color);
-  const shadowColor = color(LIGHT.shadowColor);
+  const lightColor = ctx.lightColor ?? (color(LIGHT.color).mul(LIGHT.intensity) as unknown as Node<'vec3'>);
+  const shadowColor = ctx.shadowColor ?? (color(LIGHT.shadowColor) as unknown as Node<'vec3'>);
 
   const caught = float(1).toVar();
   m.receivedShadowNode = Fn(([shadow]: [Node<'vec4'>]) => {
@@ -288,7 +292,7 @@ export function defaultMaterial(ctx: ShadingContext, p: DefaultMaterialParams): 
       out.assign(mix(out, ctx.bounceColor, facingDown.mul(near).mul(LIGHT.bounceMultiplier)));
     }
     // Light.
-    out.mulAssign(lightColor.mul(LIGHT.intensity));
+    out.mulAssign(lightColor);
     // Core shadow and drop shadow, mixed towards the shadow colour.
     const core = n.dot(ctx.lightDir).smoothstep(LIGHT.coreShadowEdgeHigh, LIGHT.coreShadowEdgeLow);
     const drop = caught.oneMinus();

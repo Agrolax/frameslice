@@ -18,14 +18,14 @@ export interface GanttLayout {
 }
 
 const PAD = 4;
-const ROW_H = 20;
-const STRIP_H = 66;
+const ROW_H = 26;
+const STRIP_H = 70;
 const GAP = 12;
-const AXIS_H = 20;
+const AXIS_H = 22;
 
 export function ganttLayout(width: number, rowCount: number, window: number): GanttLayout {
   const w = Math.max(160, Math.floor(width));
-  const labelW = Math.round(Math.min(132, Math.max(72, w * 0.22)));
+  const labelW = Math.round(Math.min(168, Math.max(96, w * 0.26)));
   const plotX = labelW + PAD;
   const plotW = Math.max(40, w - plotX - PAD);
   const cellW = plotW / Math.max(1, window);
@@ -47,6 +47,22 @@ export function columnX(layout: GanttLayout, model: GanttModel, c: number): numb
   return layout.plotX + (model.window - model.columns.length + c) * layout.cellW;
 }
 
+/** Which column (and lane, if any) lies under a point, for hover and click. */
+export function hitTest(L: GanttLayout, model: GanttModel, x: number, y: number): { column: number; row: number | null } | null {
+  const n = model.columns.length;
+  if (n === 0 || x < L.plotX || x > L.plotX + L.plotW || y < L.rowsY || y > L.axisY + 22) return null;
+  const c = Math.floor((x - columnX(L, model, 0)) / L.cellW);
+  if (c < 0 || c >= n) return null;
+  const r = Math.floor((y - L.rowsY) / L.rowH);
+  return { column: c, row: r >= 0 && r < model.rows.length ? r : null };
+}
+
+/** Columns to mark: the one under the pointer and the one picked for the inspector. */
+export interface GanttMarks {
+  hover?: number | null;
+  selected?: number | null;
+}
+
 const INK = '#2b2620';
 const INK_2 = '#5a5148';
 const INK_3 = '#8a7f73';
@@ -54,6 +70,10 @@ const LINE = '#ece4d6';
 const ROW_ALT = '#fbf6ee';
 const ABSENT = '#f1eade';
 const DEFERRED = 'rgba(244, 190, 80, 0.32)';
+const SKIP = '#d4553a';
+const SKIP_FILL = 'rgba(212, 85, 58, 0.16)';
+const WAIT = 'rgba(217, 139, 28, 0.28)';
+const IDLE = '#d9d0c2';
 const ACTUAL = '#6b93cf';
 const MISS = '#c9533c';
 const BUDGET = '#b33a24';
@@ -96,7 +116,7 @@ function ellipsize(ctx: CanvasRenderingContext2D, text: string, maxW: number): s
   return t + '…';
 }
 
-export function drawGantt(ctx: CanvasRenderingContext2D, model: GanttModel, L: GanttLayout): void {
+export function drawGantt(ctx: CanvasRenderingContext2D, model: GanttModel, L: GanttLayout, marks: GanttMarks = {}): void {
   const { columns, rows } = model;
   const n = columns.length;
   ctx.clearRect(0, 0, L.width, L.height);
@@ -118,10 +138,20 @@ export function drawGantt(ctx: CanvasRenderingContext2D, model: GanttModel, L: G
     }
     ctx.fillStyle = row.color;
     ctx.beginPath();
-    ctx.arc(PAD + 5, y + L.rowH / 2, 4.5, 0, Math.PI * 2);
+    ctx.arc(PAD + 5, y + L.rowH / 2, 5, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = row.mandatory ? INK_2 : INK;
-    ctx.fillText(ellipsize(ctx, row.name, L.labelW - 20), PAD + 15, y + L.rowH / 2 + 0.5);
+    ctx.font = `600 13px ${FONT}`;
+    const main = row.label ?? row.name;
+    const shown = ellipsize(ctx, main, L.labelW - 20);
+    ctx.fillText(shown, PAD + 15, y + L.rowH / 2 + 0.5);
+    if (row.label && row.label !== row.name) {
+      const used = ctx.measureText(shown).width;
+      ctx.font = `11px ${FONT}`;
+      ctx.fillStyle = INK_3;
+      const room = L.labelW - 24 - used;
+      if (room > 30) ctx.fillText(ellipsize(ctx, row.name, room), PAD + 19 + used, y + L.rowH / 2 + 1);
+    }
   });
   if (rows.length === 0) {
     ctx.fillStyle = INK_3;
@@ -171,6 +201,21 @@ export function drawGantt(ctx: CanvasRenderingContext2D, model: GanttModel, L: G
           ctx.fillStyle = blockedPattern(ctx);
           ctx.fillRect(x, y + 1, cwFill, h - 2);
           break;
+        case 'skipped':
+          ctx.fillStyle = SKIP_FILL;
+          ctx.fillRect(x, y, cwFill, h);
+          ctx.fillStyle = SKIP;
+          ctx.fillRect(x, y, cwFill, 2);
+          ctx.fillRect(x, y + h - 2, cwFill, 2);
+          break;
+        case 'waiting':
+          ctx.fillStyle = WAIT;
+          ctx.fillRect(x, y + 3, cwFill, h - 6);
+          break;
+        case 'idle':
+          ctx.fillStyle = IDLE;
+          ctx.fillRect(x, y + h / 2 - 1, cwFill, 2);
+          break;
         case 'absent':
           ctx.fillStyle = ABSENT;
           ctx.fillRect(x, y + h / 2 - 1, cwFill, 2);
@@ -197,7 +242,10 @@ export function drawGantt(ctx: CanvasRenderingContext2D, model: GanttModel, L: G
   ctx.fillStyle = INK_2;
   ctx.font = `600 12px ${FONT}`;
   ctx.textAlign = 'left';
-  ctx.fillText('Batch ms', PAD, sy + 8);
+  ctx.fillText('Frame time', PAD, sy + 8);
+  ctx.fillStyle = INK_3;
+  ctx.font = `11px ${FONT}`;
+  ctx.fillText('ms per batch', PAD, sy + 24);
   ctx.fillStyle = INK_3;
   ctx.font = `12px ${FONT}`;
   ctx.textAlign = 'right';
@@ -263,7 +311,53 @@ export function drawGantt(ctx: CanvasRenderingContext2D, model: GanttModel, L: G
     ctx.textAlign = 'left';
   }
 
-  // Axis: frame numbers, with a mark under deferred frames.
+  // Hover and selection marks.
+  const mark = (c: number | null | undefined, fill: string, stroke: string | null) => {
+    if (c === null || c === undefined || c < 0 || c >= n) return;
+    const x = x0 + c * cw;
+    const w = Math.max(cw, 3);
+    ctx.fillStyle = fill;
+    ctx.fillRect(x - (w - cw) / 2, L.rowsY, w, L.axisY - L.rowsY);
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(x - (w - cw) / 2 + 0.75, L.rowsY + 0.75, w - 1.5, L.axisY - L.rowsY - 1.5);
+    }
+  };
+  mark(marks.hover, 'rgba(43, 38, 32, 0.07)', null);
+  mark(marks.selected, 'rgba(255, 196, 64, 0.18)', '#c98a12');
+
+  // Axis: seconds before the newest frame when the frames carry times, else frame numbers.
+  const newest = n > 0 ? columns[n - 1]!.timeMs : null;
+  if (newest !== null && n > 1) {
+    ctx.font = `12px ${FONT}`;
+    ctx.fillStyle = INK_3;
+    ctx.textAlign = 'center';
+    const oldest = columns[0]!.timeMs ?? newest;
+    const spanS = (newest - oldest) / 1000;
+    const step = [0.25, 0.5, 1, 2, 5, 10].find(st => (spanS / st) * 46 <= L.plotW) ?? 10;
+    let c = n - 1;
+    for (let k = 0; k * step <= spanS + 1e-6; k++) {
+      const want = newest - k * step * 1000;
+      while (c > 0 && (columns[c]!.timeMs ?? newest) > want) c--;
+      const x = x0 + (c + 0.5) * cw;
+      const tx = Math.min(plotRight - 14, Math.max(L.plotX + 14, x));
+      ctx.fillText(k === 0 ? 'now' : `−${step < 1 ? (k * step).toFixed(2).replace(/0$/, '') : k * step} s`, tx, L.axisY + 13);
+    }
+    ctx.textAlign = 'left';
+    for (let i = 0; i < n; i++) {
+      if (!columns[i]!.deferred) continue;
+      const x = x0 + i * cw;
+      ctx.fillStyle = '#d98b1c';
+      ctx.beginPath();
+      ctx.moveTo(x + cw / 2, L.axisY);
+      ctx.lineTo(x + cw / 2 - 3.5, L.axisY + 6);
+      ctx.lineTo(x + cw / 2 + 3.5, L.axisY + 6);
+      ctx.closePath();
+      ctx.fill();
+    }
+    return;
+  }
   ctx.font = `12px ${FONT}`;
   ctx.fillStyle = INK_3;
   ctx.textAlign = 'center';

@@ -8,9 +8,11 @@ import type { TransitionEvent } from '@frameslice/core';
 import { defaultPolicies } from '@frameslice/dashboard';
 import { SceneStartError, autoQuality, message, runBench, startScene, type SceneRun } from './live';
 import type { FromWorker, PcbData, ToWorker } from './protocol';
+import { HEAVY_JOBS, type HeavyJob } from './scene/plan';
+import type { TimeName } from './scene/daycycle';
 
-/** Rows of the trace sent with each snapshot: the Gantt chart shows the last 120 frames. */
-const TRACE_SENT = 130;
+/** Rows of the trace sent with each snapshot: the timeline can show up to 480 frames. */
+const TRACE_SENT = 480;
 const SNAPSHOT_MS = 100;
 
 const scope = self as unknown as {
@@ -69,6 +71,18 @@ function handle(r: SceneRun, m: ToWorker): void {
     case 'resetStats':
       r.sched.resetStats();
       break;
+    case 'pause':
+      r.paused = m.on;
+      break;
+    case 'step':
+      r.step();
+      break;
+    case 'load':
+      if (m.job in HEAVY_JOBS) r.demo.setLoad(m.job as HeavyJob, m.times);
+      break;
+    case 'time':
+      r.demo.setTimeOfDay(m.t as TimeName | number);
+      break;
     case 'init':
       break;
   }
@@ -82,6 +96,7 @@ async function start(m: Extract<ToWorker, { type: 'init' }>): Promise<void> {
       mode: m.mode,
       devicePixelRatio: m.devicePixelRatio,
       cssSize: { width: m.width, height: m.height },
+      ...(m.time !== undefined ? { demo: { time: m.time as TimeName } } : {}),
     });
   } catch (err) {
     post({ type: 'error', message: message(err), stage: 'start', webgpu: err instanceof SceneStartError && err.webgpu });

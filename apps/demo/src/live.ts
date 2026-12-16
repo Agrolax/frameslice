@@ -108,6 +108,10 @@ export interface SceneRun {
   readonly fault: string | null;
   /** Problems that were noted but did not stop the scene (stray script errors, one GPU warning). */
   readonly warnings: { count: number; last: string | null };
+  /** While paused the loop keeps going but the scheduler does not tick, so the world and the trace stand still. */
+  paused: boolean;
+  /** Runs exactly one scheduler frame while paused. */
+  step(): void;
   stats(): Stats;
   stop(): void;
 }
@@ -271,6 +275,8 @@ export async function startScene(canvas: HTMLCanvasElement | OffscreenCanvas, op
   const meter = new Meter();
   let stopped = false;
   let loopFailures = 0;
+  let paused = false;
+  let stepsWanted = 0;
   const run: SceneRun = {
     demo: d,
     sched: s,
@@ -286,6 +292,17 @@ export async function startScene(canvas: HTMLCanvasElement | OffscreenCanvas, op
       return fault;
     },
     warnings,
+    get paused() {
+      return paused;
+    },
+    set paused(p: boolean) {
+      paused = p;
+      stepsWanted = 0;
+      d.setHeld(p);
+    },
+    step() {
+      if (paused) stepsWanted++;
+    },
     stats() {
       const r = d.adapter.lastResult;
       return {
@@ -313,7 +330,12 @@ export async function startScene(canvas: HTMLCanvasElement | OffscreenCanvas, op
     raf(loop);
     const t0 = performance.now();
     try {
-      if (mode === 'scheduled') frame = s.tick().frame;
+      if (paused) {
+        if (stepsWanted > 0) {
+          stepsWanted--;
+          frame = s.tick().frame;
+        }
+      } else if (mode === 'scheduled') frame = s.tick().frame;
       else d.renderAll();
       loopFailures = 0;
     } catch (err) {

@@ -8,6 +8,8 @@
  * Options: --seconds N  --shot file.png  --w --h  --quality low|medium|high
  *          --soak (log every --every seconds)  --every N  --pressure X
  *          --drive (let the demo's autopilot drive)  --log file.csv
+ *          --time day|dusk|night|dawn|0..1  --still (time of day stays put)
+ *          --load terrain=8,sky=4 (heavy jobs)  --policy name
  */
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -52,8 +54,23 @@ const run = await startScene(canvas as unknown as HTMLCanvasElement, {
   mode: 'scheduled',
   devicePixelRatio: 1,
   cssSize: { width: W, height: H },
-  demo: { startZ: Number(arg('start-z', '0')) },
+  demo: {
+    startZ: Number(arg('start-z', '0')),
+    ...(arg('time') ? { time: isNaN(Number(arg('time'))) ? (arg('time') as 'day') : Number(arg('time')) } : {}),
+    ...(has('still') ? { dayCycle: false } : {}),
+  },
 });
+// --load job=N[,job=N]: make jobs heavy on purpose.
+for (const kv of (arg('load') ?? '').split(',').filter(Boolean)) {
+  const [job, n] = kv.split('=');
+  run.demo.setLoad(job as 'terrain', Number(n));
+}
+if (arg('policy')) {
+  const { defaultPolicies } = await import('@frameslice/dashboard');
+  const make = defaultPolicies()[arg('policy')!];
+  if (!make) throw new Error(`Unknown policy ${arg('policy')}: try ${Object.keys(defaultPolicies()).join(', ')}`);
+  run.sched.policy = make();
+}
 console.log(`scene up in ${((performance.now() - t0) / 1000).toFixed(1)} s on ${run.demo.adapter.backendName}`);
 if (arg('pressure')) run.demo.setPressure(Number(arg('pressure')));
 run.demo.setAutopilot(true);
@@ -117,6 +134,18 @@ if (shot) {
 }
 const end = sample((performance.now() - start) / 1000);
 console.log('END', JSON.stringify(end));
+{
+  // What the scheduler did over the last 300 frames, per job, and what the dashboard would say.
+  const { summarizeNow } = await import('@frameslice/dashboard');
+  const { JOB_LABELS, JOB_EFFECTS } = await import('../../apps/demo/src/scene/plan');
+  const recs = run.sched.getTrace().slice(-300);
+  const jobs: Record<string, Record<string, number>> = {};
+  for (const r of recs) for (const d of r.decisions ?? []) (jobs[d.name] ??= {})[d.outcome] = ((jobs[d.name] ??= {})[d.outcome] ?? 0) + 1;
+  const timed = recs.filter(r => r.actualMs !== null && !r.deferred);
+  const avg = timed.reduce((a, r) => a + r.actualMs!, 0) / Math.max(1, timed.length);
+  console.log('SCHED', JSON.stringify({ policy: run.sched.policy.name, frames: recs.length, avgBatchMs: +avg.toFixed(2), jobs }));
+  for (const line of summarizeNow(run.sched.getTrace(), run.sched.getJobs(), { labels: JOB_LABELS, effects: JOB_EFFECTS, window: 300 })) console.log('SAYS', line);
+}
 if (counters.errors.length) console.log('GPU ERRORS:\n' + [...new Set(counters.errors)].join('\n'));
 if (consoleErrors.length) console.log('CONSOLE ERRORS:\n' + [...new Set(consoleErrors)].join('\n'));
 run.stop();

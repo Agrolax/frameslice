@@ -71,3 +71,38 @@ describe('infinite world', () => {
     expect(field.chunks.size).toBe(0);
   });
 });
+
+describe('lakes', () => {
+  const w = new World(1337);
+  const lakes: { x: number; z: number; level: number; r: number }[] = [];
+  for (let i = -6; i <= 6; i++) for (let j = 0; j <= 20; j++) {
+    const l = w.lakeIn(i, j);
+    if (l) lakes.push(l);
+  }
+
+  it('puts lakes here and there, never on the road', () => {
+    expect(lakes.length).toBeGreaterThan(10);
+    for (let z = 0; z < 5000; z += 7) {
+      const wet = w.water(w.roadX(z), z);
+      expect(!wet || wet.d > 1.2).toBe(true);
+    }
+  });
+
+  it('leaves the road bed flat where it passes a lake', () => {
+    for (let z = 0; z < 5000; z += 3) {
+      expect(Math.abs(w.height(w.roadX(z), z) - (w.roadHeight(z) - 0.05))).toBeLessThan(0.15);
+    }
+  });
+
+  it('keeps the water inside its basin: the ground at the rim is above the water', () => {
+    for (const l of lakes.slice(0, 20)) {
+      expect(w.height(l.x, l.z)).toBeLessThan(l.level);
+      for (let a = 0; a < Math.PI * 2; a += Math.PI / 8) {
+        const x = l.x + Math.cos(a) * l.r * 1.15;
+        const z = l.z + Math.sin(a) * l.r * 1.15;
+        if (w.water(x, z)) continue; // another lake next to it
+        expect(w.height(x, z)).toBeGreaterThanOrEqual(l.level - 0.05);
+      }
+    }
+  });
+});

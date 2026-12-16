@@ -12,9 +12,13 @@ Eight jobs compete for each frame. Four are CPU work that streams the world in a
 the jeep drives (terrain chunks, props, grass, dust) and only have work when new
 ground comes into range; three are GPU passes (sky, minimap, bloom); "draw"
 renders the frame and always runs. A skipped job keeps its last result: the
-clouds stop, the minimap greys out, new ground arrives late. The dashboard beside
-the scene shows the PCBs, a Gantt chart and live metrics. Switch the policy or
-squeeze the budget, and you can see starvation and aging happen.
+clouds stop, the minimap greys out, new ground and lakes stop appearing. Days
+turn to night, with Bruno Simon's day cycle, fireflies and water ported from
+folio-2025. The dashboard beside the scene says in plain sentences what is
+happening, shows a labelled timeline of which job ran, waited or was skipped,
+and lets you pause, step one frame and inspect why each job did what it did.
+Make one job heavy on purpose (its real code runs N times), switch the policy,
+and watch the bottleneck in the scene and on the panel.
 
 Drive with the arrow keys or WASD (Space brakes, P toggles the autopilot). On a
 phone, hold the left or right half of the scene.
@@ -27,7 +31,7 @@ phone, hold the left or right half of the scene.
 
 ```bash
 npm ci
-npm test            # 69 unit and integration tests, no GPU needed
+npm test            # 88 unit and integration tests, no GPU needed
 npm run typecheck
 npm run bench       # policy x budget sweep, writes bench/results/
 npm run dev         # demo at http://localhost:5173

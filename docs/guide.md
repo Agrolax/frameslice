@@ -85,11 +85,11 @@ the streaming that a real open-world game does. All files are in
 
 | Job | Kind | File | What one run does | When it is starved |
 | --- | --- | --- | --- | --- |
-| terrain | CPU, bursty | `chunks.ts`, `terrain.ts` | builds the nearest 64 m ground chunk that is missing (heights, normals, colours, one upload) | ground ahead appears a little later, inside the fog |
+| terrain | CPU, bursty | `chunks.ts`, `terrain.ts`, `water.ts` | builds the nearest 64 m ground chunk that is missing (heights, normals, colours, lake water, one upload) | ground and lakes ahead appear later, then not at all; the minimap shows gaps |
 | props | CPU, bursty | `props.ts`, `foliage.ts` | scatters trees, bushes, rocks and flowers on up to two new chunks | new chunks are bare for a moment |
 | grass | CPU, bursty | `grass.ts` | bakes the ground map (height and grass amount, 0.5 m cells) for the strip of ground that came into the grass field | no blades on the cells not baked yet, at the front edge |
-| dust | CPU, bursty | `dust.ts` | moves the dust puffs behind the rear wheels | puffs hang in the air |
-| sky | GPU | `sky.ts` | paints the sky panorama (gradient, sun, clouds) | clouds stop drifting |
+| dust | CPU, bursty | `dust.ts`, `fireflies.ts` | moves the dust puffs behind the rear wheels, and the fireflies at night | puffs hang in the air, fireflies freeze |
+| sky | GPU | `sky.ts`, `daycycle.ts` | paints the sky panorama (gradient, sun or moon, stars, clouds) for the time of day | clouds stop drifting, the sky stops following the time of day |
 | minimap | GPU | `index.ts` | renders the top-down map | the map greys out and lags |
 | bloom | GPU | `bloom.ts` | quarter-size glow from the brightest pixels | the glow lags behind the camera |
 | draw | GPU, mandatory | `composite.ts`, `index.ts` | renders the 3D scene and composes the frame | never skipped |
@@ -201,13 +201,53 @@ What to expect when the budget is tight (see `bench/results/summary.md` for numb
 The benchmark gives every job work in every frame, which is harder than the live
 scene, where the four CPU jobs only have work while new ground streams in.
 
+### Day and night, fireflies, lakes
+
+`daycycle.ts` moves the time of day (a full day is 4 minutes) and blends four
+presets from Bruno Simon's folio-2025 into uniforms that every material reads:
+light colour, shadow colour, fog, sky colours, sun direction and a 0..1 "night"
+value. Fireflies (`fireflies.ts`) fade in with "night". Lakes are part of the
+terrain (`terrain.ts`): a few cells of the world get a round basin and a water
+level just under its lowest rim, and in the cells the road runs through the lake
+moves next to the road, on its lower side. The road is applied last, so a lake
+never bends it. The terrain job builds each chunk's water mesh with its ground,
+so a starved terrain job also means no new lakes. The header has a "Time of day"
+switch, and `?time=night` starts at night.
+
+### Making one job heavy on purpose
+
+`HEAVY_JOBS` in `plan.ts` lists the jobs the dashboard can make N times heavier,
+and `Demo.setLoad(job, n)` does it. Nothing is faked with a timer: terrain builds
+each new chunk again N-1 times and throws the copies away (`ChunkField.extraBuilds`),
+grass measures its cells N times (`Grass.extraPasses`), dust moves in N
+smaller steps, and sky, minimap and glow repeat their real pass N times. So the
+job really costs N times more, its measured cost goes up, and the policy has to
+deal with it: Priority keeps running it and frames get slow; SJF never picks it
+first, it no longer fits, and the scene shows the starvation (for terrain: the
+world stops growing ahead).
+
 ## 4. The dashboard
 
 `packages/dashboard/src/`:
 
 - `mount.ts`: builds the panel and its controls. Switching policy calls `sched.resetStats()`, so the metrics describe only the new policy. It takes a `SchedulerView` (the few `Scheduler` members it reads), which is how the worker version can feed it a mirror. The Gantt chart redraws at most about 15 times a second and the table 5 times, so the panel costs little main-thread time; `workMsPerSecond()` reports how much.
 - `model.ts`: pure functions that shape data for display (`buildGanttModel`, `buildPcbRows`, `buildMetricTiles`), unit-tested.
-- `gantt.ts`: draws the Gantt chart on a canvas.
+- `explain.ts`: turns the scheduler's per-frame decisions into words: `explainDecision` (why one job ran, waited or was skipped), `inspectFrame` (one moment: every job, its outcome, the budget used) and `summarizeNow` (the "What is happening" sentences: starved jobs and what that looks like in the scene, frames over budget, the GPU behind).
+- `gantt.ts`: draws the timeline on a canvas: one labelled lane per job, a seconds axis, a frame-time strip, hover and selection.
+
+Every frame the scheduler writes a `Decision` for every job into its
+`FrameRecord` (`packages/core/src/scheduler.ts`): `ran`, `too-big` (its cost
+estimate was more than the budget left), `behind-miss` (FCFS stopped at an
+earlier job that did not fit), `not-picked`, `no-work`, `waiting-deps`,
+`in-flight` (its last batch is still on the GPU) or `deferred` (two batches were
+still on the GPU, so nothing was sent). That is what the timeline colours and
+the inspector read; nothing on the panel is guessed after the fact.
+
+Pause stops the scheduler itself (on the main thread and in the worker), so the
+scene and the timeline stand still together. "Step one frame" runs exactly one
+scheduler tick and moves the world by 1/60 s. Click a column, or use the arrow
+keys, to inspect that frame. "Calm view" redraws the timeline about 3 times a
+second instead of every frame; the zoom buttons show 30 to 480 frames.
 - `styles.ts`: the panel's CSS.
 
 ## 5. Run, test, benchmark
@@ -218,7 +258,7 @@ npm test             # Vitest: unit tests in tests/unit, scheduler behaviour in 
 npm run typecheck    # tsc, strict
 npm run bench        # writes bench/results/sweep.csv and summary.md
 npm run bench -- --frames 1200 --seeds 10
-npm run dev          # http://localhost:5173  (?sim, ?webgl, ?worker=1, ?quality=low, ?mode=baseline, ?bench)
+npm run dev          # http://localhost:5173  (?sim, ?webgl, ?worker=1, ?quality=low, ?mode=baseline, ?bench, ?time=night)
 npm run build        # apps/demo/dist
 npm run preview      # serve the built site
 ```

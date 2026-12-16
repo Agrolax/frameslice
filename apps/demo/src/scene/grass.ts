@@ -118,6 +118,10 @@ export class Grass {
   private readonly heldZ = new Float64Array(MAP * MAP).fill(Number.NaN);
   /** Cells waiting to be baked, as world cell coordinates. */
   private queue: [number, number][] = [];
+  /** Heavy-job setting: how many extra times each cell is measured. */
+  extraPasses = 0;
+  /** Keeps the extra passes from being optimised away. */
+  sink = 0;
   private wx0 = Number.NaN;
   private wz0 = Number.NaN;
   private uploadPending = false;
@@ -303,6 +307,15 @@ export class Grass {
       d[t * 4 + 3] = DataUtils.toHalfFloat(grassKey(i, j));
       this.heldX[t] = i;
       this.heldZ[t] = j;
+    }
+    // Heavy-job setting: measure the same cells again, extraPasses more times.
+    // The same real code runs; the copies are thrown away.
+    for (let k = 0; k < this.extraPasses; k++) {
+      for (const [i, j] of take) {
+        const x = (i + 0.5) * CELL;
+        const z = (j + 0.5) * CELL;
+        this.sink += w.height(x, z) + w.normalY(x, z, 0.8);
+      }
     }
     if (take.length > 0) this.uploadPending = true;
     return Math.ceil(take.length / BATCH);

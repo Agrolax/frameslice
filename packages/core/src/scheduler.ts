@@ -6,6 +6,8 @@ import { createPCB, transition } from './pcb';
 import type {
   Adapter,
   BatchResult,
+  Decision,
+  DecisionOutcome,
   FrameRecord,
   JobSpec,
   PCB,
@@ -151,10 +153,14 @@ export class Scheduler {
       predictedMs: 0,
       actualMs: null,
       overheadMs: 0,
+      timeMs: t0,
     };
 
     if (this.inFlight.size >= this.maxInFlight) {
       record.deferred = true;
+      record.decisions = this.jobs
+        .filter(j => j.state !== 'TERMINATED')
+        .map(j => this.decision(j, j.state === 'SUBMITTED' ? 'in-flight' : 'deferred', this.frameBudgetMs));
       this.ageWaiting(new Set());
       record.overheadMs = this.now() - t0;
       this.record(record);
@@ -162,7 +168,8 @@ export class Scheduler {
       return record;
     }
 
-    const batch = this.pickBatch(frame);
+    const decided = new Map<number, Decision>();
+    const batch = this.pickBatch(frame, decided);
     const picked = new Set(batch.map(j => j.id));
 
     // Unpicked READY jobs whose deps are missing become BLOCKED; everyone
@@ -182,6 +189,7 @@ export class Scheduler {
       this.move(j, 'SUBMITTED', frame);
     }
     record.batch = ordered.map(j => j.id);
+    record.decisions = this.collectDecisions(decided);
     record.predictedMs = ordered.reduce((a, j) => a + j.costEstMs, 0);
 
     this.policy.onFrameEnd?.(this.jobs, frame);
@@ -271,13 +279,39 @@ export class Scheduler {
     }
   }
 
-  private pickBatch(frame: number): PCB[] {
+  private decision(j: PCB, outcome: DecisionOutcome, budgetLeftMs: number): Decision {
+    return {
+      id: j.id,
+      name: j.name,
+      outcome,
+      costEstMs: j.costEstMs,
+      budgetLeftMs,
+      ...(j.mandatory ? { mandatory: true } : {}),
+    };
+  }
+
+  /** Decisions made while picking, then one for every job the picker never looked at. */
+  private collectDecisions(decided: Map<number, Decision>): Decision[] {
+    const out = [...decided.values()];
+    for (const j of this.jobs) {
+      if (decided.has(j.id) || j.state === 'TERMINATED') continue;
+      let outcome: DecisionOutcome;
+      if (j.state === 'SUBMITTED') outcome = 'in-flight';
+      else if (j.state === 'BLOCKED') outcome = j.waitingFor === 'work' ? 'no-work' : 'waiting-deps';
+      else outcome = 'not-picked';
+      out.push(this.decision(j, outcome, 0));
+    }
+    return out;
+  }
+
+  private pickBatch(frame: number, decided: Map<number, Decision>): PCB[] {
     const batch: PCB[] = [];
     let budget = this.frameBudgetMs;
 
     // Mandatory jobs always run and come off the budget first.
     for (const j of this.jobs) {
       if (j.mandatory && j.state === 'READY' && depsSatisfied(j, this.byId, batch)) {
+        decided.set(j.id, this.decision(j, 'ran', budget));
         batch.push(j);
         budget -= j.costEstMs;
       }
@@ -304,10 +338,15 @@ export class Scheduler {
       // has been scheduled, so it is never stuck forever just for its size.
       const fits = pick.costEstMs <= budget || scheduledCount === 0;
       if (!fits) {
-        if (this.policy.blocksOnMiss) break;
+        decided.set(pick.id, this.decision(pick, 'too-big', budget));
+        if (this.policy.blocksOnMiss) {
+          for (const j of eligible) if (!decided.has(j.id)) decided.set(j.id, this.decision(j, 'behind-miss', budget));
+          break;
+        }
         skipped.add(pick.id);
         continue;
       }
+      decided.set(pick.id, this.decision(pick, 'ran', budget));
       batch.push(pick);
       budget -= pick.costEstMs;
       scheduledCount++;

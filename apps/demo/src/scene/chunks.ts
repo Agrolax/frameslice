@@ -7,7 +7,7 @@
  */
 import { BufferAttribute, BufferGeometry, Mesh, type Group, type Material } from 'three/webgpu';
 import { PALETTE, linear, mixRgb } from './palette';
-import type { World } from './terrain';
+import { LAKE_CELL, type Lake, type World } from './terrain';
 
 export const CHUNK_SIZE = 64;
 
@@ -24,6 +24,9 @@ export interface Chunk {
 const C = {
   grass: linear(0xb8b62e),
   dirt: linear(0xffa94e),
+  // His water gradient (by depth): dirt at the shore, then turquoise, then deep blue.
+  shallow: linear(0x5bc2b9),
+  deep: linear(0x13375f),
   rock: linear(PALETTE.rock),
   rockDark: linear(PALETTE.rockDark),
 };
@@ -42,6 +45,24 @@ export function buildChunkGeometry(world: World, cx: number, cz: number, segment
   for (let j = 0; j < m; j++) {
     for (let i = 0; i < m; i++) h[j * m + i] = world.height(x0 + (i - 1) * step, z0 + (j - 1) * step);
   }
+  // Lakes reaching into this chunk (usually none).
+  const lakes: Lake[] = [];
+  const lc0x = Math.floor((x0 - 120) / LAKE_CELL);
+  const lc1x = Math.floor((x0 + CHUNK_SIZE + 120) / LAKE_CELL);
+  const lc0z = Math.floor((z0 - 120) / LAKE_CELL);
+  const lc1z = Math.floor((z0 + CHUNK_SIZE + 120) / LAKE_CELL);
+  for (let j = lc0z; j <= lc1z; j++) {
+    for (let i = lc0x; i <= lc1x; i++) {
+      const l = world.lakeIn(i, j);
+      if (!l) continue;
+      const nx = Math.max(x0, Math.min(x0 + CHUNK_SIZE, l.x));
+      const nz = Math.max(z0, Math.min(z0 + CHUNK_SIZE, l.z));
+      if ((nx - l.x) ** 2 + (nz - l.z) ** 2 < (l.r * 1.3) ** 2) lakes.push(l);
+    }
+  }
+  /** Water depth at each vertex (level - ground), and which lake's level, when lakes is not empty. */
+  const wdepth = lakes.length ? new Float32Array(n * n).fill(-99) : null;
+  const wlevel = lakes.length ? new Float32Array(n * n) : null;
   const pos = new Float32Array(n * n * 3);
   const nor = new Float32Array(n * n * 3);
   const col = new Float32Array(n * n * 3);
@@ -64,8 +85,29 @@ export function buildChunkGeometry(world: World, cx: number, cz: number, segment
       nor[k * 3 + 2] = -dz / len;
       const kind = world.ground(x, z, 1 / len);
       const mt = world.mottle(x, z);
+      if (wdepth && wlevel) {
+        let best: Lake | null = null;
+        let bd = Infinity;
+        for (const l of lakes) {
+          const dd = ((x - l.x) ** 2 + (z - l.z) ** 2) / (l.r * l.r);
+          if (dd < bd) {
+            bd = dd;
+            best = l;
+          }
+        }
+        if (best) {
+          // Only inside the lake's basin; ground lower than the lake elsewhere
+          // (down the hill from it) stays dry.
+          const inside = world.water(x, z);
+          wdepth[k] = inside && inside.lake === best && inside.d < 1.05 ? best.level - y : Math.min(-0.3, best.level - y);
+          wlevel[k] = best.level;
+        }
+      }
       let c: [number, number, number];
-      if (kind === 'dirt') c = C.dirt;
+      if (kind === 'water') {
+        const b = Math.min(1, Math.max(0, (wdepth?.[k] ?? 0) / 3.6));
+        c = b < 0.3 ? mixRgb(C.dirt, C.shallow, b / 0.3) : mixRgb(C.shallow, C.deep, Math.min(1, (b - 0.3) / 0.6));
+      } else if (kind === 'dirt') c = C.dirt;
       else if (kind === 'rock') c = mixRgb(C.rock, C.rockDark, mt);
       else c = C.grass;
       grs[k] = kind === 'grass' || kind === 'dry' ? 1 : 0;
@@ -98,6 +140,39 @@ export function buildChunkGeometry(world: World, cx: number, cz: number, segment
   g.setAttribute('grass', new BufferAttribute(grs, 1));
   g.setIndex(new BufferAttribute(idx, 1));
   g.computeBoundingSphere();
+  g.userData.water = wdepth && wlevel ? buildWaterGeometry(pos, wdepth, wlevel, segments) : null;
+  return g;
+}
+
+/**
+ * The lake surface over one chunk: the chunk's own grid at the lake's level,
+ * only the squares that have water under at least one corner. Each vertex
+ * carries the water depth under it; the shader drops what lies over dry
+ * ground, so the shore follows the terrain's own triangles.
+ */
+function buildWaterGeometry(ground: Float32Array, depth: Float32Array, level: Float32Array, segments: number): BufferGeometry | null {
+  const n = segments + 1;
+  const keep: number[] = [];
+  for (let j = 0; j < segments; j++) {
+    for (let i = 0; i < segments; i++) {
+      const a = j * n + i;
+      if (depth[a]! > 0 || depth[a + 1]! > 0 || depth[a + n]! > 0 || depth[a + n + 1]! > 0) keep.push(a);
+    }
+  }
+  if (keep.length === 0) return null;
+  const pos = new Float32Array(n * n * 3);
+  for (let k = 0; k < n * n; k++) {
+    pos[k * 3] = ground[k * 3]!;
+    pos[k * 3 + 1] = depth[k]! > -50 ? level[k]! : ground[k * 3 + 1]!;
+    pos[k * 3 + 2] = ground[k * 3 + 2]!;
+  }
+  const idx = new Uint16Array(keep.length * 6);
+  keep.forEach((a, o) => idx.set([a, a + n, a + 1, a + 1, a + n, a + n + 1], o * 6));
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(pos, 3));
+  g.setAttribute('depth', new BufferAttribute(depth.map(d => Math.max(d, -1.5)), 1));
+  g.setIndex(new BufferAttribute(idx, 1));
+  g.computeBoundingSphere();
   return g;
 }
 
@@ -112,6 +187,11 @@ export class ChunkField {
   dropped = 0;
   /** Called when a chunk is dropped, so the props on it can be freed too. */
   onDrop: ((c: Chunk) => void) | null = null;
+  /** Lake surfaces, drawn as a child of the chunk that holds them. */
+  waterMaterial: Material | null = null;
+  /** Extra load for the scheduler demo: build each chunk's geometry this many
+   * more times and throw the copies away. Real work, same result. */
+  extraBuilds = 0;
 
   constructor(
     private readonly world: World,
@@ -174,6 +254,12 @@ export class ChunkField {
     if (c.mesh) {
       this.group.remove(c.mesh);
       c.mesh.geometry.dispose();
+      for (const child of [...c.mesh.children]) {
+        const wm = child as Mesh;
+        wm.geometry.dispose();
+        wm.dispatchEvent({ type: 'dispose' });
+        c.mesh.remove(wm);
+      }
       // The renderer keeps per-object state (uniform buffers, bindings) for
       // every pass that drew this mesh until the object itself says it is
       // disposed. Without this the GPU buffer count grows with every chunk.
@@ -188,6 +274,13 @@ export class ChunkField {
     return this.queue.length;
   }
 
+  /** Built chunks that hold some lake. */
+  get lakesInView(): number {
+    let n = 0;
+    for (const c of this.chunks.values()) if (c.mesh && c.mesh.children.length > 0) n++;
+    return n;
+  }
+
   /** Builds queued chunks, nearest first, until `count` are built or `maxMs` has passed. Returns how many. */
   build(count: number, maxMs = Infinity): number {
     const t0 = performance.now();
@@ -196,10 +289,23 @@ export class ChunkField {
       const c = this.queue.shift()!;
       if (this.chunks.get(c.key) !== c || c.mesh) continue;
       const g = buildChunkGeometry(this.world, c.cx, c.cz, this.segments);
+      for (let k = 0; k < this.extraBuilds; k++) {
+        const copy = buildChunkGeometry(this.world, c.cx, c.cz, this.segments);
+        (copy.userData.water as BufferGeometry | null)?.dispose();
+        copy.dispose();
+      }
       const mesh = new Mesh(g, this.material);
       mesh.receiveShadow = true;
       mesh.matrixAutoUpdate = false;
       mesh.updateMatrix();
+      const wg = g.userData.water as BufferGeometry | null;
+      if (wg && this.waterMaterial) {
+        const water = new Mesh(wg, this.waterMaterial);
+        water.matrixAutoUpdate = false;
+        water.renderOrder = 1;
+        mesh.add(water);
+      } else wg?.dispose();
+      delete g.userData.water;
       c.mesh = mesh;
       this.group.add(mesh);
       this.built++;

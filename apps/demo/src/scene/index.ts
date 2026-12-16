@@ -5,8 +5,8 @@
  *   terrain  CPU  builds the 64 m ground chunks coming into range (nearest first)
  *   props    CPU  scatters trees, bushes, rocks and flowers on new chunks
  *   grass    CPU  lays out the grass tiles around the jeep
- *   dust     CPU  moves the dust puffs behind the wheels
- *   sky      GPU  repaints the sky panorama (drifting clouds)
+ *   dust     CPU  moves the dust puffs behind the wheels and, at night, the fireflies
+ *   sky      GPU  repaints the sky panorama (drifting clouds, day and night colours)
  *   minimap  GPU  draws the top-down map in the corner
  *   bloom    GPU  blurs the brightest parts of last frame into a glow
  *   draw     GPU  (mandatory) draws the frame and the final composite
@@ -37,26 +37,33 @@ import {
   WebGPURenderer,
   type Node,
 } from 'three/webgpu';
-import { attribute, distance, fog, positionWorld, renderGroup, smoothstep, uniform, vec3 } from 'three/tsl';
+import { attribute, distance, fog, positionWorld, renderGroup, smoothstep, uniform } from 'three/tsl';
 import { ChunkField, CHUNK_SIZE } from './chunks';
 import { createBloom } from './bloom';
 import { createComposite } from './composite';
+import { DayCycle, type TimeName } from './daycycle';
 import { Dust } from './dust';
+import { Fireflies } from './fireflies';
 import { Grass, grassFieldFade } from './grass';
 import { JeepModel } from './jeep';
-import { PALETTE, SUN_DIR, linear } from './palette';
+import { PALETTE, linear } from './palette';
 import { JOB_COLORS, JOB_COST_HINTS, JOB_PRIORITIES, type JobName } from './plan';
 import { Props } from './props';
 import { defaultMaterial, type ShadingContext } from './foliage';
 import { QUALITY, type Quality } from './quality';
 import { createSky } from './sky';
 import { World } from './terrain';
+import { waterMaterial } from './water';
 import { Autopilot, Vehicle, type DriveInput } from './vehicle';
 
-export { JOB_COLORS, JOB_COST_HINTS, JOB_PRIORITIES, JOB_NAMES, BURSTY, type JobName } from './plan';
+export { JOB_COLORS, JOB_COST_HINTS, JOB_PRIORITIES, JOB_NAMES, JOB_LABELS, JOB_KIND, JOB_EFFECTS, BURSTY, type JobName } from './plan';
 export { QUALITY, QUALITY_ORDER, isQualityName, type Quality, type QualityName } from './quality';
 export { isWebGPUAvailable } from '@frameslice/adapter-three';
 export type { DriveInput } from './vehicle';
+export { TIMES, DAY_LENGTH, type TimeName } from './daycycle';
+
+export { HEAVY_JOBS, type HeavyJob } from './plan';
+import { type HeavyJob } from './plan';
 
 /** Staleness (frames since a job last ran) at which the minimap starts to grey out, and is fully grey. */
 export const STALE_FROM_FRAMES = 2;
@@ -81,6 +88,10 @@ export interface DemoOptions {
   autopilot?: boolean;
   /** Where along the road the jeep starts (m). Default 0. */
   startZ?: number;
+  /** Time of day to start at: a name or 0..1. Default "day". */
+  time?: TimeName | number;
+  /** False: the time of day stays where it starts. Default true. */
+  dayCycle?: boolean;
 }
 
 export interface WorldInfo {
@@ -95,6 +106,11 @@ export interface WorldInfo {
   odometer: number;
   autopilot: boolean;
   jeepModel: boolean;
+  /** day, dusk, night or dawn. */
+  timeOfDay: string;
+  /** 0..1 through the day. */
+  dayProgress: number;
+  lakesInView: number;
 }
 
 export interface Demo {
@@ -115,6 +131,13 @@ export interface Demo {
   setInput(input: DriveInput): void;
   setAutopilot(on: boolean): void;
   readonly autopilot: boolean;
+  /** Jumps to a time of day; with running false the clock stops there. */
+  setTimeOfDay(t: TimeName | number, running?: boolean): void;
+  /** Makes one job do its real work N times over (1 = normal). */
+  setLoad(job: HeavyJob, times: number): void;
+  readonly loads: Readonly<Record<HeavyJob, number>>;
+  /** While held, every frame moves the world by exactly 1/60 s (for stepping one frame at a time). */
+  setHeld(on: boolean): void;
   info(): WorldInfo;
   dispose(): void;
 }
@@ -205,13 +228,16 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
 
   // --- Scene ---------------------------------------------------------------
   const scene = new Scene();
-  const fogColor = new Color().setRGB(...linear(PALETTE.fog));
+  const cycle = new DayCycle();
+  if (opts.time !== undefined) cycle.setTime(opts.time);
+  cycle.running = opts.dayCycle ?? true;
+  const fogColor = cycle.fogColor;
   // renderGroup: refreshed on every render() call. A plain uniform sits in the
   // object group, which three only refreshes when the object itself changes, so
   // static meshes (the ground chunks) kept the camera position from their first frame.
   const camPos = uniform(new Vector3()).setGroup(renderGroup);
   const fogFactor = smoothstep(quality.fog[0], quality.fog[1], distance(positionWorld, camPos)).pow(1.6);
-  scene.fogNode = fog(vec3(...linear(PALETTE.fog)), fogFactor);
+  scene.fogNode = fog(cycle.fog, fogFactor);
 
   const hemi = new HemisphereLight(PALETTE.hemiSky, PALETTE.hemiGround, 1.25);
   scene.add(hemi);
@@ -231,10 +257,12 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
 
   // Bruno's shading needs our sun direction, our fog and a ground colour for the bounce light.
   const shading: ShadingContext = {
-    lightDir: vec3(...SUN_DIR),
+    lightDir: cycle.lightDir,
     fogFactor,
-    fogColor: vec3(...linear(PALETTE.fog)),
-    bounceColor: vec3(...linear(PALETTE.grassDark)),
+    fogColor: cycle.fog,
+    bounceColor: uniform(new Vector3(...linear(PALETTE.grassDark))),
+    lightColor: cycle.light,
+    shadowColor: cycle.shadow,
   };
   const ground = new Group();
   // Bruno's floor (folio-2025 Floor.js): his shading, with the ground under the grass in shade.
@@ -260,6 +288,8 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
     shading,
   });
   field.onDrop = c => props.release(c);
+  const water = waterMaterial({ cycle, perlin: props.foliage.perlin, time: props.foliage.wind.localTime, fogFactor });
+  field.waterMaterial = water;
 
   const grass = new Grass(world, scene as unknown as Group, {
     size: quality.grassSize,
@@ -270,10 +300,11 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
     center: grassCenter,
   });
   const dust = new Dust(scene as unknown as Group);
+  const fireflies = new Fireflies(world, scene as unknown as Group, cycle.night, quality.radius >= 3 ? 140 : 90);
   const jeep = new JeepModel(await jeepData);
   scene.add(jeep.root);
 
-  const sky = createSky();
+  const sky = createSky(cycle);
   scene.add(sky.dome);
 
   // --- Cameras -------------------------------------------------------------
@@ -304,11 +335,17 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
 
   // --- Frame state, advanced once per batch ---------------------------------
   let lastT = Number.NaN;
+  /** Set while the page is paused: each stepped frame then moves the world by one 60 Hz frame. */
+  let held = false;
   const _jeepScreen = new Vector3();
   const beforeBatch = (t: number) => {
-    const dt = Number.isNaN(lastT) ? 0 : Math.min(0.1, Math.max(0, t - lastT));
+    const dt = held ? 1 / 60 : Number.isNaN(lastT) ? 0 : Math.min(0.1, Math.max(0, t - lastT));
     lastT = t;
     vehicle.update(dt, autopilot ? pilot.input(vehicle) : manual);
+    cycle.advance(dt);
+    sun.color.copy(cycle.lightColor);
+    sun.intensity = 3.6 * Math.min(1.5, cycle.state.intensity / 1.2) * (1 - 0.35 * cycle.state.night);
+    hemi.color.copy(cycle.hemiColor);
     jeep.sync(vehicle);
     placeCamera(dt);
     field.focus(vehicle.x, vehicle.z);
@@ -316,7 +353,8 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
     const ahead = grass.size * 0.18;
     grass.focusOn(vehicle.x + vehicle.forwardX * ahead, vehicle.z + vehicle.forwardZ * ahead);
     sun.target.position.set(vehicle.x, vehicle.y, vehicle.z);
-    sun.position.set(vehicle.x + SUN_DIR[0] * 150, vehicle.y + SUN_DIR[1] * 150, vehicle.z + SUN_DIR[2] * 150);
+    const ld = cycle.lightDir.value;
+    sun.position.set(vehicle.x + ld.x * 150, vehicle.y + ld.y * 150, vehicle.z + ld.z * 150);
     sky.clock.value = t;
     // Wind time, and where the jeep sits on screen for the see-through leaves.
     _jeepScreen.set(vehicle.x, vehicle.y + 0.8, vehicle.z);
@@ -336,6 +374,7 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
 
   // --- Jobs ------------------------------------------------------------------
   let lastDust = Number.NaN;
+  const loads: Record<HeavyJob, number> = { terrain: 1, grass: 1, dust: 1, sky: 1, minimap: 1, bloom: 1 };
   const wheelDust: [number, number, number][] = [
     [0, 0, 0],
     [0, 0, 0],
@@ -357,7 +396,7 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
       grass.flush();
     }),
     dust: new CpuLayer(t => {
-      const dt = Number.isNaN(lastDust) ? 1 / 60 : Math.min(0.1, Math.max(0, t - lastDust));
+      const dt = held || Number.isNaN(lastDust) ? 1 / 60 : Math.min(0.1, Math.max(0, t - lastDust));
       lastDust = t;
       for (let i = 0; i < 2; i++) {
         const [x, z] = vehicle.toWorld(i === 0 ? -0.65 : 0.65, -1.25);
@@ -367,11 +406,16 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
         p[2] = z;
       }
       dust.emit(wheelDust, vehicle.speed, dt);
-      dust.step(dt);
+      // Heavy setting: the same simulation in more, smaller steps.
+      const n = loads.dust;
+      for (let k = 0; k < n; k++) {
+        dust.step(dt / n);
+        if (cycle.night.value > 0.3) fireflies.step(dt / n, vehicle.x + vehicle.forwardX * 18, vehicle.z + vehicle.forwardZ * 18);
+      }
     }),
     sky: new GpuLayer(
       (r, _t, repeats) => {
-        for (let i = 0; i < repeats; i++) renderPass(r, sky.quad, sky.quad.camera, sky.target);
+        for (let i = 0; i < repeats * loads.sky; i++) renderPass(r, sky.quad, sky.quad.camera, sky.target);
       },
       r => compileInto(r, sky.quad, sky.quad.camera, sky.target),
     ),
@@ -381,13 +425,13 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
         mapCam.up.set(vehicle.forwardX, 0, vehicle.forwardZ);
         mapCam.lookAt(vehicle.x, vehicle.y, vehicle.z);
         props.foliage.seeThrough.value = 0;
-        for (let i = 0; i < repeats; i++) renderPass(r, scene, mapCam, mapRT, true, fogColor.getHex(), 1);
+        for (let i = 0; i < repeats * loads.minimap; i++) renderPass(r, scene, mapCam, mapRT, true, fogColor.getHex(), 1);
         props.foliage.seeThrough.value = 1;
       },
       r => compileInto(r, scene, mapCam, mapRT),
     ),
     bloom: new GpuLayer(
-      (r, _t, repeats) => bloom.render(r, repeats),
+      (r, _t, repeats) => bloom.render(r, repeats * loads.bloom),
       r => bloom.compile(r),
     ),
     draw: new GpuLayer(
@@ -411,7 +455,7 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
       return false;
     },
     grass: () => grass.pending > 0,
-    dust: () => dust.busy || Math.abs(vehicle.speed) > 2.5,
+    dust: () => dust.busy || Math.abs(vehicle.speed) > 2.5 || cycle.night.value > 0.3,
   };
   const optional: JobName[] = ['terrain', 'props', 'grass', 'dust', 'sky', 'minimap', 'bloom'];
   const jobs: JobSpec<ThreeLayer>[] = optional.map(name => ({
@@ -495,6 +539,23 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
     get autopilot() {
       return autopilot;
     },
+    setTimeOfDay(t, running) {
+      cycle.setTime(t);
+      if (running !== undefined) cycle.running = running;
+    },
+    setLoad(job, times) {
+      const n = Math.max(1, Math.min(64, Math.round(times)));
+      loads[job] = n;
+      if (job === 'terrain') field.extraBuilds = n - 1;
+      if (job === 'grass') grass.extraPasses = n - 1;
+    },
+    get loads() {
+      return loads;
+    },
+    setHeld(on) {
+      held = on;
+      if (!on) lastT = Number.NaN;
+    },
     info() {
       const counts = props.counts();
       return {
@@ -509,6 +570,9 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
         odometer: vehicle.odometer,
         autopilot,
         jeepModel: jeep.fromFile,
+        timeOfDay: cycle.label,
+        dayProgress: cycle.progress,
+        lakesInView: field.lakesInView,
       };
     },
     dispose() {
@@ -516,6 +580,8 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
       props.dispose();
       grass.dispose();
       dust.dispose();
+      fireflies.dispose();
+      water.dispose();
       jeep.dispose();
       sky.dispose();
       bloom.dispose();

@@ -3,7 +3,7 @@
  * so it runs (and is tested) in Node.
  */
 import { FCFS, PriorityAging, RoundRobin, SJF } from '@frameslice/core';
-import type { FrameRecord, JobId, Metrics, PCB, Policy, State, TransitionEvent } from '@frameslice/core';
+import type { Decision, DecisionOutcome, FrameRecord, JobId, Metrics, PCB, Policy, State, TransitionEvent } from '@frameslice/core';
 
 // ---------------------------------------------------------------------------
 // Policies
@@ -136,9 +136,11 @@ export class TransitionLog {
  * - inflight: submitted earlier, GPU not done yet
  * - blocked: waiting on a dependency
  * - waiting: READY but not picked
+ * - skipped: ready, but its cost estimate did not fit the budget left
+ * - idle: had nothing to do
  * - absent: not registered yet, or terminated
  */
-export type CellKind = 'ran' | 'inflight' | 'blocked' | 'waiting' | 'absent';
+export type CellKind = 'ran' | 'inflight' | 'blocked' | 'waiting' | 'skipped' | 'idle' | 'absent';
 
 export interface GanttRow {
   id: JobId;
@@ -147,8 +149,12 @@ export interface GanttRow {
   /** The job's own display color (JobSpec.color) or one from the palette. */
   color: string;
   cells: CellKind[];
+  /** The scheduler's own reason per cell, when the trace carries decisions. */
+  outcomes: (Decision | null)[];
   /** Frames in the window where the job ran. */
   ranCount: number;
+  /** A plain name for the lane, when the host gave one. */
+  label?: string;
 }
 
 export interface GanttColumn {
@@ -159,6 +165,8 @@ export interface GanttColumn {
   actualMs: number | null;
   /** actualMs > budgetMs. */
   miss: boolean;
+  /** When the frame was ticked (ms), if the scheduler stamped it. */
+  timeMs: number | null;
 }
 
 export interface GanttModel {
@@ -171,11 +179,19 @@ export interface GanttModel {
   scaleMs: number;
 }
 
+export interface GanttOptions {
+  /** Leave out mandatory jobs (they run every frame; the strip shows their time). */
+  hideMandatory?: boolean;
+  /** Plain lane names by job name. */
+  labels?: Readonly<Record<string, string>>;
+}
+
 export function buildGanttModel(
   trace: readonly FrameRecord[],
   jobs: readonly PCB[],
   window = 120,
   log?: TransitionLog,
+  opts: GanttOptions = {},
 ): GanttModel {
   const recs = tail(trace, window);
   const frames = recs.map(r => r.frame);
@@ -188,7 +204,12 @@ export function buildGanttModel(
     predictedMs: r.predictedMs,
     actualMs: r.actualMs,
     miss: r.actualMs !== null && r.actualMs > r.budgetMs,
+    timeMs: r.timeMs ?? null,
   }));
+  // The scheduler's reasons, per column and job.
+  const why: (Map<JobId, Decision> | null)[] = recs.map(r =>
+    r.decisions ? new Map(r.decisions.map(d => [d.id, d])) : null,
+  );
 
   // Which column each job ran in.
   const ranAt = new Map<JobId, Set<number>>();
@@ -202,6 +223,7 @@ export function buildGanttModel(
 
   const rows: GanttRow[] = [];
   for (const j of [...jobs].sort((a, b) => a.id - b.id)) {
+    if (opts.hideMandatory && j.mandatory) continue;
     const ran = ranAt.get(j.id);
     // Terminated jobs drop off once they have scrolled out of the window.
     if (j.state === 'TERMINATED' && !ran) {
@@ -210,11 +232,18 @@ export function buildGanttModel(
     }
     const states = log ? log.statesOver(j.id, frames) : null;
     const cells: CellKind[] = new Array(frames.length);
+    const outcomes: (Decision | null)[] = new Array(frames.length).fill(null);
     let ranCount = 0;
     for (let c = 0; c < frames.length; c++) {
+      const d = why[c]?.get(j.id) ?? null;
+      outcomes[c] = d;
       if (ran?.has(c)) {
         cells[c] = 'ran';
         ranCount++;
+        continue;
+      }
+      if (d) {
+        cells[c] = cellForOutcome(d.outcome);
         continue;
       }
       const f = frames[c]!;
@@ -224,7 +253,17 @@ export function buildGanttModel(
       }
       cells[c] = cellFor(states ? states[c] : undefined);
     }
-    rows.push({ id: j.id, name: j.name, mandatory: j.mandatory, color: j.color ?? jobColor(j.id), cells, ranCount });
+    const label = opts.labels?.[j.name];
+    rows.push({
+      id: j.id,
+      name: j.name,
+      mandatory: j.mandatory,
+      color: j.color ?? jobColor(j.id),
+      cells,
+      outcomes,
+      ranCount,
+      ...(label ? { label } : {}),
+    });
   }
 
   let peak = 0;
@@ -234,6 +273,23 @@ export function buildGanttModel(
   const scaleMs = niceCeil(Math.max(1, peak * 1.1));
 
   return { columns, rows, window: Math.max(1, Math.floor(window)), scaleMs };
+}
+
+export function cellForOutcome(o: DecisionOutcome): CellKind {
+  switch (o) {
+    case 'ran':
+      return 'ran';
+    case 'too-big':
+      return 'skipped';
+    case 'no-work':
+      return 'idle';
+    case 'waiting-deps':
+      return 'blocked';
+    case 'in-flight':
+      return 'inflight';
+    default:
+      return 'waiting';
+  }
 }
 
 function cellFor(state: State | undefined): CellKind {

@@ -16,6 +16,8 @@ export type ToWorker =
       forceWebGL: boolean;
       mode: LoopMode;
       bench: boolean;
+      /** Time of day to start at (?time=). */
+      time?: string | number;
     }
   | { type: 'resize'; width: number; height: number }
   | { type: 'pressure'; x: number }
@@ -23,7 +25,11 @@ export type ToWorker =
   | { type: 'policy'; name: string }
   | { type: 'resetStats' }
   | { type: 'drive'; input: DriveInput }
-  | { type: 'autopilot'; on: boolean };
+  | { type: 'autopilot'; on: boolean }
+  | { type: 'pause'; on: boolean }
+  | { type: 'step' }
+  | { type: 'load'; job: string; times: number }
+  | { type: 'time'; t: number | string };
 
 /** A PCB without its handle (the handle holds GPU objects and cannot be copied). */
 export type PcbData = Omit<PCB, 'handle' | 'hasWork'> & { handle: null };

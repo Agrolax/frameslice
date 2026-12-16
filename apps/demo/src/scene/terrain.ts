@@ -113,7 +113,21 @@ const smooth = (e0: number, e1: number, x: number) => {
 export const ROAD_HALF_WIDTH = 3.2;
 export const ROAD_BLEND = 11;
 
-export type Ground = 'grass' | 'dry' | 'dirt' | 'rock';
+export type Ground = 'grass' | 'dry' | 'dirt' | 'rock' | 'water';
+
+/** A round lake: centre, shore radius, surface height and depth at the centre. */
+export interface Lake {
+  x: number;
+  z: number;
+  r: number;
+  level: number;
+  depth: number;
+}
+
+/** One lake may sit in each LAKE_CELL x LAKE_CELL square of the world. */
+export const LAKE_CELL = 240;
+/** The basin blends back into the hills by this many radii from the centre. */
+const LAKE_REACH = 1.8;
 
 /**
  * One seeded world. Everything is a pure function of the seed and (x, z),
@@ -124,6 +138,8 @@ export class World {
   private readonly n1: Simplex2;
   private readonly n2: Simplex2;
   private readonly n3: Simplex2;
+
+  private readonly lakes = new Map<number, Lake | null>();
 
   constructor(seed = 1337) {
     this.seed = seed;
@@ -181,14 +197,119 @@ export class World {
 
   /** Ground height in metres. */
   height(x: number, z: number): number {
-    const h = this.hills(x, z);
+    let h = this.hills(x, z);
+    // Lakes: a round basin, blended back into the hills around it.
+    const cx = Math.floor(x / LAKE_CELL);
+    const cz = Math.floor(z / LAKE_CELL);
+    for (let j = cz - 1; j <= cz + 1; j++) {
+      for (let i = cx - 1; i <= cx + 1; i++) {
+        const lake = this.lakeIn(i, j);
+        if (!lake) continue;
+        const d = this.lakeDistance(lake, x, z);
+        if (d >= LAKE_REACH) continue;
+        const basin = d < 1 ? lake.level - lake.depth * (1 - d * d) : lake.level + 2.2 * (d - 1);
+        const w = smooth(LAKE_REACH, 1, d);
+        h = h + (basin - h) * w;
+        // On a slope the land below the lake can sit under its level; raise a
+        // low bank there so the water never stands outside its basin.
+        if (d >= 1) {
+          const bank = lake.level + 0.5 * (d - 1);
+          if (h < bank) h = h + (bank - h) * w;
+        }
+      }
+    }
+    // The road last, so it stays level even where a lake comes close.
     const b = this.roadBlend(x, z);
-    if (b >= 1) return h;
-    return this.roadHeight(z) * (1 - b) + h * b - 0.05 * (1 - b);
+    if (b < 1) h = this.roadHeight(z) * (1 - b) + h * b - 0.05 * (1 - b);
+    return h;
+  }
+
+  /** The lake whose cell is (i, j), if that cell has one. Lakes stay well clear of the road. */
+  lakeIn(i: number, j: number): Lake | null {
+    const key = i * 100003 + j;
+    const hit = this.lakes.get(key);
+    if (hit !== undefined) return hit;
+    let lake: Lake | null = null;
+    if (hash2(i, j, this.seed + 71) < 0.55) {
+      const r = 16 + 20 * hash2(i, j, this.seed + 72);
+      let x = (i + 0.2 + 0.6 * hash2(i, j, this.seed + 73)) * LAKE_CELL;
+      const z = (j + 0.2 + 0.6 * hash2(i, j, this.seed + 74)) * LAKE_CELL;
+      // In the cells the road runs through, the lake moves next to the road,
+      // just clear of it, so the drive passes one every few hundred metres.
+      const road = this.roadX(z);
+      let beside = false;
+      if (road >= i * LAKE_CELL && road < (i + 1) * LAKE_CELL) {
+        // On the lower side, so it can be seen from the road and not hidden behind a rise.
+        // Where the road bends, that side may be too close: then the other side, then further out.
+        const reach = r * 1.14 + ROAD_BLEND + 6;
+        const clear = (cx: number) => {
+          for (let k = -4; k <= 4; k++) {
+            const zz = z + (k / 4) * reach;
+            if (Math.hypot(cx - this.roadX(zz), zz - z) < reach + ROAD_HALF_WIDTH) return false;
+          }
+          return true;
+        };
+        const off = reach + 2 + 10 * hash2(i, j, this.seed + 77);
+        const low = this.hills(road - off, z) < this.hills(road + off, z) ? -1 : 1;
+        const spot = [road + low * off, road - low * off, road + low * off * 1.6, road - low * off * 1.6].find(clear);
+        if (spot !== undefined) (x = spot), (beside = true);
+      }
+      if (beside || Math.abs(this.roadDistance(x, z)) > r * LAKE_REACH + 10) {
+        // The surface sits just under the lowest point of the rim, so the water never spills over it.
+        let rim = Infinity;
+        for (let k = 0; k < 16; k++) {
+          const a = (k / 16) * Math.PI * 2;
+          const rx = x + Math.cos(a) * r * 1.3;
+          const rz = z + Math.sin(a) * r * 1.3;
+          const b = this.roadBlend(rx, rz);
+          rim = Math.min(rim, this.roadHeight(rz) * (1 - b) + this.hills(rx, rz) * b);
+        }
+        lake = { x, z, r, level: rim - 0.4, depth: 1.8 + 1.6 * hash2(i, j, this.seed + 75) };
+      }
+    }
+    if (this.lakes.size > 4096) this.lakes.clear();
+    this.lakes.set(key, lake);
+    return lake;
+  }
+
+  /** Distance from a lake's centre in shore radii, with a wobbly shore. */
+  private lakeDistance(lake: Lake, x: number, z: number): number {
+    const dx = x - lake.x;
+    const dz = z - lake.z;
+    const wobble = 1 + 0.14 * this.n3.noise(x / 22 + 3.1, z / 22 - 8.4);
+    return Math.sqrt(dx * dx + dz * dz) / (lake.r * wobble);
+  }
+
+  /** The lake around (x, z) and the water depth there (negative on dry ground), or null far from any lake. */
+  /** The lake surface height here, or -Infinity on dry land. */
+  waterLevel(x: number, z: number): number {
+    const w = this.water(x, z);
+    return w && w.depth > 0 ? w.lake.level : -Infinity;
+  }
+
+  water(x: number, z: number): { lake: Lake; depth: number; d: number } | null {
+    const cx = Math.floor(x / LAKE_CELL);
+    const cz = Math.floor(z / LAKE_CELL);
+    let best: { lake: Lake; depth: number; d: number } | null = null;
+    for (let j = cz - 1; j <= cz + 1; j++) {
+      for (let i = cx - 1; i <= cx + 1; i++) {
+        const lake = this.lakeIn(i, j);
+        if (!lake) continue;
+        const d = this.lakeDistance(lake, x, z);
+        if (d >= LAKE_REACH) continue;
+        if (!best || d < best.d) best = { lake, depth: 0, d };
+      }
+    }
+    if (best) best.depth = best.lake.level - this.height(x, z);
+    return best;
   }
 
   /** Ground kind at a point, given the up component of its normal (1 = flat). */
   ground(x: number, z: number, normalY: number): Ground {
+    const w = this.water(x, z);
+    if (w && w.d < 1) return 'water';
+    // A bare shore around the water, in his orange dirt.
+    if (w && w.d < 1.12) return 'dirt';
     const d = Math.abs(this.roadDistance(x, z));
     if (d < ROAD_HALF_WIDTH + 0.6 + this.n3.noise(x / 3, z / 3) * 0.5) return 'dirt';
     if (normalY < 0.8 + this.n3.noise(x / 9, z / 9) * 0.04) return 'rock';
@@ -208,7 +329,9 @@ export class World {
 
   /** Whether props may stand here: off the road, its verge, and steep rock. */
   canGrow(x: number, z: number): boolean {
-    return Math.abs(this.roadDistance(x, z)) > ROAD_HALF_WIDTH + 2.5;
+    if (Math.abs(this.roadDistance(x, z)) <= ROAD_HALF_WIDTH + 2.5) return false;
+    const w = this.water(x, z);
+    return !w || w.d > 1.2;
   }
 
   /** Up component of the surface normal, by central differences. */

@@ -37,7 +37,29 @@ export class SchedulerMirror implements SchedulerView {
     if (s.policyName !== this.currentPolicy.name) this.currentPolicy = namedPolicy(s.policyName);
     for (const t of s.transitions) this.events.emit('transition', t);
     const last = s.trace.at(-1);
-    if (last) this.events.emit('frame', last);
+    if (!last) return;
+    // A paused worker sends the same frames again: say "frame" only for a new
+    // one, and "settled" when an older frame's GPU time came back since.
+    if (last.frame !== this.lastFrame) this.events.emit('frame', last);
+    else this.events.emit('settled', last);
+    this.lastFrame = last.frame;
+  }
+
+  private lastFrame = -1;
+
+  /** Stops or restarts the worker's scheduler; the scene stands still while paused. */
+  pause(on: boolean): void {
+    this.post({ type: 'pause', on });
+  }
+
+  /** Runs one scheduler frame in the worker while paused. */
+  step(): void {
+    this.post({ type: 'step' });
+  }
+
+  /** Makes one job do its real work N times over. */
+  load(job: string, times: number): void {
+    this.post({ type: 'load', job, times });
   }
 
   get policy(): Policy {

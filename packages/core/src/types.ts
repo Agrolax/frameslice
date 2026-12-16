@@ -110,6 +110,43 @@ export interface FrameRecord {
   actualMs: number | null;
   /** Wall time the scheduler spent deciding, in ms. */
   overheadMs: number;
+  /** Clock time when the frame was ticked (the scheduler's clock, ms). */
+  timeMs?: number;
+  /** Why each job did or did not run this frame, in the order the scheduler looked at them. */
+  decisions?: Decision[];
+}
+
+/**
+ * What happened to one job in one frame.
+ *  - ran: picked and submitted.
+ *  - too-big: its cost estimate was more than the budget left.
+ *  - behind-miss: never considered, because a job ahead of it did not fit and
+ *    this policy stops at the first miss (FCFS).
+ *  - not-picked: ready, but the policy chose to pick nothing more.
+ *  - no-work: nothing to do (waiting, like a process on I/O).
+ *  - waiting-deps: a job it depends on has not finished.
+ *  - in-flight: its last batch is still on the GPU.
+ *  - deferred: the whole frame was skipped, two batches already in flight.
+ */
+export type DecisionOutcome =
+  | 'ran'
+  | 'too-big'
+  | 'behind-miss'
+  | 'not-picked'
+  | 'no-work'
+  | 'waiting-deps'
+  | 'in-flight'
+  | 'deferred';
+
+export interface Decision {
+  id: JobId;
+  name: string;
+  outcome: DecisionOutcome;
+  /** The job's cost estimate when the scheduler looked at it (ms). */
+  costEstMs: number;
+  /** Frame budget left at that moment (ms). */
+  budgetLeftMs: number;
+  mandatory?: boolean;
 }
 
 export interface TransitionEvent {

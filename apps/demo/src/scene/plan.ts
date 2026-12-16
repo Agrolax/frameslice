@@ -52,3 +52,49 @@ export const JOB_PRIORITIES: Readonly<Record<JobName, number>> = {
  * the air). In the simulated mode they get work in bursts, like driving.
  */
 export const BURSTY: ReadonlySet<JobName> = new Set(['terrain', 'props', 'grass', 'dust']);
+
+/** Plain names for the dashboard's lanes. */
+export const JOB_LABELS: Readonly<Record<JobName | 'draw', string>> = {
+  terrain: 'Ground chunks',
+  props: 'Trees and rocks',
+  grass: 'Grass',
+  dust: 'Dust and fireflies',
+  sky: 'Sky',
+  minimap: 'Minimap',
+  bloom: 'Glow',
+  draw: 'Draw the frame',
+};
+
+/** Where each job's work happens. */
+export const JOB_KIND: Readonly<Record<JobName | 'draw', 'CPU' | 'GPU'>> = {
+  terrain: 'CPU',
+  props: 'CPU',
+  grass: 'CPU',
+  dust: 'CPU',
+  sky: 'GPU',
+  minimap: 'GPU',
+  bloom: 'GPU',
+  draw: 'GPU',
+};
+
+/** What you see in the scene while a job is not getting turns. */
+export const JOB_EFFECTS: Readonly<Record<JobName, string>> = {
+  terrain: 'new ground (and lakes) stops appearing ahead; the minimap shows gaps and the road can run off the edge of the world',
+  props: 'new ground stays bare: no trees, bushes, rocks or flowers on it',
+  grass: 'the grass stops following the jeep, which drives out onto bare ground',
+  dust: 'dust puffs and fireflies freeze in the air',
+  sky: 'the clouds stop drifting and the sky stops changing with the time of day',
+  minimap: 'the minimap freezes and turns grey',
+  bloom: 'the glow around bright things freezes in place',
+};
+
+/** Jobs the page can make heavy on purpose, and what N times heavier means for each. */
+export const HEAVY_JOBS = {
+  terrain: 'builds every new ground chunk again N times (the real chunk-building code; the copies are thrown away)',
+  grass: 'measures the ground under every grass cell N times (the real code; the copies are thrown away)',
+  dust: 'moves the dust and fireflies in N smaller steps (the real simulation, just finer)',
+  sky: 'repaints the sky panorama N times',
+  minimap: 'draws the top-down map N times',
+  bloom: 'runs the glow passes N times',
+} as const;
+export type HeavyJob = keyof typeof HEAVY_JOBS;

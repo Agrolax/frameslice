@@ -1,11 +1,12 @@
-import type { Policy, Scheduler } from '@frameslice/core';
+import type { FrameRecord, Policy, Scheduler } from '@frameslice/core';
 
 /**
  * What the dashboard needs from a scheduler. A Scheduler fits; so does a
  * mirror of one that runs in a Web Worker.
  */
 export type SchedulerView = Pick<Scheduler, 'policy' | 'frameBudgetMs' | 'resetStats' | 'getJobs' | 'getTrace' | 'metrics' | 'on'>;
-import { drawGantt, ganttLayout } from './gantt';
+import { drawGantt, ganttLayout, hitTest, type GanttLayout } from './gantt';
+import { explainDecision, inspectFrame, summarizeNow } from './explain';
 import {
   PCB_COLUMNS,
   TransitionLog,
@@ -18,6 +19,7 @@ import {
   fmtMs,
   jobColor,
   matchPolicyKey,
+  type GanttModel,
   type MetricTile,
   type PcbColumnKey,
   pcbCellText,
@@ -31,6 +33,22 @@ export interface MountOptions {
   pressure?: number;
   /** Policies offered by the switcher. Default: FCFS, SJF, Round Robin, Priority, Priority + aging. */
   policies?: Record<string, () => Policy>;
+  /** Stops or restarts the scheduler (and so the scene). Without it, Pause only freezes the dashboard. */
+  onPause?(paused: boolean): void;
+  /** Runs exactly one scheduler frame while paused. */
+  onStep?(): void;
+  /** Plain names for the jobs, by job name. */
+  labels?: Readonly<Record<string, string>>;
+  /** What a viewer sees in the scene when a job does not run, by job name. */
+  effects?: Readonly<Record<string, string>>;
+  /** A control that makes one job do its real work N times over. */
+  heavy?: {
+    /** Job name to what "heavier" means for it. */
+    jobs: Readonly<Record<string, string>>;
+    onLoad(job: string, times: number): void;
+  };
+  /** A short note shown at the bottom, folded. */
+  about?: { title: string; items: readonly string[] };
 }
 
 export interface DashboardHandle {
@@ -43,8 +61,13 @@ export const BUDGET_MIN_MS = 4;
 export const BUDGET_MAX_MS = 20;
 export const PRESSURE_MIN = 0.5;
 export const PRESSURE_MAX = 3;
-/** Frames shown in the Gantt chart. */
+/** Frames shown in the Gantt chart by default. */
 export const GANTT_WINDOW = 120;
+/** Zoom choices for the timeline, in frames. */
+export const GANTT_WINDOWS = [30, 60, 120, 240, 480] as const;
+const MAX_WINDOW = 480;
+/** Timeline redraw interval in calm mode (about 3 per second). */
+export const CALM_INTERVAL_MS = 330;
 /** DOM refresh interval (about 5 per second). */
 export const DOM_INTERVAL_MS = 200;
 /** Gantt redraw interval (about 15 per second). Redrawing on every display
@@ -77,6 +100,113 @@ export function mount(container: HTMLElement, sched: SchedulerView, opts: MountO
   const title = el('h2', 'fs-title', 'Scheduler');
   const frameInfo = el('div', 'fs-frame');
   top.append(title, frameInfo);
+
+  // Time bar: pause the moment, step one frame, zoom, calm view.
+  const timebar = el('section', 'fs-card fs-timebar');
+  const liveTag = el('span', 'fs-live', '● Live');
+  const pauseBtn = el('button', 'fs-btn', 'Pause');
+  pauseBtn.type = 'button';
+  pauseBtn.setAttribute('aria-pressed', 'false');
+  const stepBtn = el('button', 'fs-btn', 'Step one frame');
+  stepBtn.type = 'button';
+  stepBtn.disabled = true;
+  const followBtn = el('button', 'fs-btn', 'Show newest');
+  followBtn.type = 'button';
+  followBtn.hidden = true;
+  const zoomSeg = el('div', 'fs-seg');
+  zoomSeg.setAttribute('role', 'group');
+  zoomSeg.setAttribute('aria-label', 'Frames shown in the timeline');
+  const zoomButtons = new Map<number, HTMLButtonElement>();
+  for (const w of GANTT_WINDOWS) {
+    const b = el('button', undefined, `${w}`);
+    b.type = 'button';
+    b.title = `Show the last ${w} frames`;
+    b.addEventListener('click', () => {
+      ganttWindow = w;
+      syncZoom();
+      requestDraw(true);
+    });
+    zoomButtons.set(w, b);
+    zoomSeg.append(b);
+  }
+  const zoomBox = el('div');
+  zoomBox.append(el('span', 'fs-timebar-zoom-label', 'Frames shown: '), zoomSeg);
+  zoomBox.style.display = 'flex';
+  zoomBox.style.alignItems = 'center';
+  zoomBox.style.gap = '8px';
+  const calmBtn = el('button', 'fs-btn', 'Calm view');
+  calmBtn.type = 'button';
+  calmBtn.title = 'Redraw the timeline about 3 times a second instead of 15';
+  calmBtn.setAttribute('aria-pressed', 'true');
+  const timeNote = el(
+    'div',
+    'fs-timebar-note',
+    opts.onPause
+      ? 'Pause stops the scheduler, so the scene freezes too. Then click any column of the timeline, or use the arrow keys on it, to see what happened in that frame.'
+      : 'Pause freezes this panel; the scene keeps running. Click a column of the timeline to see that frame.',
+  );
+  timebar.append(liveTag, pauseBtn, stepBtn, followBtn, zoomBox, calmBtn, timeNote);
+
+  // Right now: plain sentences about what is going on.
+  const nowCard = el('section', 'fs-card');
+  nowCard.append(el('h3', 'fs-h', 'What is happening'));
+  const nowList = el('ul', 'fs-now');
+  nowCard.append(nowList);
+
+  // Heavy job.
+  let heavyCard: HTMLElement | null = null;
+  if (opts.heavy) {
+    const h = opts.heavy;
+    heavyCard = el('section', 'fs-card fs-heavy');
+    heavyCard.append(el('h3', 'fs-h', 'Make a job heavy'));
+    const row = el('div', 'fs-heavy-row');
+    const pick = el('select');
+    pick.setAttribute('aria-label', 'Job to make heavy');
+    for (const name of Object.keys(h.jobs)) {
+      const o = el('option', undefined, opts.labels?.[name] ? `${opts.labels[name]} (${name})` : name);
+      o.value = name;
+      pick.append(o);
+    }
+    const times = slider('Work it does', 1, 32, 1);
+    times.input.value = '1';
+    times.output.value = '×1';
+    const resetBtn = el('button', 'fs-btn', 'Back to normal');
+    resetBtn.type = 'button';
+    const what = el('div', 'fs-heavy-what');
+    const loads = new Map<string, number>();
+    const describe = () => {
+      const job = pick.value;
+      const n = loads.get(job) ?? 1;
+      const effect = opts.effects?.[job];
+      what.textContent =
+        `×${n}: ${h.jobs[job]?.replace(/\bN\b/g, String(n)) ?? ''}.` +
+        (effect ? ` If the scheduler stops giving it turns, you will see this: ${effect}.` : '') +
+        ' Try it under SJF (the heavy job starves) and under Priority (it runs first and every frame gets slow).';
+    };
+    pick.addEventListener('change', () => {
+      const n = loads.get(pick.value) ?? 1;
+      times.input.value = String(n);
+      times.output.value = `×${n}`;
+      describe();
+    });
+    times.input.addEventListener('input', () => {
+      const n = Math.round(Number(times.input.value));
+      loads.set(pick.value, n);
+      times.output.value = `×${n}`;
+      h.onLoad(pick.value, n);
+      describe();
+    });
+    resetBtn.addEventListener('click', () => {
+      for (const job of loads.keys()) h.onLoad(job, 1);
+      loads.clear();
+      times.input.value = '1';
+      times.output.value = '×1';
+      describe();
+    });
+    row.append(pick, resetBtn);
+    heavyCard.append(row, times.wrap, what);
+    describe();
+  }
 
   // Controls
   const controls = el('section', 'fs-card fs-controls');
@@ -149,21 +279,28 @@ export function mount(container: HTMLElement, sched: SchedulerView, opts: MountO
   // Gantt
   const ganttCard = el('section', 'fs-card');
   const ganttHead = el('h3', 'fs-h');
-  ganttHead.append(document_text('Gantt chart'), el('span', 'fs-h-aside', `last ${GANTT_WINDOW} frames`));
+  const ganttAside = el('span', 'fs-h-aside');
+  ganttHead.append(document_text('Timeline (Gantt chart)'), ganttAside);
   const ganttWrap = el('div', 'fs-gantt-wrap');
   const canvas = el('canvas', 'fs-gantt');
   canvas.setAttribute('role', 'img');
-  canvas.setAttribute('aria-label', 'Gantt chart of which jobs ran in each recent frame');
-  ganttWrap.append(canvas);
+  canvas.setAttribute('aria-label', 'Timeline of which jobs ran in each recent frame. Click a column to inspect that frame.');
+  canvas.tabIndex = 0;
+  const tip = el('div', 'fs-tip');
+  tip.hidden = true;
+  ganttWrap.append(canvas, tip);
   const legend = el('div', 'fs-legend');
   for (const [cls, text] of [
     ['ran', 'ran'],
-    ['inflight', 'in flight'],
-    ['blocked', 'blocked'],
-    ['deferred', 'deferred frame'],
-    ['actual', 'actual ms'],
+    ['skipped', 'did not fit the budget'],
+    ['waiting', 'waited its turn'],
+    ['idle', 'nothing to do'],
+    ['inflight', 'still on the GPU'],
+    ['blocked', 'waiting on another job'],
+    ['deferred', 'frame sent nothing'],
+    ['actual', 'measured frame time'],
     ['miss', 'over budget'],
-    ['pred', 'predicted'],
+    ['pred', 'planned (estimates)'],
     ['budget', 'budget'],
   ] as const) {
     const s = el('span');
@@ -171,6 +308,44 @@ export function mount(container: HTMLElement, sched: SchedulerView, opts: MountO
     legend.append(s);
   }
   ganttCard.append(ganttHead, ganttWrap, legend);
+
+  // Frame inspector.
+  const inspCard = el('section', 'fs-card');
+  const inspTitle = el('h3', 'fs-h');
+  const inspHead = el('p', 'fs-insp-head');
+  const budgetBar = el('div', 'fs-budgetbar');
+  const budgetCap = el('div', 'fs-budgetbar-cap');
+  const inspWrap = el('div', 'fs-table-wrap');
+  const inspTable = el('table', 'fs-table fs-insp');
+  const inspThead = el('thead');
+  const inspHeadRow = el('tr');
+  for (const [label, l] of [
+    ['Job', true],
+    ['What happened', true],
+    ['Why', true],
+    ['Needs', false],
+    ['Budget left', false],
+  ] as const) {
+    const th = el('th', l ? 'fs-l' : undefined, label);
+    th.scope = 'col';
+    inspHeadRow.append(th);
+  }
+  inspThead.append(inspHeadRow);
+  const inspBody = el('tbody');
+  inspTable.append(inspThead, inspBody);
+  inspWrap.append(inspTable);
+  inspCard.append(inspTitle, inspHead, budgetBar, budgetCap, inspWrap);
+
+  let aboutCard: HTMLElement | null = null;
+  if (opts.about) {
+    aboutCard = el('section', 'fs-card');
+    const det = el('details', 'fs-about');
+    det.append(el('summary', undefined, opts.about.title));
+    const ul = el('ul');
+    for (const item of opts.about.items) ul.append(el('li', undefined, item));
+    det.append(ul);
+    aboutCard.append(det);
+  }
 
   // PCB table
   const tableCard = el('section', 'fs-card');
@@ -191,7 +366,10 @@ export function mount(container: HTMLElement, sched: SchedulerView, opts: MountO
   tableWrap.append(table);
   tableCard.append(tableWrap);
 
-  root.append(top, controls, metricsCard, ganttCard, tableCard);
+  root.append(top, timebar, nowCard, controls);
+  if (heavyCard) root.append(heavyCard);
+  root.append(ganttCard, inspCard, metricsCard, tableCard);
+  if (aboutCard) root.append(aboutCard);
   container.append(root);
 
   function document_text(t: string): Text {
@@ -213,6 +391,214 @@ export function mount(container: HTMLElement, sched: SchedulerView, opts: MountO
     input.step = String(step);
     wrap.append(lab, output, input);
     return { wrap, input, output };
+  }
+
+  // ---- view state: zoom, pause, selection ----
+  let ganttWindow: number = GANTT_WINDOW;
+  let calm = true;
+  let paused = false;
+  /** While paused, the trace as it stood (plus any stepped frames). */
+  let frozen: readonly FrameRecord[] | null = null;
+  /** Frame number picked for the inspector; null follows the newest. */
+  let selectedFrame: number | null = null;
+  let hoverCol: number | null = null;
+  let lastModel: GanttModel | null = null;
+  let lastLayout: GanttLayout | null = null;
+  let stepPending = false;
+
+  const viewTrace = (): readonly FrameRecord[] => frozen ?? sched.getTrace();
+
+  function syncZoom(): void {
+    for (const [w, b] of zoomButtons) b.setAttribute('aria-pressed', String(w === ganttWindow));
+    ganttAside.textContent = `last ${ganttWindow} frames · hover for details, click to inspect`;
+  }
+  syncZoom();
+
+  function setPaused(p: boolean): void {
+    paused = p;
+    frozen = p ? sched.getTrace().slice(-MAX_WINDOW) : null;
+    if (!p) selectedFrame = null;
+    else if (selectedFrame === null) selectedFrame = frozen?.at(-1)?.frame ?? null;
+    opts.onPause?.(p);
+    pauseBtn.textContent = p ? 'Resume' : 'Pause';
+    pauseBtn.setAttribute('aria-pressed', String(p));
+    stepBtn.disabled = !p || !opts.onStep;
+    liveTag.textContent = p ? (opts.onPause ? '❚❚ Paused' : '❚❚ Panel paused') : '● Live';
+    liveTag.dataset.paused = String(p);
+    followBtn.hidden = true;
+    requestDraw(true);
+    renderInspector();
+    renderNow();
+  }
+  pauseBtn.addEventListener('click', () => setPaused(!paused));
+  stepBtn.addEventListener('click', () => {
+    if (!paused || !opts.onStep) return;
+    stepPending = true;
+    opts.onStep();
+  });
+  followBtn.addEventListener('click', () => {
+    selectedFrame = paused ? (viewTrace().at(-1)?.frame ?? null) : null;
+    followBtn.hidden = true;
+    requestDraw(true);
+    renderInspector();
+  });
+  calmBtn.addEventListener('click', () => {
+    calm = !calm;
+    calmBtn.setAttribute('aria-pressed', String(calm));
+  });
+
+  function select(frame: number | null): void {
+    selectedFrame = frame;
+    followBtn.hidden = frame === null;
+    requestDraw(true);
+    renderInspector();
+  }
+
+  // Hover and click on the timeline.
+  const pointAt = (e: MouseEvent) => {
+    if (!lastModel || !lastLayout) return null;
+    const r = canvas.getBoundingClientRect();
+    return hitTest(lastLayout, lastModel, e.clientX - r.left, e.clientY - r.top);
+  };
+  canvas.addEventListener('mousemove', e => {
+    const hit = pointAt(e);
+    const col = hit?.column ?? null;
+    if (col !== hoverCol) {
+      hoverCol = col;
+      requestDraw(true);
+    }
+    showTip(hit, e);
+  });
+  canvas.addEventListener('mouseleave', () => {
+    hoverCol = null;
+    tip.hidden = true;
+    requestDraw(true);
+  });
+  canvas.addEventListener('click', e => {
+    const hit = pointAt(e);
+    if (!hit || !lastModel) return;
+    const f = lastModel.columns[hit.column]?.frame;
+    if (f === undefined) return;
+    if (!paused) setPaused(true);
+    select(f);
+  });
+  canvas.addEventListener('keydown', e => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    const t = viewTrace();
+    if (t.length === 0) return;
+    e.preventDefault();
+    if (!paused) setPaused(true);
+    const cur = selectedFrame ?? t[t.length - 1]!.frame;
+    let i = t.findIndex(r => r.frame === cur);
+    if (i < 0) i = t.length - 1;
+    i = clamp(i + (e.key === 'ArrowLeft' ? -1 : 1), Math.max(0, t.length - ganttWindow), t.length - 1);
+    select(t[i]!.frame);
+  });
+
+  function showTip(hit: { column: number; row: number | null } | null, e: MouseEvent): void {
+    if (!hit || !lastModel) {
+      tip.hidden = true;
+      return;
+    }
+    const col = lastModel.columns[hit.column]!;
+    const parts: string[] = [];
+    const head = `<b>Frame ${col.frame}</b> <span class="fs-tip-sub">· budget ${fmtMs(col.budgetMs)} ms · planned ${fmtMs(col.predictedMs)} ms · measured ${fmtMs(col.actualMs)} ms</span>`;
+    parts.push(head);
+    if (col.deferred) parts.push('Nothing was sent: two batches were still on the GPU.');
+    if (hit.row !== null) {
+      const row = lastModel.rows[hit.row]!;
+      const d = row.outcomes[hit.column];
+      const name = row.label ? `${escapeText(row.label)} <span class="fs-tip-sub">(${escapeText(row.name)})</span>` : escapeText(row.name);
+      if (d) {
+        const ex = explainDecision(d, sched.policy.name, col.budgetMs);
+        parts.push(`${name}: <b>${ex.word}</b>. ${escapeText(ex.reason)}`);
+      } else {
+        parts.push(`${name}: ${row.cells[hit.column]}`);
+      }
+    }
+    parts.push('<span class="fs-tip-sub">Click to inspect this frame.</span>');
+    tip.innerHTML = parts.join('<br>');
+    tip.hidden = false;
+    const wr = ganttWrap.getBoundingClientRect();
+    const x = e.clientX - wr.left;
+    const y = e.clientY - wr.top;
+    const tw = tip.offsetWidth || 260;
+    tip.style.left = `${Math.max(0, Math.min(wr.width - tw, x + 14))}px`;
+    tip.style.top = `${y + 16}px`;
+  }
+
+  function escapeText(t: string): string {
+    return t.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+  }
+
+  function renderInspector(): void {
+    const t = viewTrace();
+    const rec = selectedFrame === null ? t.at(-1) : t.find(r => r.frame === selectedFrame);
+    if (!rec) {
+      inspTitle.textContent = 'Inspect a frame';
+      inspHead.textContent = 'No frames yet.';
+      inspBody.replaceChildren();
+      return;
+    }
+    const ins = inspectFrame(rec, sched.getJobs(), sched.policy.name, opts.labels);
+    inspTitle.replaceChildren(
+      document_text(`Frame ${ins.frame}`),
+      el('span', 'fs-h-aside', selectedFrame === null ? 'newest (pause to hold one still)' : 'picked'),
+    );
+    inspHead.textContent =
+      `${ins.headline} Budget ${fmtMs(ins.budgetMs)} ms; the jobs that ran were estimated at ${fmtMs(ins.plannedMs)} ms` +
+      (ins.actualMs !== null ? ` and took ${fmtMs(ins.actualMs)} ms as measured.` : ', not measured yet.');
+    // Budget bar: estimates of the jobs that ran, in order, against the budget.
+    const scale = Math.max(ins.budgetMs, ins.plannedMs, ins.actualMs ?? 0) * 1.05 || 1;
+    budgetBar.replaceChildren();
+    let x = 0;
+    for (const seg of ins.segments) {
+      const i = el('i');
+      i.style.left = `${(x / scale) * 100}%`;
+      i.style.width = `${(seg.ms / scale) * 100}%`;
+      i.style.background = seg.color;
+      i.title = `${seg.label}: about ${fmtMs(seg.ms)} ms`;
+      budgetBar.append(i);
+      x += seg.ms;
+    }
+    const line = el('span', 'fs-bline');
+    line.style.left = `${(ins.budgetMs / scale) * 100}%`;
+    line.title = `budget ${fmtMs(ins.budgetMs)} ms`;
+    budgetBar.append(line);
+    budgetCap.replaceChildren(
+      el('span', undefined, 'jobs that ran, by their estimates, in pick order'),
+      el('span', undefined, `dashed line: ${fmtMs(ins.budgetMs)} ms budget`),
+    );
+    inspBody.replaceChildren(
+      ...ins.rows.map(r => {
+        const tr = el('tr');
+        const name = el('td', 'fs-l fs-name');
+        const dot = el('span', 'fs-dot');
+        dot.style.background = r.color;
+        name.append(dot, document_text(r.label));
+        name.title = r.name;
+        const v = el('td', 'fs-l');
+        const vs = el('span', 'fs-verdict', r.order !== null && r.explained.verdict === 'ran' ? `${r.explained.word} (#${r.order})` : r.explained.word);
+        vs.dataset.v = r.explained.verdict;
+        v.append(vs);
+        const why = el('td', 'fs-why', r.explained.reason);
+        const need = el('td', undefined, `${fmtMs(r.costEstMs)} ms`);
+        const left = el('td', undefined, r.explained.verdict === 'idle' || r.explained.verdict === 'busy' ? '–' : `${fmtMs(r.budgetLeftMs)} ms`);
+        tr.append(name, v, why, need, left);
+        return tr;
+      }),
+    );
+  }
+
+  function renderNow(): void {
+    const lines = summarizeNow(viewTrace(), sched.getJobs(), {
+      ...(opts.labels ? { labels: opts.labels } : {}),
+      ...(opts.effects ? { effects: opts.effects } : {}),
+    });
+    const key = lines.join('\n');
+    if (nowList.dataset.key === key) return;
+    nowList.dataset.key = key;
+    nowList.replaceChildren(...lines.map(l => el('li', undefined, l)));
   }
 
   // ---- policy state ----
@@ -366,10 +752,15 @@ export function mount(container: HTMLElement, sched: SchedulerView, opts: MountO
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const width = cssW || ganttWrap.clientWidth || 480;
-    const trace = sched.getTrace();
-    const model = buildGanttModel(trace, sched.getJobs(), GANTT_WINDOW, log);
-    if (model.columns.length > 0) log.prune(model.columns[0]!.frame);
+    const trace = viewTrace();
+    const model = buildGanttModel(trace, sched.getJobs(), ganttWindow, log, {
+      hideMandatory: true,
+      ...(opts.labels ? { labels: opts.labels } : {}),
+    });
+    if (model.columns.length > 0 && !paused) log.prune(model.columns[0]!.frame - MAX_WINDOW);
     const L = ganttLayout(width, model.rows.length, model.window);
+    lastModel = model;
+    lastLayout = L;
     const dpr = Math.max(1, Math.min(3, win.devicePixelRatio || 1));
     const pw = Math.round(L.width * dpr);
     const ph = Math.round(L.height * dpr);
@@ -379,12 +770,22 @@ export function mount(container: HTMLElement, sched: SchedulerView, opts: MountO
       canvas.style.height = `${L.height}px`;
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawGantt(ctx, model, L);
+    const sel = selectedFrame === null ? null : model.columns.findIndex(c => c.frame === selectedFrame);
+    drawGantt(ctx, model, L, { hover: hoverCol, selected: sel === -1 ? null : sel });
   }
 
-  function requestDraw(): void {
+  function requestDraw(force = false): void {
+    if (force) {
+      if (waitId !== null) {
+        win.clearTimeout(waitId);
+        waitId = null;
+      }
+      if (rafId === null) rafId = raf(drawNow);
+      return;
+    }
+    if (paused) return;
     if (rafId !== null || waitId !== null) return;
-    const wait = lastDraw + GANTT_INTERVAL_MS - now();
+    const wait = lastDraw + (calm ? CALM_INTERVAL_MS : GANTT_INTERVAL_MS) - now();
     if (wait <= 0) {
       rafId = raf(drawNow);
       return;
@@ -421,17 +822,39 @@ export function mount(container: HTMLElement, sched: SchedulerView, opts: MountO
       log.record(ev);
       domDirty = true;
     }),
-    sched.on('frame', () => {
+    sched.on('frame', rec => {
       domDirty = true;
+      if (paused && stepPending && rec.frame > (frozen?.at(-1)?.frame ?? -1)) {
+        stepPending = false;
+        frozen = sched.getTrace().slice(-MAX_WINDOW);
+        selectedFrame = rec.frame;
+        requestDraw(true);
+        renderInspector();
+        renderNow();
+        return;
+      }
       requestDraw();
     }),
     sched.on('settled', () => {
       domDirty = true;
+      if (paused && frozen) {
+        // A stepped batch came back from the GPU: show its measured time.
+        frozen = sched.getTrace().slice(-MAX_WINDOW);
+        requestDraw(true);
+        renderInspector();
+        return;
+      }
       requestDraw();
     }),
   );
 
+  let slowTick = 0;
   const timer = win.setInterval(() => {
+    // Sentences and the inspector change slowly enough to read: about once a second.
+    if (!paused && ++slowTick % 5 === 0) {
+      timed(renderNow);
+      if (selectedFrame === null) timed(renderInspector);
+    }
     if (!domDirty) return;
     domDirty = false;
     timed(updateDom);
@@ -440,6 +863,8 @@ export function mount(container: HTMLElement, sched: SchedulerView, opts: MountO
 
   updateDom();
   domDirty = false;
+  renderNow();
+  renderInspector();
   requestDraw();
 
   let destroyed = false;
@@ -451,6 +876,7 @@ export function mount(container: HTMLElement, sched: SchedulerView, opts: MountO
     destroy(): void {
       if (destroyed) return;
       destroyed = true;
+      if (paused) opts.onPause?.(false);
       for (const c of cleanups.splice(0)) c();
       if (rafId !== null) caf(rafId);
       if (waitId !== null) win.clearTimeout(waitId);

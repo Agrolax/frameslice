@@ -20,7 +20,17 @@ import { PriorityAging, Scheduler, type JobSpec } from '@frameslice/core';
 import { FakeAdapter, type FakeJob } from '@frameslice/adapter-fake';
 import { mount, type DashboardHandle } from '@frameslice/dashboard';
 import { attachControls } from './controls';
-import { BURSTY, JOB_COLORS, JOB_COST_HINTS, JOB_NAMES, JOB_PRIORITIES } from './scene/plan';
+import {
+  BURSTY,
+  HEAVY_JOBS,
+  JOB_COLORS,
+  JOB_COST_HINTS,
+  JOB_EFFECTS,
+  JOB_LABELS,
+  JOB_NAMES,
+  JOB_PRIORITIES,
+  type HeavyJob,
+} from './scene/plan';
 import { QUALITY_ORDER, isQualityName, type QualityName } from './scene/quality';
 import {
   SceneStartError,
@@ -47,12 +57,36 @@ const modeLine = document.querySelector<HTMLElement>('#mode')!;
 const statsLine = document.querySelector<HTMLElement>('#stats')!;
 const qualityLine = document.querySelector<HTMLElement>('#quality')!;
 const threadLine = document.querySelector<HTMLElement>('#thread')!;
+const dayLine = document.querySelector<HTMLElement>('#daytime');
 const params = new URLSearchParams(location.search);
 
 const wantWorker = params.get('worker') === '1';
 const canWorker = typeof canvas.transferControlToOffscreen === 'function' && typeof Worker === 'function';
 const loopMode: LoopMode = params.get('mode') === 'baseline' ? 'baseline' : 'scheduled';
 const benching = params.has('bench');
+/** ?time=day|dusk|night|dawn|0..1 starts the scene at that time of day (the clock keeps running). */
+const timeParam = params.get('time');
+const startTime: string | number | undefined =
+  timeParam === null ? undefined : Number.isNaN(Number(timeParam)) ? timeParam : Number(timeParam);
+
+/** Folded note at the bottom of the panel: which jobs do real work and what is made up. */
+const ABOUT_REAL = {
+  title: 'What is real here, and what is made up',
+  items: [
+    'Ground chunks: real. Builds the hill mesh, the road and the lakes for each new 64 m square on the CPU, then uploads it.',
+    'Trees and rocks: real. Places the trees, bushes, rocks and flowers on newly built ground.',
+    'Grass: real. Measures the ground under the grass around the jeep so the blades sit on the hills.',
+    'Dust and fireflies: real. Moves the wheel dust, and the fireflies at night.',
+    'Sky: real GPU pass. Paints the sky panorama with the time of day, sun, moon, stars and clouds.',
+    'Minimap: real GPU pass. Draws the top-down map in the corner.',
+    'Glow: real GPU passes. The bloom on bright things.',
+    'Draw the frame: real and always runs. It draws whatever the other jobs last produced.',
+    'Made up: the GPU pressure slider. It repeats the same GPU passes to make the GPU slower on purpose.',
+    'Made up on purpose: the "make it heavy" control. It runs the real code of one job N times and throws the copies away, so the job really costs N times more.',
+    'Made up: the "Simulated GPU" mode, used when there is no GPU. There every job is a timer with a made-up cost.',
+    'Real decisions: each frame the scheduler picks which optional jobs run within the 16 ms budget, from costs it measured. A job that is left out really does not run, and the scene shows it.',
+  ],
+};
 
 // ---------------------------------------------------------------- simulation
 
@@ -84,11 +118,29 @@ function startSimulated(): Running {
   for (const job of jobs) sched.register(job);
   Object.assign(globalThis, { frameslice: { sched, adapter } });
 
-  let dash: DashboardHandle | null = mount(panel, sched, { pressure: 1, onPressure: x => (adapter.pressure = x) });
+  let paused = false;
+  let steps = 0;
+  let dash: DashboardHandle | null = mount(panel, sched, {
+    pressure: 1,
+    onPressure: x => (adapter.pressure = x),
+    labels: JOB_LABELS,
+    effects: JOB_EFFECTS,
+    heavy: {
+      jobs: HEAVY_JOBS,
+      onLoad: (name, times) => {
+        const job = jobs.find(j => j.name === name);
+        if (job) job.handle.meanMs = JOB_COST_HINTS[name as HeavyJob] * times;
+      },
+    },
+    onPause: p => ((paused = p), (steps = 0)),
+    onStep: () => steps++,
+    about: ABOUT_REAL,
+  });
   let stopped = false;
   const loop = () => {
     if (stopped) return;
-    sched.tick();
+    if (!paused) sched.tick();
+    else if (steps > 0) (steps--, sched.tick());
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
@@ -168,6 +220,26 @@ function showQuality(current: QualityName, lowered: boolean): void {
     QUALITY_ORDER.map(q => [q, q]),
     current,
   );
+}
+
+/** Buttons that jump the scene to a time of day without reloading. */
+function showDayTime(jump: (t: string) => void): void {
+  if (!dayLine) return;
+  dayLine.hidden = false;
+  dayLine.replaceChildren(document.createTextNode('Time of day:'));
+  const buttons: HTMLButtonElement[] = [];
+  for (const name of ['day', 'dusk', 'night', 'dawn']) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = name;
+    b.setAttribute('aria-pressed', String(name === startTime));
+    b.addEventListener('click', () => {
+      jump(name);
+      for (const o of buttons) o.setAttribute('aria-pressed', String(o === b));
+    });
+    buttons.push(b);
+    dayLine.append(b);
+  }
 }
 
 function showThread(inWorker: boolean): void {
@@ -276,6 +348,7 @@ async function tryMainThread(sim: Running, forceWebGL: boolean, onFault: OnFault
     forceWebGL,
     mode: loopMode,
     cssSize: { width: canvas.clientWidth, height: canvas.clientHeight },
+    ...(startTime !== undefined ? { demo: { time: startTime as 'day' } } : {}),
   });
   const sceneCanvas = canvas;
   const resize = new ResizeObserver(() => r.demo.resize(sceneCanvas.clientWidth, sceneCanvas.clientHeight));
@@ -284,7 +357,20 @@ async function tryMainThread(sim: Running, forceWebGL: boolean, onFault: OnFault
 
   sim.stop();
   note.hidden = true;
-  const dash = loopMode === 'scheduled' ? mount(panel, r.sched, { pressure: 1, onPressure: x => r.demo.setPressure(x) }) : null;
+  const dash =
+    loopMode === 'scheduled'
+      ? mount(panel, r.sched, {
+          pressure: 1,
+          onPressure: x => r.demo.setPressure(x),
+          labels: JOB_LABELS,
+          effects: JOB_EFFECTS,
+          heavy: { jobs: HEAVY_JOBS, onLoad: (job, times) => r.demo.setLoad(job as HeavyJob, times) },
+          onPause: p => (r.paused = p),
+          onStep: () => r.step(),
+          about: ABOUT_REAL,
+        })
+      : null;
+  showDayTime(t => r.demo.setTimeOfDay(t as 'day'));
   if (!dash) showBaselinePanel();
   modeLine.textContent = backendLine(r.demo.adapter.backendName, r.demo.adapter.hasTimestamps);
   showQuality(r.demo.quality.name, false);
@@ -350,6 +436,7 @@ async function tryWorker(sim: Running, forceWebGL: boolean, onFault: OnFault): P
       forceWebGL,
       mode: loopMode,
       bench: benching,
+      ...(startTime !== undefined ? { time: startTime } : {}),
     },
     [offscreen],
   );
@@ -385,7 +472,20 @@ async function tryWorker(sim: Running, forceWebGL: boolean, onFault: OnFault): P
   note.hidden = true;
   const mirror = new SchedulerMirror(post, first.budgetMs, first.policyName);
   mirror.apply(first);
-  const dash = loopMode === 'scheduled' ? mount(panel, mirror, { pressure: 1, onPressure: x => post({ type: 'pressure', x }) }) : null;
+  const dash =
+    loopMode === 'scheduled'
+      ? mount(panel, mirror, {
+          pressure: 1,
+          onPressure: x => post({ type: 'pressure', x }),
+          labels: JOB_LABELS,
+          effects: JOB_EFFECTS,
+          heavy: { jobs: HEAVY_JOBS, onLoad: (job, times) => mirror.load(job, times) },
+          onPause: p => mirror.pause(p),
+          onStep: () => mirror.step(),
+          about: ABOUT_REAL,
+        })
+      : null;
+  showDayTime(t => post({ type: 'time', t }));
   if (!dash) showBaselinePanel();
   modeLine.textContent = `${backendLine(backend, timestamps)}, in a worker`;
   showQuality(first.quality, first.qualityLowered);
