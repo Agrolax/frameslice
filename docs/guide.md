@@ -250,6 +250,38 @@ keys, to inspect that frame. "Calm view" redraws the timeline about 3 times a
 second instead of every frame; the zoom buttons show 30 to 480 frames.
 - `styles.ts`: the panel's CSS.
 
+`mount()` also returns `control`, the same controls as functions (policy,
+pause, step, budget, pressure, heavy job, select a frame), and `slot`, a place
+for extra cards. The AI helper uses both.
+
+### The AI helper ("Ask the helper")
+
+An AI model that can read and drive the scheduler on the page, and explain it.
+
+- `api/agent.ts` (Vercel serverless function at `/api/agent`) and `api/_agent/`:
+  the system prompt (`prompt.ts`), the list of functions the model may call
+  (`tools.ts`), adapters for Gemini and Grok with plain `fetch` (`providers.ts`),
+  and the route itself (`handler.ts`). The API keys are read here from
+  environment variables and never reach the browser. `GET /api/agent` only says
+  which services have a key.
+- `apps/demo/src/agent/`: the browser side. `session.ts` runs the loop (ask,
+  run the functions the model asks for, send the results back, at most 8 rounds
+  per question); `tools.ts` implements each function against the live
+  dashboard and scheduler; `panel.ts` is the chat card.
+- Functions: `get_state`, `list_jobs`, `inspect_frame`, `recent_frames`,
+  `set_paused`, `step_frames`, `set_policy`, `set_budget`, `set_pressure`,
+  `make_job_heavy`, `reset_heavy`, `set_time_of_day`, `compare_policies` (runs
+  each policy live for a few seconds, measures it, then puts the old policy back).
+- Limits: questions up to 2000 characters, answers capped at 1200 tokens, 30
+  calls a minute and 300 a day per address, 3000 a day in all (per server
+  instance, so a speed bump rather than a wall), requests only from the site itself.
+- Settings (Vercel, Production): `GEMINI_API_KEY`, optional `GEMINI_MODEL`
+  (default `gemini-3.8-flash`); `XAI_API_KEY` and optional `XAI_MODEL` (default
+  `grok-4.7`) for Grok. A new key takes effect on the next deploy. With no key,
+  the card says so and stays off.
+- Adding another company: write a `call...` function in `providers.ts` that maps
+  `AgentMessage[]` to its format and its answer back to an `AgentTurn`.
+
 ## 5. Run, test, benchmark
 
 ```bash
@@ -288,8 +320,9 @@ Vercel reads `vercel.json` at the repo root:
 The Vercel project `frameslice` is linked to this repo, so every push to `main`
 deploys to https://frameslice.vercel.app. For a fresh setup, import the GitHub repo
 in Vercel (no settings to change), or run `npx vercel` and then `npx vercel --prod`
-from the repo root. The site is static: there is no server code and there are no
-environment variables.
+from the repo root. The page itself is static; the only server code is the AI
+helper's route in `api/`, which needs `GEMINI_API_KEY` (or `XAI_API_KEY`) set
+in the project's environment variables to answer.
 
 Browsers without WebGPU get the full scene on WebGL 2. Only a browser where neither
 works sees a short note in place of the scene, and the dashboard keeps running on a

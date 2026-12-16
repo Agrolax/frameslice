@@ -31,7 +31,7 @@ phone, hold the left or right half of the scene.
 
 ```bash
 npm ci
-npm test            # 88 unit and integration tests, no GPU needed
+npm test            # 106 unit and integration tests, no GPU needed
 npm run typecheck
 npm run bench       # policy x budget sweep, writes bench/results/
 npm run dev         # demo at http://localhost:5173
@@ -73,7 +73,8 @@ Live copy: https://frameslice.vercel.app
 | `packages/adapter-fake` | A seeded fake GPU, so tests and the benchmark run in Node. |
 | `packages/adapter-three` | Runs a batch on Three.js `WebGPURenderer`, one render target per job, and measures GPU time. |
 | `packages/dashboard` | PCB table, Gantt chart, metrics and the controls (policy, budget, pressure). Plain TypeScript and canvas. |
-| `apps/demo` | The web page: the hill road scene (`src/scene/`), controls, and the wiring in `src/main.ts`. |
+| `apps/demo` | The web page: the hill road scene (`src/scene/`), the AI helper (`src/agent/`), controls, and the wiring in `src/main.ts`. |
+| `api` | The AI helper's server route (`/api/agent`): prompt, function list, Gemini and Grok adapters. Holds the keys. |
 | `bench` | Benchmark harness and its results. |
 | `tests` | Vitest unit, integration and world tests. |
 | `tools/headless` | Runs the real scene on WebGPU in Node (Dawn) for soak tests and screenshots. |
