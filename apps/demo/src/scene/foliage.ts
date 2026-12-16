@@ -252,6 +252,8 @@ export interface DefaultMaterialParams {
   /** World height of the ground under this instance, for the light bounce. */
   groundY?: Node<'float'>;
   side?: typeof FrontSide | typeof DoubleSide;
+  /** Ours: 0..1, how much of the base colour shines through unlit (lamps, embers, signs at night). */
+  glowNode?: Node<'float'>;
 }
 
 /**
@@ -297,6 +299,8 @@ export function defaultMaterial(ctx: ShadingContext, p: DefaultMaterialParams): 
     const core = n.dot(ctx.lightDir).smoothstep(LIGHT.coreShadowEdgeHigh, LIGHT.coreShadowEdgeLow);
     const drop = caught.oneMinus();
     out.assign(mix(out, base.mul(shadowColor), max(core, drop, p.shadowNode ?? float(0)).clamp(0, 1)));
+    // Glow (ours): lamps and embers keep their colour, brighter than lit, so the bloom picks them up.
+    if (p.glowNode) out.assign(mix(out, base.mul(1.8), p.glowNode.clamp(0, 1)));
     // Fog (ours).
     out.assign(mix(out, ctx.fogColor, ctx.fogFactor));
     alpha.lessThan(0.1).discard();
@@ -406,7 +410,7 @@ function trunkGeometry(kind: TreeKind): BufferGeometry {
  * Flowers). `inst` holds (x, y, z, scale); `extra` holds (angle, ground y).
  * A released slot gets scale 0, which collapses its triangles to a point.
  */
-class InstancePool {
+export class InstancePool {
   readonly mesh: Mesh;
   readonly inst: InstancedBufferAttribute;
   readonly extra: InstancedBufferAttribute;
@@ -659,7 +663,6 @@ export class FolioFoliage {
   }
 }
 
-export type { InstancePool };
 
 function cameraPositionNode(): Node<'vec3'> {
   return cameraPosition as unknown as Node<'vec3'>;

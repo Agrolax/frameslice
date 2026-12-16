@@ -3,7 +3,7 @@
  * Everything that changes as the jeep moves is a scheduler job:
  *
  *   terrain  CPU  builds the 64 m ground chunks coming into range (nearest first)
- *   props    CPU  scatters trees, bushes, rocks and flowers on new chunks
+ *   props    CPU  scatters trees, bushes, rocks, flowers and the kit (basalt, fences, lamps...) on new chunks
  *   grass    CPU  lays out the grass tiles around the jeep
  *   tracks   GPU  draws where the wheels went, so the grass lies down there (Bruno's)
  *   dust     CPU  moves the dust puffs behind the wheels and, at night, the fireflies
@@ -55,6 +55,8 @@ import { QUALITY, type Quality } from './quality';
 import { createSky } from './sky';
 import { Track, Tracks } from './tracks';
 import { Boost } from './boost';
+import { Boards, type NearBoard } from './boards';
+import { decodePng } from './png';
 import { World } from './terrain';
 import { waterMaterial } from './water';
 import { Autopilot, Vehicle, WHEELS, type DriveInput } from './vehicle';
@@ -66,6 +68,7 @@ export type { DriveInput } from './vehicle';
 export { TIMES, DAY_LENGTH, type TimeName } from './daycycle';
 
 export { HEAVY_JOBS, type HeavyJob } from './plan';
+export { BOARDS, type NearBoard } from './boards';
 import { type HeavyJob } from './plan';
 
 /** Staleness (frames since a job last ran) at which the minimap starts to grey out, and is fully grey. */
@@ -116,6 +119,8 @@ export interface WorldInfo {
   /** 0..1 through the day. */
   dayProgress: number;
   lakesInView: number;
+  /** Md's board the jeep is driving past, if any (its link goes on the page). */
+  nearBoard: NearBoard | null;
 }
 
 export interface Demo {
@@ -206,6 +211,9 @@ async function compileInto(r: WebGPURenderer, scene: Parameters<WebGPURenderer['
 
 export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, opts: DemoOptions = {}): Promise<Demo> {
   const jeepData = (opts.fetchBinary ?? defaultFetch)(new URL('./assets/jeep.bin', import.meta.url)).catch(() => null);
+  const boardPixels = (opts.fetchBinary ?? defaultFetch)(new URL('./assets/boards.png', import.meta.url))
+    .then(b => (b ? decodePng(b) : null))
+    .catch(() => null);
 
   const renderer = new WebGPURenderer({
     canvas,
@@ -295,8 +303,10 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
     density: quality.density,
     shadows: quality.shadowMap > 0,
     shading,
+    night: cycle.night,
   });
   field.onDrop = c => props.release(c);
+  const boards = new Boards(world, propsGroup, shading, cycle.night, await boardPixels, quality.shadowMap > 0);
   const water = waterMaterial({ cycle, perlin: props.foliage.perlin, time: props.foliage.wind.localTime, fogFactor });
   field.waterMaterial = water;
 
@@ -389,6 +399,7 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
     _boostTarget.set(vehicle.x, vehicle.y, vehicle.z);
     boost.speedLines.update(held ? 1 / 60 : dt, t, _boostTarget, camera);
     field.focus(vehicle.x, vehicle.z);
+    boards.update(vehicle.x, vehicle.z);
     // The field sits a little ahead of the jeep, where the camera looks.
     const ahead = grass.size * 0.18;
     grass.focusOn(vehicle.x + vehicle.forwardX * ahead, vehicle.z + vehicle.forwardZ * ahead);
@@ -623,11 +634,13 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
         timeOfDay: cycle.label,
         dayProgress: cycle.progress,
         lakesInView: field.lakesInView,
+        nearBoard: boards.nearest(),
       };
     },
     dispose() {
       field.dispose();
       props.dispose();
+      boards.dispose();
       grass.dispose();
       tracks.dispose();
       dust.dispose();

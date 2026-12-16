@@ -44,6 +44,7 @@ function snapshot(r: SceneRun): void {
     stats: r.stats(),
     quality: r.demo.quality.name,
     qualityLowered,
+    board: r.demo.info().nearBoard,
   });
 }
 
@@ -103,7 +104,7 @@ async function start(m: Extract<ToWorker, { type: 'init' }>): Promise<void> {
       mode: m.mode,
       devicePixelRatio: m.devicePixelRatio,
       cssSize: { width: m.width, height: m.height },
-      ...(m.time !== undefined ? { demo: { time: m.time as TimeName } } : {}),
+      demo: { ...(m.time !== undefined ? { time: m.time as TimeName } : {}), ...(m.startZ !== undefined ? { startZ: m.startZ } : {}) },
     });
   } catch (err) {
     post({ type: 'error', message: message(err), stage: 'start', webgpu: err instanceof SceneStartError && err.webgpu });

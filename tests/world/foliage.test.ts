@@ -39,6 +39,7 @@ describe("Bruno Simon's foliage port", () => {
       density: 1,
       shadows: false,
       shading: { lightDir: vec3(0, 1, 0), fogFactor: float(0), fogColor: vec3(1), bounceColor: vec3(0) },
+      night: float(0),
     });
     const chunks: Chunk[] = [];
     for (let cz = 0; cz < 5; cz++) {

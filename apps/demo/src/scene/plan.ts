@@ -86,7 +86,7 @@ export const JOB_KIND: Readonly<Record<JobName | 'draw', 'CPU' | 'GPU'>> = {
 /** What you see in the scene while a job is not getting turns. */
 export const JOB_EFFECTS: Readonly<Record<JobName, string>> = {
   terrain: 'new ground (and lakes) stops appearing ahead; the minimap shows gaps and the road can run off the edge of the world',
-  props: 'new ground stays bare: no trees, bushes, rocks or flowers on it',
+  props: 'new ground stays bare: no trees, rocks, fences, lamps or flowers on it',
   grass: 'the grass stops following the jeep, which drives out onto bare ground',
   tracks: 'the jeep stops leaving tracks in the grass until the job runs again, then its whole recent path appears at once',
   dust: 'dust puffs and fireflies freeze in the air',

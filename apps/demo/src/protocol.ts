@@ -4,6 +4,7 @@ import type { BenchRow, LoopMode, Stats } from './live';
 import type { QualityName } from './scene/quality';
 import type { DriveInput } from './scene/vehicle';
 import type { DeadlockMode } from './deadlock';
+import type { NearBoard } from './scene/boards';
 
 export type ToWorker =
   | {
@@ -19,6 +20,8 @@ export type ToWorker =
       bench: boolean;
       /** Time of day to start at (?time=). */
       time?: string | number;
+      /** Metres along the road to start at (?at=). */
+      startZ?: number;
     }
   | { type: 'resize'; width: number; height: number }
   | { type: 'pressure'; x: number }
@@ -49,6 +52,8 @@ export interface Snapshot {
   stats: Stats;
   quality: QualityName;
   qualityLowered: boolean;
+  /** Md's board the jeep is passing, for the link over the scene. */
+  board: NearBoard | null;
 }
 
 export type FromWorker =

@@ -26,6 +26,7 @@ import { attribute, instancedBufferAttribute, vec4 } from 'three/tsl';
 import { CHUNK_SIZE, type Chunk } from './chunks';
 import { FOLIO_TREES } from './folio-data';
 import { FolioFoliage, TREE_KINDS, type FoliageKind, type InstancePool, type ShadingContext, type TreeKind } from './foliage';
+import { Kit, planKit, type KitKind } from './kit';
 import { PALETTE, linear } from './palette';
 import { hash2, type World } from './terrain';
 
@@ -50,7 +51,7 @@ function rockGeometry(seed: number): BufferGeometry {
 const lin = (hex: number) => linear(hex);
 const ROCK_TINTS: RGB[] = [lin(PALETTE.rock), lin(PALETTE.rockDark), lin(0xb3a898)];
 
-export type PropKind = TreeKind | 'bush' | 'flowers' | 'rock';
+export type PropKind = TreeKind | 'bush' | 'flowers' | 'rock' | KitKind;
 
 class Pool {
   readonly mesh: InstancedMesh;
@@ -114,6 +115,8 @@ export interface PropsOptions {
   shadows: boolean;
   /** Light direction, fog and ground colour for Bruno's shading. */
   shading: ShadingContext;
+  /** 0 by day, 1 at night (lamps and embers glow). */
+  night: Node<'float'>;
 }
 
 /** Leaf balls per tree kind, from his models. */
@@ -123,6 +126,8 @@ type Owned = [{ release(slot: number): void }, number];
 
 export class Props {
   readonly foliage: FolioFoliage;
+  /** Basalt, fences, lamps, camps, windmills and the rest (kit.ts). */
+  readonly kit: Kit;
   private readonly rocks: Pool;
   private readonly rockGeo: BufferGeometry;
   private readonly owned = new Map<string, Owned[]>();
@@ -161,6 +166,15 @@ export class Props {
     this.rocks.mesh.castShadow = opts.shadows;
     this.rocks.mesh.receiveShadow = true;
     group.add(this.rocks.mesh);
+
+    this.kit = new Kit(group, {
+      ctx: opts.shading,
+      wind: this.foliage.wind,
+      night: opts.night,
+      maxChunks: opts.maxChunks,
+      density: opts.density,
+      shadows: opts.shadows,
+    });
   }
 
   /** Total instances in use, per kind. */
@@ -173,6 +187,7 @@ export class Props {
       bush: f.leaves.bush.used,
       flowers: f.flowers.used,
       rock: this.rocks.used,
+      ...this.kit.counts(),
     };
   }
 
@@ -303,6 +318,14 @@ export class Props {
         }
       }
     }
+    // The kit: landmarks, things along the road, small things on the grass.
+    for (const p of planKit(w, c.cx, c.cz, CHUNK_SIZE, d)) {
+      const pool = this.kit.pools[p.kind];
+      const s = this.slot(owned, pool);
+      if (s < 0) continue;
+      const y = w.height(p.x, p.z);
+      pool.set(s, p.x, y - p.sink * p.scale, p.z, p.scale, p.yaw, y);
+    }
     this.owned.set(c.key, owned);
     c.propsPlaced = true;
   }
@@ -318,11 +341,13 @@ export class Props {
   /** Uploads changed instance buffers; call once per frame after place/release. */
   flush(): void {
     this.foliage.flush();
+    this.kit.flush();
     this.rocks.flush();
   }
 
   dispose(): void {
     this.foliage.dispose();
+    this.kit.dispose();
     this.rocks.mesh.removeFromParent();
     this.rocks.mesh.dispose();
     (this.rocks.mesh.material as MeshLambertNodeMaterial).dispose();

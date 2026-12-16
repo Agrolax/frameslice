@@ -96,3 +96,16 @@ shadcn/ui (https://github.com/shadcn-ui/ui), MIT License, Copyright (c) 2023
 shadcn. It uses Radix UI (MIT), lucide-react (ISC), roughjs (MIT, Preet Shihn)
 and the fonts Bricolage Grotesque, IBM Plex Sans and Caveat (SIL Open Font
 License 1.1) through Fontsource.
+
+## World props and boards
+
+The prop kit (`apps/demo/src/scene/kit.ts`: basalt columns, fences, lamps, camp,
+windmill, standing stones, logs, hay, mushrooms, coloured flower patches) is our
+own procedural geometry, drawn with the port of Bruno Simon's MeshDefaultMaterial
+above. No models or textures were copied.
+
+The board pictures (`apps/demo/src/scene/assets/boards.png`) were drawn for this
+project in HTML and CSS and rendered to PNG. The lettering uses Bricolage
+Grotesque (SIL Open Font License 1.1, via Fontsource). The play-button and
+camera marks are simple shapes drawn by us that point to Md's own YouTube and
+Instagram pages.

@@ -90,7 +90,7 @@ the streaming that a real open-world game does. All files are in
 | Job | Kind | File | What one run does | When it is starved |
 | --- | --- | --- | --- | --- |
 | terrain | CPU, bursty | `chunks.ts`, `terrain.ts`, `water.ts` | builds the nearest 64 m ground chunk that is missing (heights, normals, colours, lake water, one upload) | ground and lakes ahead appear later, then not at all; the minimap shows gaps |
-| props | CPU, bursty | `props.ts`, `foliage.ts` | scatters trees, bushes, rocks and flowers on up to two new chunks | new chunks are bare for a moment |
+| props | CPU, bursty | `props.ts`, `foliage.ts`, `kit.ts` | scatters trees, bushes, rocks, flowers and the prop kit (basalt, fences, lamps, camps, windmills, standing stones, logs, hay, mushrooms) on up to two new chunks | new chunks are bare for a moment |
 | grass | CPU, bursty | `grass.ts` | bakes the ground map (height and grass amount, 0.5 m cells) for the strip of ground that came into the grass field | no blades on the cells not baked yet, at the front edge |
 | dust | CPU, bursty | `dust.ts`, `fireflies.ts` | moves the dust puffs behind the rear wheels, and the fireflies at night | puffs hang in the air, fireflies freeze |
 | sky | GPU | `sky.ts`, `daycycle.ts` | paints the sky panorama (gradient, sun or moon, stars, clouds) for the time of day | clouds stop drifting, the sky stops following the time of day |
@@ -217,6 +217,25 @@ moves next to the road, on its lower side. The road is applied last, so a lake
 never bends it. The terrain job builds each chunk's water mesh with its ground,
 so a starved terrain job also means no new lakes. The header has a "Time of day"
 switch, and `?time=night` starts at night.
+
+### Props and Md's boards
+
+Besides Bruno's trees, bushes and white flowers, the "props" job places a kit of
+our own (`kit.ts`): basalt column clusters, rail fences and lamp posts along the
+road, logs and stumps at the forest edge, hay bales, an empty campsite with
+glowing embers, standing stones, a windmill whose sails turn with the wind, mushrooms and
+coloured flower patches. No animals and no people. Each kind is one instanced
+mesh with its colours in the vertices, drawn through the same port of Bruno's
+MeshDefaultMaterial, so it gets his light and coloured shadows. `planKit()` is a
+pure function of the chunk, so a chunk that is dropped and built again gets the
+same props, and every slot goes back to its pool when the chunk is dropped.
+
+Three painted boards (`boards.ts`) stand beside the road in turn, every 230 m:
+mosabbir.tech, YouTube and Instagram. Only three meshes exist; each frame moves
+each board to its nearest spot. While the jeep passes one, a link to it shows at
+the bottom right of the scene. The pictures are one PNG read by `png.ts` without
+a canvas, so they load the same in the worker and in the headless run. `?at=300`
+starts the jeep at the second board.
 
 ### Making one job heavy on purpose
 

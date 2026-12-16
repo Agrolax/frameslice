@@ -58,6 +58,8 @@ Page options, which can be combined (for example `?worker=1&bench`):
 | `?bench` | Measures the baseline and the scheduler at pressure ×1, ×2 and ×3 (about 35 seconds) and shows a table. |
 | `?webgl` | Skips WebGPU and uses WebGL 2. |
 | `?sim` | Skips the GPU and runs the simulation only. |
+| `?time=night` | Starts at that time of day (`day`, `dusk`, `night`, `dawn` or 0..1). |
+| `?at=300` | Starts the jeep that many metres along the road. Md's boards stand at 70, 300, 530 m and so on. |
 
 The header shows frames per second, the slowest frames, time per frame on the main
 thread (and on the worker thread with `?worker=1`), and GPU time when the browser

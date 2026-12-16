@@ -53,6 +53,7 @@ import {
 import { SchedulerMirror } from './mirror';
 import { mountAgent } from './agent/panel';
 import type { FromWorker, Snapshot, ToWorker } from './protocol';
+import type { NearBoard } from './scene/boards';
 
 let canvas = document.querySelector<HTMLCanvasElement>('#scene')!;
 const panel = document.querySelector<HTMLElement>('#dashboard')!;
@@ -72,13 +73,17 @@ const benching = params.has('bench');
 const timeParam = params.get('time');
 const startTime: string | number | undefined =
   timeParam === null ? undefined : Number.isNaN(Number(timeParam)) ? timeParam : Number(timeParam);
+/** ?at=metres starts the jeep that far along the road (Md's boards stand at 70, 300, 530, ...). */
+const atParam = Number(params.get('at'));
+const startZ = params.has('at') && Number.isFinite(atParam) ? atParam : undefined;
+const demoStart = { ...(startTime !== undefined ? { time: startTime as 'day' } : {}), ...(startZ !== undefined ? { startZ } : {}) };
 
 /** Folded note at the bottom of the panel: which jobs do real work and what is made up. */
 const ABOUT_REAL = {
   title: 'What is real here, and what is made up',
   items: [
     'Ground chunks: real. Builds the hill mesh, the road and the lakes for each new 64 m square on the CPU, then uploads it.',
-    'Trees and rocks: real. Places the trees, bushes, rocks and flowers on newly built ground.',
+    'Trees and props: real. Places the trees, bushes, rocks, flowers, basalt, fences, lamps, camps and windmills on newly built ground.',
     'Grass: real. Measures the ground under the grass around the jeep so the blades sit on the hills.',
     'Dust and fireflies: real. Moves the wheel dust, and the fireflies at night.',
     'Sky: real GPU pass. Paints the sky panorama with the time of day, sun, moon, stars and clouds.',
@@ -133,6 +138,36 @@ function watchDeadlock(sched: SchedulerView): () => void {
     } else if (performance.now() > flash) deadlockBadge.hidden = true;
   });
   return () => (off(), (deadlockBadge.hidden = true));
+}
+
+const boardChip = (() => {
+  const a = document.createElement('a');
+  a.className = 'stage-board';
+  a.target = '_blank';
+  a.rel = 'noopener';
+  a.hidden = true;
+  document.querySelector('.stage')?.append(a);
+  return a;
+})();
+
+const BOARD_WORDS: Record<NearBoard['id'], string> = {
+  site: 'Visit mosabbir.tech',
+  youtube: 'Watch @mister_code.76 on YouTube',
+  instagram: 'See @mister_code.76 on Instagram',
+};
+
+/** While the jeep drives past one of Md's boards, its link shows over the scene. */
+function showBoard(b: NearBoard | null | undefined): void {
+  if (!b) {
+    boardChip.hidden = true;
+    return;
+  }
+  if (boardChip.dataset.id !== b.id) {
+    boardChip.dataset.id = b.id;
+    boardChip.href = b.url;
+    boardChip.textContent = BOARD_WORDS[b.id];
+  }
+  boardChip.hidden = false;
 }
 
 function mountPanel(el: HTMLElement, sched: SchedulerView, opts: MountOptions): DashboardHandle {
@@ -417,7 +452,7 @@ async function tryMainThread(sim: Running, forceWebGL: boolean, onFault: OnFault
     forceWebGL,
     mode: loopMode,
     cssSize: { width: canvas.clientWidth, height: canvas.clientHeight },
-    ...(startTime !== undefined ? { demo: { time: startTime as 'day' } } : {}),
+    demo: demoStart,
   });
   const sceneCanvas = canvas;
   const resize = new ResizeObserver(() => r.demo.resize(sceneCanvas.clientWidth, sceneCanvas.clientHeight));
@@ -444,6 +479,9 @@ async function tryMainThread(sim: Running, forceWebGL: boolean, onFault: OnFault
         })
       : null;
   if (dash) watchDeadlock(r.sched);
+  r.sched.on('frame', f => {
+    if (f.frame % 6 === 0) showBoard(r.demo.info().nearBoard);
+  });
   showDayTime(t => r.demo.setTimeOfDay(t as 'day'));
   if (dash)
     mountAgent(dash, {
@@ -524,6 +562,7 @@ async function tryWorker(sim: Running, forceWebGL: boolean, onFault: OnFault): P
       mode: loopMode,
       bench: benching,
       ...(startTime !== undefined ? { time: startTime } : {}),
+      ...(startZ !== undefined ? { startZ } : {}),
     },
     [offscreen],
   );
@@ -646,6 +685,7 @@ async function tryWorker(sim: Running, forceWebGL: boolean, onFault: OnFault): P
       applied.push({ t: t1, ms: t1 - t0 });
       while (applied.length > 0 && applied[0]!.t < t1 - 2000) applied.shift();
       if (m.quality !== last.quality || m.qualityLowered !== last.qualityLowered) showQuality(m.quality, m.qualityLowered);
+      showBoard(m.board);
       last = m;
     } else if (m.type === 'bench') {
       showBenchTable(m.rows, m.backend, m.quality, true);
