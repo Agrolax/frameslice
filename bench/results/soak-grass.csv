@@ -1,1 +1,0 @@
-t,frame,fps,heapMB,rssMB,gpuBuffers,gpuBufMB,gpuTextures,gpuTexMB,geometries,textures3,trace,gpuErrors,consoleErrors,lost,sceneError,warnings,chunks,chunksBuilt,chunksDropped,chunksPending,props,propsOverflow,grassPending,speed,odometer,autopilot,jeepModel
