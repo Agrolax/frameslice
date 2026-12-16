@@ -86,6 +86,8 @@ export interface GrassOptions {
   perlin: Texture;
   /** Field centre uniform, shared with the floor shading. Made here when not given. */
   center?: UniformNode<'vec2', Vector2>;
+  /** Bruno's wheel tracks: 0..1 for how much the ground at (x, z) was driven over. */
+  tracks?: (xz: Node<'vec2'>) => Node<'float'>;
 }
 
 /**
@@ -210,6 +212,8 @@ export class Grass {
       const want = mod(floor(cell.x.div(MAP)), 4).add(mod(floor(cell.y.div(MAP)), 4).mul(4));
       const valid = step(abs(stored.sub(want)), 0.5);
       const grass = ground.g.mul(valid).mul(grassFieldFade(xz, center, size)).toVar();
+      // His terrainNode: the grass lies down where the wheels went.
+      if (opts.tracks) grass.mulAssign(opts.tracks(xz).oneMinus());
       grassAmount.assign(grass);
       const worldPosition = vec3(xz.x, ground.r.add(ground.b).sub(0.04), xz.y).toVar();
 

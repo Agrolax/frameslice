@@ -3,10 +3,11 @@
  * the simulated mode (no GPU) schedule exactly the same jobs as the scene.
  *
  * Four jobs do CPU work that ends in a buffer upload (terrain chunks, props,
- * grass tiles, dust), three are GPU passes (sky panorama, minimap, bloom),
+ * grass tiles, dust), four are GPU passes (wheel tracks, sky panorama,
+ * minimap, bloom),
  * and "draw" renders the frame and is mandatory.
  */
-export const JOB_NAMES = ['terrain', 'props', 'grass', 'dust', 'sky', 'minimap', 'bloom'] as const;
+export const JOB_NAMES = ['terrain', 'props', 'grass', 'tracks', 'dust', 'sky', 'minimap', 'bloom'] as const;
 export type JobName = (typeof JOB_NAMES)[number];
 
 /** Display colours shared by the dashboard Gantt and the docs. */
@@ -14,6 +15,7 @@ export const JOB_COLORS: Readonly<Record<JobName | 'draw', string>> = {
   terrain: '#c08a52',
   props: '#5f9a45',
   grass: '#a9c95a',
+  tracks: '#9c6b3f',
   dust: '#d8b98a',
   sky: '#6fa8dc',
   minimap: '#b07fc9',
@@ -26,6 +28,7 @@ export const JOB_COST_HINTS: Readonly<Record<JobName | 'draw', number>> = {
   terrain: 3,
   props: 1.5,
   grass: 1,
+  tracks: 0.4,
   dust: 0.3,
   sky: 1.5,
   minimap: 2,
@@ -41,6 +44,7 @@ export const JOB_PRIORITIES: Readonly<Record<JobName, number>> = {
   terrain: 7,
   props: 5,
   grass: 4,
+  tracks: 3,
   dust: 3,
   sky: 2,
   minimap: 1,
@@ -58,6 +62,7 @@ export const JOB_LABELS: Readonly<Record<JobName | 'draw', string>> = {
   terrain: 'Ground chunks',
   props: 'Trees and rocks',
   grass: 'Grass',
+  tracks: 'Wheel tracks',
   dust: 'Dust and fireflies',
   sky: 'Sky',
   minimap: 'Minimap',
@@ -70,6 +75,7 @@ export const JOB_KIND: Readonly<Record<JobName | 'draw', 'CPU' | 'GPU'>> = {
   terrain: 'CPU',
   props: 'CPU',
   grass: 'CPU',
+  tracks: 'GPU',
   dust: 'CPU',
   sky: 'GPU',
   minimap: 'GPU',
@@ -82,6 +88,7 @@ export const JOB_EFFECTS: Readonly<Record<JobName, string>> = {
   terrain: 'new ground (and lakes) stops appearing ahead; the minimap shows gaps and the road can run off the edge of the world',
   props: 'new ground stays bare: no trees, bushes, rocks or flowers on it',
   grass: 'the grass stops following the jeep, which drives out onto bare ground',
+  tracks: 'the jeep stops leaving tracks in the grass until the job runs again, then its whole recent path appears at once',
   dust: 'dust puffs and fireflies freeze in the air',
   sky: 'the clouds stop drifting and the sky stops changing with the time of day',
   minimap: 'the minimap freezes and turns grey',

@@ -7,7 +7,7 @@
 import type { ToolSpec } from './types.js';
 
 export const POLICY_KEYS = ['FCFS', 'SJF', 'Round Robin', 'Priority', 'Priority + aging'] as const;
-export const JOB_NAMES = ['terrain', 'props', 'grass', 'dust', 'sky', 'minimap', 'bloom', 'draw'] as const;
+export const JOB_NAMES = ['terrain', 'props', 'grass', 'tracks', 'dust', 'sky', 'minimap', 'bloom', 'draw'] as const;
 export const HEAVY_JOB_NAMES = ['terrain', 'grass', 'dust', 'sky', 'minimap', 'bloom'] as const;
 export const TIMES_OF_DAY = ['day', 'dusk', 'night', 'dawn'] as const;
 

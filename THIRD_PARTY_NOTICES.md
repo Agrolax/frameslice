@@ -30,6 +30,10 @@ folio-2025, and include material taken from it:
   single-triangle blades wrapped around a moving centre, the blade size
   formula, the perlin height variation, the camera-facing turn, the wind on
   the tip and the shade at the blade base.
+- `apps/demo/src/scene/tracks.ts` ports his `Tracks.js` (the `Track` sample
+  history and ribbon shader, and the `Tracks` render target and top-down
+  camera) and the way his `World/Terrain.js` lowers the grass where the wheels
+  went.
 - `apps/demo/src/scene/chunks.ts` and the terrain material in
   `apps/demo/src/scene/index.ts` use his floor (`World/Floor.js`) and the grass
   and dirt colours from `World/Terrain.js`.

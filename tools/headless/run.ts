@@ -10,6 +10,7 @@
  *          --drive (let the demo's autopilot drive)  --log file.csv
  *          --time day|dusk|night|dawn|0..1  --still (time of day stays put)
  *          --load terrain=8,sky=4 (heavy jobs)  --policy name
+ *          --input throttle,steer (drive by hand)  --input-after seconds
  */
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -74,6 +75,11 @@ if (arg('policy')) {
 console.log(`scene up in ${((performance.now() - t0) / 1000).toFixed(1)} s on ${run.demo.adapter.backendName}`);
 if (arg('pressure')) run.demo.setPressure(Number(arg('pressure')));
 run.demo.setAutopilot(true);
+// --input throttle,steer: drive by hand instead (e.g. off the road, to see the wheel tracks).
+if (arg('input')) {
+  const [throttle, steer] = arg('input')!.split(',').map(Number);
+  setTimeout(() => run.demo.setInput({ throttle: throttle ?? 0, steer: steer ?? 0, brake: false }), Number(arg('input-after', '0')) * 1000);
+}
 
 const sample = (t: number) => {
   globalThis.gc?.();

@@ -5,6 +5,7 @@
  *   terrain  CPU  builds the 64 m ground chunks coming into range (nearest first)
  *   props    CPU  scatters trees, bushes, rocks and flowers on new chunks
  *   grass    CPU  lays out the grass tiles around the jeep
+ *   tracks   GPU  draws where the wheels went, so the grass lies down there (Bruno's)
  *   dust     CPU  moves the dust puffs behind the wheels and, at night, the fireflies
  *   sky      GPU  repaints the sky panorama (drifting clouds, day and night colours)
  *   minimap  GPU  draws the top-down map in the corner
@@ -37,7 +38,7 @@ import {
   WebGPURenderer,
   type Node,
 } from 'three/webgpu';
-import { attribute, distance, fog, positionWorld, renderGroup, smoothstep, uniform } from 'three/tsl';
+import { attribute, color, distance, fog, mix, positionWorld, renderGroup, smoothstep, uniform } from 'three/tsl';
 import { ChunkField, CHUNK_SIZE } from './chunks';
 import { createBloom } from './bloom';
 import { createComposite } from './composite';
@@ -52,9 +53,10 @@ import { Props } from './props';
 import { defaultMaterial, type ShadingContext } from './foliage';
 import { QUALITY, type Quality } from './quality';
 import { createSky } from './sky';
+import { Track, Tracks } from './tracks';
 import { World } from './terrain';
 import { waterMaterial } from './water';
-import { Autopilot, Vehicle, type DriveInput } from './vehicle';
+import { Autopilot, Vehicle, WHEELS, type DriveInput } from './vehicle';
 
 export { JOB_COLORS, JOB_COST_HINTS, JOB_PRIORITIES, JOB_NAMES, JOB_LABELS, JOB_KIND, JOB_EFFECTS, BURSTY, type JobName } from './plan';
 export { QUALITY, QUALITY_ORDER, isQualityName, type Quality, type QualityName } from './quality';
@@ -268,12 +270,16 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
   // Bruno's floor (folio-2025 Floor.js): his shading, with the ground under the grass in shade.
   // Ours: only inside the grass field, so the hills beyond it read as lit grass.
   const grassCenter = uniform(new Vector2()).setGroup(renderGroup);
+  // Bruno's wheel tracks (Tracks.js): one ribbon per wheel, drawn by the "tracks" job.
+  const tracks = new Tracks();
+  const wheelTracks = WHEELS.map(() => tracks.add(new Track(0.5)));
+  const worldXZ = positionWorld.xz as unknown as Node<'vec2'>;
+  // His terrainNode: grass amount x (1 - tracks), so the floor goes from grass to dirt where the wheels went.
+  const floorGrass = attribute('grass', 'float').mul(tracks.node(worldXZ).oneMinus());
   const terrainMat = defaultMaterial(shading, {
-    colorNode: attribute('color', 'vec3') as unknown as Node<'vec3'>,
+    colorNode: mix(color(0xffa94e), attribute('color', 'vec3'), floorGrass.add(attribute('grass', 'float').oneMinus())) as unknown as Node<'vec3'>,
     lightBounce: false,
-    shadowNode: attribute('grass', 'float').mul(
-      grassFieldFade(positionWorld.xz as unknown as Node<'vec2'>, grassCenter, quality.grassSize),
-    ) as unknown as Node<'float'>,
+    shadowNode: floorGrass.mul(grassFieldFade(worldXZ, grassCenter, quality.grassSize)) as unknown as Node<'float'>,
   });
   scene.add(ground);
   const field = new ChunkField(world, ground, terrainMat, quality.radius, quality.segments);
@@ -298,6 +304,7 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
     wind: props.foliage.wind,
     perlin: props.foliage.perlin,
     center: grassCenter,
+    tracks: xz => tracks.node(xz),
   });
   const dust = new Dust(scene as unknown as Group);
   const fireflies = new Fireflies(world, scene as unknown as Group, cycle.night, quality.radius >= 3 ? 140 : 90);
@@ -355,6 +362,12 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
       lc.b * sun.intensity + hc.b * hemi.intensity,
     );
     jeep.sync(vehicle);
+    // Wheel samples every frame (his VisualVehicle update); the picture is redrawn by the job.
+    for (let i = 0; i < WHEELS.length; i++) {
+      const [wx, wz] = vehicle.toWorld(WHEELS[i]![0], WHEELS[i]![1]);
+      wheelTracks[i]!.update(t, wx, wz, true);
+    }
+    tracks.focusPoint.set(vehicle.x, vehicle.z);
     placeCamera(dt);
     field.focus(vehicle.x, vehicle.z);
     // The field sits a little ahead of the jeep, where the camera looks.
@@ -421,6 +434,13 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
         if (cycle.night.value > 0.3) fireflies.step(dt / n, vehicle.x + vehicle.forwardX * 18, vehicle.z + vehicle.forwardZ * 18);
       }
     }),
+    tracks: new GpuLayer(
+      (r, _t, repeats) => {
+        for (let i = 0; i < repeats; i++) tracks.render(r);
+      },
+      r => tracks.compile(r),
+      0.3,
+    ),
     sky: new GpuLayer(
       (r, _t, repeats) => {
         for (let i = 0; i < repeats * loads.sky; i++) renderPass(r, sky.quad, sky.quad.camera, sky.target);
@@ -464,8 +484,10 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
     },
     grass: () => grass.pending > 0,
     dust: () => dust.busy || Math.abs(vehicle.speed) > 2.5 || cycle.night.value > 0.3,
+    // Waits like a process on I/O while the jeep stands still: nothing new to draw.
+    tracks: () => tracks.draws === 0 || Math.abs(vehicle.speed) > 0.05,
   };
-  const optional: JobName[] = ['terrain', 'props', 'grass', 'dust', 'sky', 'minimap', 'bloom'];
+  const optional: JobName[] = ['terrain', 'props', 'grass', 'tracks', 'dust', 'sky', 'minimap', 'bloom'];
   const jobs: JobSpec<ThreeLayer>[] = optional.map(name => ({
     name,
     priority: JOB_PRIORITIES[name],
@@ -587,6 +609,7 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
       field.dispose();
       props.dispose();
       grass.dispose();
+      tracks.dispose();
       dust.dispose();
       fireflies.dispose();
       water.dispose();
