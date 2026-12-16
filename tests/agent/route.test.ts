@@ -78,6 +78,55 @@ describe('/api/agent', () => {
     expect(text).not.toContain(KEY);
   });
 
+  it('when the model is busy, retries once, then tries the fallback models in order', async () => {
+    const busy = () =>
+      new Response(JSON.stringify({ error: { message: 'This model is currently experiencing high demand.', status: 'UNAVAILABLE' } }), {
+        status: 503,
+      });
+    const seen: string[] = [];
+    const fetchImpl = async (url: string | URL | Request) => {
+      const model = /models\/([^:]+):/.exec(String(url))![1]!;
+      seen.push(model);
+      return model === 'gemini-3.5-flash-lite' ? geminiReply([{ text: 'All fine.' }]) : busy();
+    };
+    const deps = { env: { GEMINI_API_KEY: KEY }, limiter: new RateLimiter(), fetchImpl: fetchImpl as unknown as typeof fetch, retryDelayMs: 0 };
+    const res = await handlePost(post({ provider: 'gemini', messages: [{ role: 'user', text: 'hi' }] }), deps);
+    expect(res.status).toBe(200);
+    expect((await res.json()).model).toBe('gemini-3.5-flash-lite');
+    expect(seen).toEqual(['gemini-3.8-flash', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite']);
+
+    // A conversation that already uses a model starts there; an unknown model hint is ignored.
+    seen.length = 0;
+    await handlePost(post({ provider: 'gemini', model: 'gemini-3.5-flash-lite', messages: [{ role: 'user', text: 'hi' }] }), deps);
+    expect(seen).toEqual(['gemini-3.5-flash-lite']);
+    seen.length = 0;
+    await handlePost(post({ provider: 'gemini', model: 'some-expensive-model', messages: [{ role: 'user', text: 'hi' }] }), deps);
+    expect(seen[0]).toBe('gemini-3.8-flash');
+
+    // All busy: one plain error naming the models tried. "none" turns fallbacks off.
+    const allBusy = { ...deps, fetchImpl: (async () => busy()) as unknown as typeof fetch };
+    const r2 = await handlePost(post({ provider: 'gemini', messages: [{ role: 'user', text: 'hi' }] }), allBusy);
+    expect(r2.status).toBe(503);
+    expect((await r2.json()).error).toMatch(/too busy.*tried gemini-3.8-flash, gemini-3.6-flash, gemini-3.5-flash-lite/);
+    const info = handleGet({ env: { GEMINI_API_KEY: KEY, GEMINI_FALLBACK_MODELS: 'none' }, limiter: new RateLimiter() });
+    expect((await info.json()).providers.gemini.fallbacks).toEqual([]);
+  });
+
+  it('does not try other models when the key itself is refused', async () => {
+    let calls = 0;
+    const fetchImpl = async () => {
+      calls++;
+      return new Response(JSON.stringify({ error: { message: 'API key not valid.' } }), { status: 400 });
+    };
+    await handlePost(post({ provider: 'gemini', messages: [{ role: 'user', text: 'hi' }] }), {
+      env: { GEMINI_API_KEY: KEY },
+      limiter: new RateLimiter(),
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      retryDelayMs: 0,
+    });
+    expect(calls).toBe(1);
+  });
+
   it('rejects other sites, unknown tools, long questions and a conversation ending in an answer', async () => {
     const deps = { env: { GEMINI_API_KEY: KEY }, limiter: new RateLimiter() };
     const r1 = await handlePost(post({ provider: 'gemini', messages: [{ role: 'user', text: 'hi' }] }, { origin: 'https://evil.example' }), deps);

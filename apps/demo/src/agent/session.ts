@@ -14,6 +14,7 @@ export const KEEP_MESSAGES = 50;
 export interface ProviderStatus {
   ready: boolean;
   model: string;
+  fallbacks?: string[];
   keyVar: string;
 }
 
@@ -29,6 +30,10 @@ export interface SessionEvents {
 export class AgentSession {
   history: AgentMessage[] = [];
   provider: ProviderName = 'gemini';
+  /** The model that answered last; sent back so a conversation stays on one model. */
+  model: string | null = null;
+  /** Called when a different model starts answering (the main one was busy). */
+  onModel?: (model: string) => void;
 
   constructor(
     private readonly tools: Record<ToolName, ToolImpl>,
@@ -48,12 +53,16 @@ export class AgentSession {
   }
 
   setProvider(p: ProviderName): void {
-    if (p !== this.provider) this.history = []; // each company's ids and signatures only make sense to itself
+    if (p !== this.provider) {
+      this.history = []; // each company's ids and signatures only make sense to itself
+      this.model = null;
+    }
     this.provider = p;
   }
 
   reset(): void {
     this.history = [];
+    this.model = null;
   }
 
   private trimmed(): AgentMessage[] {
@@ -112,18 +121,26 @@ export class AgentSession {
       res = await this.fetchImpl(this.endpoint, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ provider: this.provider, messages: this.trimmed() }),
+        body: JSON.stringify({
+          provider: this.provider,
+          messages: this.trimmed(),
+          ...(this.model ? { model: this.model } : {}),
+        }),
       });
     } catch {
       throw new Error('Could not reach the helper. Check the connection and try again.');
     }
-    let body: { turn?: AgentTurn; error?: string } = {};
+    let body: { turn?: AgentTurn; model?: string; error?: string } = {};
     try {
       body = (await res.json()) as typeof body;
     } catch {
       /* not JSON */
     }
     if (!res.ok || !body.turn) throw new Error(body.error ?? `The helper failed (${res.status}).`);
+    if (body.model && body.model !== this.model) {
+      this.model = body.model;
+      this.onModel?.(body.model);
+    }
     return body.turn;
   }
 }

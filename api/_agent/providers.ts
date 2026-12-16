@@ -24,6 +24,8 @@ export class ProviderError extends Error {
     message: string,
     /** HTTP status we answer the browser with. */
     readonly status: number,
+    /** The model is overloaded or out of quota: another model may still answer. */
+    readonly busy = false,
   ) {
     super(message);
   }
@@ -32,6 +34,12 @@ export class ProviderError extends Error {
 export const DEFAULT_MODELS: Record<ProviderName, string> = {
   gemini: 'gemini-3.8-flash',
   grok: 'grok-4.7',
+};
+
+/** Tried in order when the main model is busy (overloaded or over quota). */
+export const DEFAULT_FALLBACKS: Record<ProviderName, readonly string[]> = {
+  gemini: ['gemini-3.6-flash', 'gemini-3.5-flash-lite'],
+  grok: [],
 };
 
 /** A tool result as text for the model, cut down to a size that keeps calls cheap. */
@@ -79,7 +87,10 @@ async function post(url: string, headers: Record<string, string>, body: unknown,
     const msg = (json as { error?: { message?: string } } | null)?.error?.message ?? text.slice(0, 200);
     if (res.status === 401 || res.status === 403 || /api key/i.test(msg))
       throw new ProviderError('The AI service did not accept the API key set on the server.', 502);
-    if (res.status === 429) throw new ProviderError('The AI service says the key is over its quota or rate limit right now.', 429);
+    if (res.status === 429)
+      throw new ProviderError('The AI service says the key is over its quota or rate limit right now.', 429, true);
+    if (res.status === 503 || res.status === 529 || /overloaded|high demand|unavailable/i.test(msg))
+      throw new ProviderError('The AI service is too busy to answer right now. Try again in a minute.', 503, true);
     if (res.status === 404) throw new ProviderError(`The AI service does not know the model "${o.model}".`, 502);
     throw new ProviderError(`The AI service returned an error (${res.status}): ${msg.slice(0, 200)}`, 502);
   }

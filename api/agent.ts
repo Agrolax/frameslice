@@ -11,6 +11,8 @@ const env = (): Env => ({
   GEMINI_MODEL: process.env.GEMINI_MODEL,
   XAI_API_KEY: process.env.XAI_API_KEY,
   XAI_MODEL: process.env.XAI_MODEL,
+  GEMINI_FALLBACK_MODELS: process.env.GEMINI_FALLBACK_MODELS,
+  XAI_FALLBACK_MODELS: process.env.XAI_FALLBACK_MODELS,
 });
 
 export function GET(): Response {

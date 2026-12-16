@@ -269,8 +269,9 @@ export function mountAgent(dash: DashboardHandle, host: Omit<AgentHost, 'control
   let statuses: Record<ProviderName, ProviderStatus> | null = null;
   const showModel = () => {
     const s = statuses?.[session.provider];
-    aside.textContent = s ? `${NAMES[session.provider]} · ${s.model}` : '';
+    aside.textContent = s ? `${NAMES[session.provider]} · ${session.model ?? s.model}` : '';
   };
+  session.onModel = () => showModel();
 
   setBusy(false);
   void session.status().then(st => {

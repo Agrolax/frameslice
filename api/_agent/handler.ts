@@ -7,7 +7,7 @@
  *   POST /api/agent  -> { provider, messages } in, one model turn out
  */
 import { SYSTEM_PROMPT } from './prompt.js';
-import { DEFAULT_MODELS, PROVIDERS, ProviderError, type CallOptions } from './providers.js';
+import { DEFAULT_FALLBACKS, DEFAULT_MODELS, PROVIDERS, ProviderError, type CallOptions } from './providers.js';
 import { TOOLS, TOOL_NAMES } from './tools.js';
 import type { AgentMessage, AgentTurn, ProviderName } from './types.js';
 
@@ -31,19 +31,27 @@ export interface Env {
   GEMINI_MODEL?: string;
   XAI_API_KEY?: string;
   XAI_MODEL?: string;
+  /** Comma-separated models to try when the main one is busy; "none" turns this off. */
+  GEMINI_FALLBACK_MODELS?: string;
+  XAI_FALLBACK_MODELS?: string;
 }
 
 const KEY_VAR: Record<ProviderName, keyof Env> = { gemini: 'GEMINI_API_KEY', grok: 'XAI_API_KEY' };
 const MODEL_VAR: Record<ProviderName, keyof Env> = { gemini: 'GEMINI_MODEL', grok: 'XAI_MODEL' };
+const FALLBACK_VAR: Record<ProviderName, keyof Env> = { gemini: 'GEMINI_FALLBACK_MODELS', grok: 'XAI_FALLBACK_MODELS' };
 
 export function providerInfo(env: Env) {
-  const info = (p: ProviderName) => ({
-    ready: !!env[KEY_VAR[p]]?.trim(),
-    model: env[MODEL_VAR[p]]?.trim() || DEFAULT_MODELS[p],
-    keyVar: KEY_VAR[p],
-  });
+  const info = (p: ProviderName) => {
+    const model = env[MODEL_VAR[p]]?.trim() || DEFAULT_MODELS[p];
+    const raw = env[FALLBACK_VAR[p]]?.trim();
+    const list = raw === undefined || raw === '' ? DEFAULT_FALLBACKS[p] : raw.toLowerCase() === 'none' ? [] : raw.split(',');
+    const fallbacks = [...new Set(list.map(m => m.trim()).filter(m => m && m !== model))].slice(0, 3);
+    return { ready: !!env[KEY_VAR[p]]?.trim(), model, fallbacks, keyVar: KEY_VAR[p] };
+  };
   return { gemini: info('gemini'), grok: info('grok') };
 }
+
+const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
 /** Sliding-window counters per caller. In memory, so per server instance: a speed bump, not a wall. */
 export class RateLimiter {
@@ -138,6 +146,8 @@ export interface Deps {
   env: Env;
   limiter: RateLimiter;
   fetchImpl?: typeof fetch;
+  /** Wait before retrying a busy model (tests set 0). */
+  retryDelayMs?: number;
 }
 
 export function handleGet(deps: Deps): Response {
@@ -169,21 +179,36 @@ export async function handlePost(req: Request, deps: Deps): Promise<Response> {
   const limited = deps.limiter.take(ip);
   if (limited) return json({ error: limited }, 429);
 
+  // Models to try: the one this conversation already uses (its signatures belong to it), then the rest.
+  const chain = [info.model, ...info.fallbacks];
+  const hint = typeof body.model === 'string' && chain.includes(body.model) ? body.model : null;
+  const order = hint ? [hint, ...chain.filter(m => m !== hint)] : chain;
+
   const opts: CallOptions = {
     apiKey: key,
-    model: info.model,
+    model: order[0]!,
     system: SYSTEM_PROMPT,
     tools: TOOLS,
     messages: v.messages,
     maxOutputTokens: LIMITS.maxOutputTokens,
   };
   if (deps.fetchImpl) opts.fetchImpl = deps.fetchImpl;
-  try {
-    const turn: AgentTurn = await PROVIDERS[provider](opts);
-    if (turn.calls) turn.calls = turn.calls.filter(c => names.has(c.name)).slice(0, LIMITS.maxCallsPerTurn);
-    return json({ turn, model: info.model });
-  } catch (err) {
-    if (err instanceof ProviderError) return json({ error: err.message }, err.status);
-    return json({ error: 'The helper hit an unexpected error on the server.' }, 500);
+  let last: ProviderError | null = null;
+  for (let i = 0; i < order.length; i++) {
+    // The first model gets one quick second try: "busy" often clears in a second.
+    for (let attempt = 0; attempt < (i === 0 ? 2 : 1); attempt++) {
+      if (attempt > 0) await sleep(deps.retryDelayMs ?? 1200);
+      try {
+        const turn: AgentTurn = await PROVIDERS[provider]({ ...opts, model: order[i]! });
+        if (turn.calls) turn.calls = turn.calls.filter(c => names.has(c.name)).slice(0, LIMITS.maxCallsPerTurn);
+        return json({ turn, model: order[i] });
+      } catch (err) {
+        if (!(err instanceof ProviderError)) return json({ error: 'The helper hit an unexpected error on the server.' }, 500);
+        if (!err.busy) return json({ error: err.message }, err.status);
+        last = err;
+      }
+    }
   }
+  const tried = order.length > 1 ? ` (tried ${order.join(', ')})` : '';
+  return json({ error: `${last!.message}${tried}` }, last!.status);
 }
