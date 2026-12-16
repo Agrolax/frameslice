@@ -55,6 +55,12 @@ export function explainDecision(d: Decision, policyName: string, budgetMs: numbe
       };
     case 'waiting-deps':
       return { verdict: 'waited', word: 'Waited', reason: 'A job it depends on has not finished yet.' };
+    case 'waiting-lock':
+      return {
+        verdict: 'waited',
+        word: 'Stuck on a lock',
+        reason: 'It needs a lock another job holds, so it waits and keeps the locks it already has.',
+      };
     case 'in-flight':
       return { verdict: 'busy', word: 'On the GPU', reason: 'Its batch from an earlier frame is still on the GPU.' };
     case 'deferred':

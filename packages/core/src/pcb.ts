@@ -54,6 +54,9 @@ export function createPCB<H>(
     totalMs: 0,
     ...(spec.color !== undefined ? { color: spec.color } : {}),
     waitingFor: null,
+    locks: [...(spec.locks ?? [])],
+    held: [],
+    wantsLock: null,
     ...(spec.hasWork !== undefined && !spec.mandatory ? { hasWork: spec.hasWork } : {}),
     handle: spec.handle,
   };

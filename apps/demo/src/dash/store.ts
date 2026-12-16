@@ -22,7 +22,9 @@ import {
 } from '@frameslice/dashboard';
 import type { Kind } from './model';
 
-export type Tab = 'control' | 'monitor' | 'timeline' | 'graph' | 'helper' | 'about';
+export type Tab = 'control' | 'monitor' | 'timeline' | 'graph' | 'deadlock' | 'helper' | 'about';
+export type LockOrder = 'off' | 'same' | 'opposite';
+export type Recovery = 'preempt' | 'wait';
 
 export interface DashOptions extends MountOptions {
   /** CPU or GPU, by job name, for the Monitor and the graph. */
@@ -51,6 +53,8 @@ export class DashStore {
   pressure: number;
   loads: Record<string, number> = {};
   heavyPick: string | null = null;
+  lockOrder: LockOrder = 'off';
+  recovery: Recovery = 'preempt';
   /** Kept outside React so tabs can come and go while the helper keeps its chat. */
   readonly slot: HTMLElement;
 
@@ -120,6 +124,19 @@ export class DashStore {
 
   set<K extends 'tab' | 'selectedJob' | 'window' | 'calm'>(key: K, value: DashStore[K]): void {
     (this as DashStore)[key] = value;
+    this.bump();
+  }
+
+  /** Sets up the deadlock demo: which lock order the two jobs use, and what the scheduler does about a cycle. */
+  setLockMode(order: LockOrder, recovery: Recovery): void {
+    this.lockOrder = order;
+    this.recovery = recovery;
+    this.opts.deadlock?.onMode(order, recovery);
+    this.bump();
+  }
+
+  breakDeadlock(): void {
+    this.opts.deadlock?.onBreak();
     this.bump();
   }
 

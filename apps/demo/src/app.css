@@ -65,3 +65,9 @@ body.classic .panel { overflow: auto; border-left: 1px solid var(--line); }
   .panel { height: 100svh; border-top: 1px solid var(--line); }
   body.classic .panel { height: auto; border-left: 0; }
 }
+
+/* Deadlock badge over the scene. */
+.stage-deadlock { position: absolute; top: 12px; left: 12px; right: 12px; margin: 0; width: fit-content; max-width: calc(100% - 24px);
+  padding: 6px 12px; border-radius: 10px; font: 600 13px/1.35 var(--sans); pointer-events: none;
+  background: #c8352b; color: #fff; box-shadow: 0 4px 16px rgba(120, 20, 10, 0.25); }
+.stage-deadlock[data-kind='broken'] { background: #1f3b35; color: #f5f0d8; }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Ban, CircleCheck, Eye, Footprints, MoonStar, Radio, Send, Snail, Timer, Zap } from 'lucide-react';
+import { Ban, CircleCheck, Eye, Footprints, Lock, MoonStar, Radio, Send, Snail, Timer, Zap } from 'lucide-react';
 import type { DecisionOutcome, State } from '@frameslice/core';
 import {
   GANTT_WINDOWS,
@@ -245,6 +245,7 @@ const OUTCOME: Record<DecisionOutcome, { word: string; icon: typeof Zap; cls: st
   'not-picked': { word: 'Ready, not picked', icon: Snail, cls: 'text-held' },
   'no-work': { word: 'Nothing to do', icon: MoonStar, cls: 'text-idle' },
   'waiting-deps': { word: 'Waited for a job it reads', icon: Timer, cls: 'text-held' },
+  'waiting-lock': { word: 'Stuck waiting for a lock', icon: Lock, cls: 'text-starve' },
   'in-flight': { word: 'Still on the GPU', icon: Send, cls: 'text-ran' },
   deferred: { word: 'Frame skipped, GPU busy', icon: Timer, cls: 'text-idle' },
 };

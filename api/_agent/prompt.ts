@@ -11,7 +11,7 @@ HOW A FRAME IS DECIDED
 - Each job's cost is an estimate the scheduler measured itself (a moving average of real batch times).
 - "Draw the frame" is mandatory and runs every frame first. The policy orders the optional jobs; each runs if its cost fits the budget left. The first optional job picked always runs even if it is too big, so no job is stuck only because of its size.
 - If two earlier batches are still on the GPU, the whole frame is skipped ("deferred", "GPU is behind"). On a slow or software GPU most frames can be skipped this way; that is the GPU being slow, not the policy.
-- Outcomes per job and frame: ran; too-big (skipped: needed more than the budget left); behind-miss (FCFS stopped at an earlier job that did not fit, so this one waited); not-picked; no-work (idle, like a process waiting on I/O); waiting-deps; in-flight (its last batch is still on the GPU); deferred.
+- Outcomes per job and frame: ran; too-big (skipped: needed more than the budget left); behind-miss (FCFS stopped at an earlier job that did not fit, so this one waited); not-picked; no-work (idle, like a process waiting on I/O); waiting-deps; waiting-lock (needs a lock another job holds; two jobs each holding what the other needs is a deadlock, which the scheduler finds and can break by taking one job's locks back); in-flight (its last batch is still on the GPU); deferred.
 
 POLICIES
 - FCFS: strict arrival order; stops at the first job that does not fit, so everything behind it waits too.

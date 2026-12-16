@@ -284,6 +284,7 @@ export function cellForOutcome(o: DecisionOutcome): CellKind {
     case 'no-work':
       return 'idle';
     case 'waiting-deps':
+    case 'waiting-lock':
       return 'blocked';
     case 'in-flight':
       return 'inflight';

@@ -72,6 +72,12 @@ if (arg('policy')) {
   if (!make) throw new Error(`Unknown policy ${arg('policy')}: try ${Object.keys(defaultPolicies()).join(', ')}`);
   run.sched.policy = make();
 }
+// --deadlock same|opposite|opposite-wait: the deadlock demo's lock order (and no auto-break with -wait).
+if (arg('deadlock')) {
+  const { applyDeadlockMode } = await import('../../apps/demo/src/deadlock');
+  const v = arg('deadlock')!;
+  applyDeadlockMode(run.sched, { order: v.startsWith('opposite') ? 'opposite' : (v as 'same'), recovery: v.endsWith('-wait') ? 'wait' : 'preempt' });
+}
 console.log(`scene up in ${((performance.now() - t0) / 1000).toFixed(1)} s on ${run.demo.adapter.backendName}`);
 if (arg('pressure')) run.demo.setPressure(Number(arg('pressure')));
 run.demo.setAutopilot(true);

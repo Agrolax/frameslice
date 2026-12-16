@@ -47,12 +47,13 @@ export const OUTCOME_WORDS: Record<DecisionOutcome, string> = {
   'not-picked': 'had work, waited: the policy picked nothing more',
   'no-work': 'nothing to do this frame',
   'waiting-deps': 'had work, waited: a job it depends on had not finished',
+  'waiting-lock': 'had work, waited: needs a lock another job holds (a deadlock if they wait on each other)',
   'in-flight': 'busy: its earlier batch was still on the GPU',
   deferred: 'whole frame skipped: two batches were still on the GPU',
 };
 
 /** Outcomes where the job had work but did not run. */
-const HELD = new Set<DecisionOutcome>(['too-big', 'behind-miss', 'not-picked', 'waiting-deps']);
+const HELD = new Set<DecisionOutcome>(['too-big', 'behind-miss', 'not-picked', 'waiting-deps', 'waiting-lock']);
 
 /**
  * How each job fared over some frames, spelled out: in how many frames it had
@@ -96,7 +97,8 @@ export function jobsOver(recs: readonly FrameRecord[], host: AgentHost) {
         case 'too-big': row.skippedDidNotFit++; row.hadWork++; break;
         case 'behind-miss':
         case 'not-picked': row.waitedTurn++; row.hadWork++; break;
-        case 'waiting-deps': row.waitedOnOtherJob++; row.hadWork++; break;
+        case 'waiting-deps':
+        case 'waiting-lock': row.waitedOnOtherJob++; row.hadWork++; break;
         case 'in-flight': row.busyOnGpu++; break;
         case 'deferred': row.frameSkipped++; break;
       }

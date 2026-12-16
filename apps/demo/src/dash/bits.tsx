@@ -1,6 +1,6 @@
 /** Small pieces every view shares: the store hook, state icons, the activity strip. */
 import { createContext, useContext, useSyncExternalStore, type ReactNode } from 'react';
-import { CircleCheck, CircleDashed, Cpu, Flame, Hourglass, Microchip, MoonStar, Play, Snail, Zap } from 'lucide-react';
+import { CircleCheck, CircleDashed, Cpu, Flame, Hourglass, Lock, Microchip, MoonStar, Play, Snail, Zap } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import type { DashStore } from './store';
@@ -20,6 +20,7 @@ export const BEAT_VAR: Record<Beat, string> = {
   ran: 'var(--beat-ran)',
   held: 'var(--beat-held)',
   waited: 'var(--beat-held)',
+  locked: 'var(--beat-starve)',
   idle: 'var(--beat-idle)',
   busy: 'var(--beat-busy)',
   none: 'var(--beat-none)',
@@ -29,6 +30,7 @@ export const BEAT_WORD: Record<Beat, string> = {
   ran: 'ran',
   held: 'had work, held back',
   waited: 'waited on another job',
+  locked: 'stuck on a lock',
   idle: 'nothing to do',
   busy: 'still on the GPU',
   none: 'not looked at',
@@ -40,6 +42,7 @@ export const HEALTH: Record<Health, { word: string; icon: typeof Play; cls: stri
   idle: { word: 'No work', icon: MoonStar, cls: 'text-idle bg-idle/12' },
   slow: { word: 'Held back', icon: Snail, cls: 'text-held bg-held/12' },
   starving: { word: 'Starving', icon: Flame, cls: 'text-starve bg-starve/12' },
+  locked: { word: 'Stuck on a lock', icon: Lock, cls: 'text-white bg-starve' },
   done: { word: 'Finished', icon: CircleDashed, cls: 'text-muted-foreground bg-muted' },
 };
 

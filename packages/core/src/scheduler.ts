@@ -1,11 +1,13 @@
 import { ema } from './estimator';
 import { assertAcyclic, depsSatisfied, topoSort } from './eligibility';
 import { Emitter } from './events';
+import { findDeadlock, lockOwners, pickVictim } from './locks';
 import { computeMetrics, type Metrics } from './metrics';
 import { createPCB, transition } from './pcb';
 import type {
   Adapter,
   BatchResult,
+  Deadlock,
   Decision,
   DecisionOutcome,
   FrameRecord,
@@ -37,7 +39,13 @@ export interface SchedulerOptions {
    * lost GPU device, a fence that never signals) cannot hold a slot of
    * maxInFlight forever and freeze the frame loop. 0 turns it off. Default 3000. */
   batchTimeoutMs?: number;
+  /** What to do when jobs deadlock on locks: 'preempt' takes the locks back
+   * from one job in the cycle (it retries later), 'wait' only reports it.
+   * Default 'preempt'. */
+  deadlockRecovery?: DeadlockRecovery;
 }
+
+export type DeadlockRecovery = 'preempt' | 'wait';
 
 /** Emitted on 'error' when a batch took longer than batchTimeoutMs. */
 export class BatchTimeoutError extends Error {
@@ -65,6 +73,7 @@ export class Scheduler {
   readonly events = new Emitter<SchedulerEvents>();
   policy: Policy;
   frameBudgetMs: number;
+  deadlockRecovery: DeadlockRecovery;
 
   private readonly adapter: Adapter;
   private readonly maxInFlight: number;
@@ -84,6 +93,9 @@ export class Scheduler {
    * trace so resetStats() or trace trimming can never strand jobs in SUBMITTED. */
   private readonly pending = new Map<number, number[]>();
   private readonly inFlight = new Set<Promise<void>>();
+  /** A job that just lost its locks to break a deadlock sits out one frame,
+   * so the job it was blocking takes the freed lock first. */
+  private readonly backoff = new Map<number, number>();
   private graphDirty = false;
   private nextId = 0;
   private frame = 0;
@@ -98,6 +110,7 @@ export class Scheduler {
     this.now = opts.now ?? (() => globalThis.performance.now());
     this.traceLimit = opts.traceLimit ?? 5000;
     this.batchTimeoutMs = opts.batchTimeoutMs ?? 3000;
+    this.deadlockRecovery = opts.deadlockRecovery ?? 'preempt';
   }
 
   /** Zero the counters and trace (e.g. after switching policy in the demo),
@@ -132,7 +145,36 @@ export class Scheduler {
   terminate(name: string): void {
     const pcb = this.byName.get(name);
     if (!pcb || pcb.state === 'TERMINATED') return;
+    this.releaseLocks(pcb);
     this.move(pcb, 'TERMINATED');
+  }
+
+  /**
+   * Changes the locks a job needs. Locks it holds are given back first, and
+   * a job waiting on a lock goes back to READY to start over.
+   */
+  setLocks(name: string, locks: readonly string[]): void {
+    const pcb = this.byName.get(name);
+    if (!pcb || pcb.state === 'TERMINATED') return;
+    this.releaseLocks(pcb);
+    pcb.locks = [...locks];
+    if (pcb.state === 'BLOCKED' && pcb.waitingFor === 'lock') {
+      pcb.waitingFor = null;
+      this.move(pcb, 'READY');
+    }
+  }
+
+  /**
+   * Breaks the current deadlock, if any, by taking every lock back from one
+   * job in the cycle. Works while paused too. Returns the job, or null.
+   */
+  breakDeadlock(): PCB | null {
+    const dl = findDeadlock(this.jobs);
+    if (!dl) return null;
+    const victim = this.preempt(dl);
+    const last = this.trace.at(-1);
+    if (last?.deadlock) last.deadlock.broken = victim.id;
+    return victim;
   }
 
   /** Runs one scheduling decision. Returns the frame record. */
@@ -144,6 +186,8 @@ export class Scheduler {
     this.settle(frame);
     this.admit(frame);
     this.parkIdle(frame);
+    this.acquireLocks(frame);
+    const deadlock = this.detectDeadlock();
 
     const record: FrameRecord = {
       frame,
@@ -154,6 +198,7 @@ export class Scheduler {
       actualMs: null,
       overheadMs: 0,
       timeMs: t0,
+      ...(deadlock ? { deadlock } : {}),
     };
 
     if (this.inFlight.size >= this.maxInFlight) {
@@ -253,7 +298,7 @@ export class Scheduler {
   private admit(frame: number): void {
     for (const j of this.jobs) {
       if (j.state === 'NEW') this.move(j, 'READY', frame);
-      else if (j.state === 'BLOCKED' && depsSatisfied(j, this.byId, []) && this.hasWork(j)) {
+      else if (j.state === 'BLOCKED' && j.waitingFor !== 'lock' && depsSatisfied(j, this.byId, []) && this.hasWork(j)) {
         j.waitingFor = null;
         this.move(j, 'READY', frame);
       }
@@ -273,10 +318,64 @@ export class Scheduler {
   private parkIdle(frame: number): void {
     for (const j of this.jobs) {
       if (j.state === 'READY' && j.hasWork && !this.hasWork(j)) {
+        this.releaseLocks(j);
         j.waitingFor = 'work';
         this.move(j, 'BLOCKED', frame);
       }
     }
+  }
+
+  /**
+   * Each job that needs locks takes the next free one, one per frame, and
+   * keeps it. A job missing any lock waits in BLOCKED; with all of them it
+   * is READY and can be picked. The job that has waited longest asks first,
+   * so a free lock goes to whoever wanted it longest (no lock starvation).
+   */
+  private acquireLocks(frame: number): void {
+    const owners = lockOwners(this.jobs);
+    const askers = this.jobs.filter(j => j.locks.length > 0).sort((a, b) => b.waitFrames - a.waitFrames || a.id - b.id);
+    for (const j of askers) {
+      if (j.locks.length === 0 || j.mandatory) continue;
+      const waiting = j.state === 'BLOCKED' && j.waitingFor === 'lock';
+      if (j.state !== 'READY' && !waiting) continue;
+      const next = j.locks.find(l => !j.held.includes(l));
+      const sittingOut = (this.backoff.get(j.id) ?? -1) >= frame;
+      if (next !== undefined && !owners.has(next) && !sittingOut) {
+        j.held.push(next);
+        owners.set(next, j.id);
+      }
+      const missing = j.locks.find(l => !j.held.includes(l)) ?? null;
+      j.wantsLock = missing;
+      if (missing === null && waiting) {
+        j.waitingFor = null;
+        this.move(j, 'READY', frame);
+      } else if (missing !== null && j.state === 'READY') {
+        j.waitingFor = 'lock';
+        this.move(j, 'BLOCKED', frame);
+      }
+    }
+  }
+
+  /** Finds a wait-for cycle and, under 'preempt', breaks it at once. */
+  private detectDeadlock(): Deadlock | null {
+    const dl = findDeadlock(this.jobs);
+    if (dl && this.deadlockRecovery === 'preempt') dl.broken = this.preempt(dl).id;
+    return dl;
+  }
+
+  /** Takes every lock back from the cheapest job in the cycle. It keeps
+   * waiting and starts taking its locks again from the first one. */
+  private preempt(dl: Deadlock): PCB {
+    const victim = pickVictim(dl.cycle.map(id => this.byId.get(id)!));
+    this.releaseLocks(victim);
+    victim.wantsLock = victim.locks[0] ?? null;
+    this.backoff.set(victim.id, this.frame);
+    return victim;
+  }
+
+  private releaseLocks(j: PCB): void {
+    j.held.length = 0;
+    j.wantsLock = null;
   }
 
   private decision(j: PCB, outcome: DecisionOutcome, budgetLeftMs: number): Decision {
@@ -297,7 +396,8 @@ export class Scheduler {
       if (decided.has(j.id) || j.state === 'TERMINATED') continue;
       let outcome: DecisionOutcome;
       if (j.state === 'SUBMITTED') outcome = 'in-flight';
-      else if (j.state === 'BLOCKED') outcome = j.waitingFor === 'work' ? 'no-work' : 'waiting-deps';
+      else if (j.state === 'BLOCKED')
+        outcome = j.waitingFor === 'work' ? 'no-work' : j.waitingFor === 'lock' ? 'waiting-lock' : 'waiting-deps';
       else outcome = 'not-picked';
       out.push(this.decision(j, outcome, 0));
     }
@@ -423,6 +523,7 @@ export class Scheduler {
           j.served++;
         }
         if (j.state === 'SUBMITTED') {
+          this.releaseLocks(j);
           this.move(j, 'COMPLETED', result.frame);
           this.move(j, 'READY', now);
         }

@@ -20,6 +20,7 @@ import { PriorityAging, Scheduler, type JobSpec } from '@frameslice/core';
 import { FakeAdapter, type FakeJob } from '@frameslice/adapter-fake';
 import { mount, type DashboardHandle, type MountOptions, type SchedulerView } from '@frameslice/dashboard';
 import { mountDashboard } from './dash';
+import { DEADLOCK_JOBS, LOCK_LABELS, applyDeadlockMode, type DeadlockMode } from './deadlock';
 import { attachControls } from './controls';
 import {
   BURSTY,
@@ -96,6 +97,44 @@ const ABOUT_REAL = {
 /** ?classic keeps the older single-column dashboard. */
 const CLASSIC = new URLSearchParams(location.search).has('classic');
 
+/** Deadlock demo controls for the dashboard, and the badge over the scene. */
+function deadlockOptions(apply: (m: DeadlockMode) => void, breakNow: () => void): MountOptions['deadlock'] {
+  return {
+    jobs: DEADLOCK_JOBS,
+    locks: LOCK_LABELS,
+    onMode: (order, recovery) => apply({ order, recovery }),
+    onBreak: breakNow,
+  };
+}
+
+const deadlockBadge = (() => {
+  const el = document.createElement('p');
+  el.className = 'stage-deadlock';
+  el.hidden = true;
+  document.querySelector('.stage')?.append(el);
+  return el;
+})();
+
+/** Shows over the scene when the minimap and glow are deadlocked, and when the scheduler breaks it. */
+function watchDeadlock(sched: SchedulerView): () => void {
+  let flash = 0;
+  const name = (id: number) => JOB_LABELS[sched.getJobs()[id]?.name as keyof typeof JOB_LABELS] ?? `job ${id}`;
+  const off = sched.on('frame', r => {
+    const dl = r.deadlock;
+    if (dl && dl.broken === undefined) {
+      deadlockBadge.hidden = false;
+      deadlockBadge.dataset.kind = 'stuck';
+      deadlockBadge.textContent = `Deadlock: ${dl.cycle.map(name).join(' and ')} each hold a lock the other needs`;
+    } else if (dl) {
+      flash = performance.now() + 1400;
+      deadlockBadge.hidden = false;
+      deadlockBadge.dataset.kind = 'broken';
+      deadlockBadge.textContent = `Deadlock found and broken: ${name(dl.broken!)} gave its locks back`;
+    } else if (performance.now() > flash) deadlockBadge.hidden = true;
+  });
+  return () => (off(), (deadlockBadge.hidden = true));
+}
+
 function mountPanel(el: HTMLElement, sched: SchedulerView, opts: MountOptions): DashboardHandle {
   document.body.classList.toggle('classic', CLASSIC);
   return CLASSIC ? mount(el, sched, opts) : mountDashboard(el, sched, { ...opts, kinds: JOB_KIND, slots: 2 });
@@ -150,8 +189,13 @@ function startSimulated(): Running {
     },
     onPause: p => ((paused = p), (steps = 0)),
     onStep: () => steps++,
+    deadlock: deadlockOptions(
+      m => applyDeadlockMode(sched, m),
+      () => sched.breakDeadlock(),
+    ),
     about: ABOUT_REAL,
   });
+  const stopDeadlockBadge = watchDeadlock(sched);
   mountAgent(dash, {
     sched,
     labels: JOB_LABELS,
@@ -171,6 +215,7 @@ function startSimulated(): Running {
   return {
     stop() {
       stopped = true;
+      stopDeadlockBadge();
       dash?.destroy();
       dash = null;
       panel.replaceChildren();
@@ -391,9 +436,14 @@ async function tryMainThread(sim: Running, forceWebGL: boolean, onFault: OnFault
           heavy: { jobs: HEAVY_JOBS, onLoad: (job, times) => r.demo.setLoad(job as HeavyJob, times) },
           onPause: p => (r.paused = p),
           onStep: () => r.step(),
+          deadlock: deadlockOptions(
+            m => applyDeadlockMode(r.sched, m),
+            () => r.sched.breakDeadlock(),
+          ),
           about: ABOUT_REAL,
         })
       : null;
+  if (dash) watchDeadlock(r.sched);
   showDayTime(t => r.demo.setTimeOfDay(t as 'day'));
   if (dash)
     mountAgent(dash, {
@@ -519,9 +569,14 @@ async function tryWorker(sim: Running, forceWebGL: boolean, onFault: OnFault): P
           heavy: { jobs: HEAVY_JOBS, onLoad: (job, times) => mirror.load(job, times) },
           onPause: p => mirror.pause(p),
           onStep: () => mirror.step(),
+          deadlock: deadlockOptions(
+            mode => post({ type: 'deadlock', mode }),
+            () => post({ type: 'breakDeadlock' }),
+          ),
           about: ABOUT_REAL,
         })
       : null;
+  if (dash) watchDeadlock(mirror);
   showDayTime(t => post({ type: 'time', t }));
   let timeNow: string | null = typeof startTime === 'string' ? startTime : null;
   if (dash)

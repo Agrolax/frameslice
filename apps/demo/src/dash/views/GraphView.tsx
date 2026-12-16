@@ -27,6 +27,7 @@ const HEALTH_FILL: Record<Health, string> = {
   idle: '#e3dbf4',
   slow: '#fbd7c3',
   starving: '#f6b9ae',
+  locked: '#f19a8c',
   done: '#e7ece3',
 };
 
@@ -45,7 +46,7 @@ export function GraphView() {
   const store = useDash();
   const { sched, opts } = store;
   const graph = useMemo(
-    () => buildGraph(sched.getJobs(), sched.getTrace(), { labels: opts.labels, kinds: opts.kinds, slots: opts.slots }),
+    () => buildGraph(sched.getJobs(), sched.getTrace(), { labels: opts.labels, kinds: opts.kinds, slots: opts.slots, lockLabels: opts.deadlock?.locks }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [store.version],
   );
@@ -57,24 +58,7 @@ export function GraphView() {
         Who holds what, who waits
       </H>
       <div className="grid gap-4">
-        <div className="overflow-x-auto rounded-2xl border bg-[#fbfcf9] shadow-xs">
-          <svg
-            viewBox={`0 0 ${graph.width} ${graph.height}`}
-            className="block h-auto w-full min-w-[600px]"
-            role="img"
-            aria-label="Jobs as circles, resources as boxes. Solid arrows: a job holds the resource. Dashed arrows: a job is asking for it."
-          >
-            <defs>
-              {Object.entries(EDGE).map(([k, e]) => (
-                <marker key={k} id={`arrow-${k}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-                  <path d="M 0 1 L 9 5 L 0 9" fill="none" stroke={e.stroke} strokeWidth="1.6" strokeLinecap="round" />
-                </marker>
-              ))}
-            </defs>
-            <Edges graph={graph} />
-            {graph.nodes.map(n => (n.kind === 'resource' ? <Resource key={n.id} n={n} /> : <Job key={n.id} n={n} on={n.jobId === store.selectedJob} />))}
-          </svg>
-        </div>
+        <Sketch graph={graph} minWidth={600} />
         <aside className="grid gap-4 md:grid-cols-2">
           <Notation />
           {picked ? <Picked n={picked} /> : <p className="text-[13.5px] text-muted-foreground">Click a job to see why it is where it is.</p>}
@@ -83,6 +67,37 @@ export function GraphView() {
     </div>
   );
 }
+
+/** A graph drawn in the hand-sketched style. Jobs are clickable. */
+export function Sketch({ graph, minWidth, label }: { graph: Graph; minWidth: number; label?: string }) {
+  const store = useDash();
+  return (
+    <div className="overflow-x-auto rounded-2xl border bg-[#fbfcf9] shadow-xs">
+      <svg
+        viewBox={`0 0 ${graph.width} ${graph.height}`}
+        className="block h-auto w-full"
+        style={{ minWidth }}
+        role="img"
+        aria-label={label ?? 'Jobs as circles, resources as boxes. Solid arrows: a job holds the resource. Dashed arrows: a job is asking for it.'}
+      >
+        <defs>
+          {Object.entries(EDGE).map(([k, e]) => (
+            <marker key={k} id={`arrow-${k}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 9 5 L 0 9" fill="none" stroke={e.stroke} strokeWidth="1.6" strokeLinecap="round" />
+            </marker>
+          ))}
+          <marker id="arrow-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 1 L 9 5 L 0 9" fill="none" stroke={HOT} strokeWidth="1.8" strokeLinecap="round" />
+          </marker>
+        </defs>
+        <Edges graph={graph} />
+        {graph.nodes.map(n => (n.kind === 'resource' ? <Resource key={n.id} n={n} /> : <Job key={n.id} n={n} on={n.jobId === store.selectedJob} />))}
+      </svg>
+    </div>
+  );
+}
+
+const HOT = '#c8352b';
 
 function Edges({ graph }: { graph: Graph }) {
   const at = new Map(graph.nodes.map(n => [n.id, n]));
@@ -93,7 +108,8 @@ function Edges({ graph }: { graph: Graph }) {
         const b = at.get(e.to);
         if (!a || !b) return null;
         const p = trim(a, b);
-        const look = EDGE[e.kind];
+        const base = EDGE[e.kind];
+        const look = e.hot ? { ...base, stroke: HOT, width: base.width + 1 } : base;
         // A slight bend reads as hand drawn and keeps two edges between the same pair apart.
         const mx = (p.x1 + p.x2) / 2 + (p.y2 - p.y1) * 0.06;
         const my = (p.y1 + p.y2) / 2 - (p.x2 - p.x1) * 0.06;
@@ -115,7 +131,7 @@ function Edges({ graph }: { graph: Graph }) {
               strokeWidth={look.width}
               strokeDasharray={look.dash}
               strokeLinecap="round"
-              markerEnd={`url(#arrow-${e.kind})`}
+              markerEnd={`url(#arrow-${e.hot ? 'hot' : e.kind})`}
             />
             {e.label && (
               <text x={mx} y={my - 6} textAnchor="middle" className="font-hand" fontSize={17} fill={look.stroke} paintOrder="stroke" stroke="#fbfcf9" strokeWidth={4}>

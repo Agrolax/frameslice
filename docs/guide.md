@@ -74,6 +74,10 @@ uses the wall clock.
 | Context-switch overhead | `FrameRecord.overheadMs` | time the scheduler itself spent deciding |
 | Performance metrics | `packages/core/src/metrics.ts` | miss %, deferred %, fairness index, max wait, mean overhead |
 | Process termination | `scheduler.ts`, `terminate()` | moves a job to TERMINATED |
+| Mutual exclusion (locks) | `JobSpec.locks`, `scheduler.ts` `acquireLocks()` | a job needs every lock in its list to run; it takes one per frame and keeps it while it waits (hold and wait); all are given back when its batch finishes; a free lock goes to the job that waited longest |
+| Deadlock detection | `packages/core/src/locks.ts`, `findDeadlock()` | the wait-for graph: each waiting job points at the job holding its lock; a loop is a deadlock. Checked every frame, written to `FrameRecord.deadlock` |
+| Deadlock recovery | `locks.ts` `pickVictim()`, `scheduler.ts` `preempt()`, `breakDeadlock()` | takes every lock back from the job that loses least (lowest priority, fewest locks held); it sits out one frame and starts over. `deadlockRecovery: 'wait'` only reports it |
+| Deadlock prevention | `apps/demo/src/deadlock.ts` | the "same order" setting: one global lock order means no loop can form |
 
 ## 3. The demo scene: "hill road"
 
@@ -227,6 +231,23 @@ first, it no longer fits, and the scene shows the starvation (for terrain: the
 world stops growing ahead).
 
 ## 4. The dashboard
+
+The default panel is a React app in `apps/demo/src/dash/` (React 19, Tailwind
+v4, Radix, with shadcn/ui components copied into `apps/demo/src/components/ui`).
+It takes the same `SchedulerView` and `MountOptions` and returns the same
+`DashboardHandle` as the vanilla panel below, which stays available with
+`?classic`. Tabs: Control, Monitor (a task-manager table of every job),
+Timeline (the Gantt, one job's whole trace, the frame inspector), Graph (a
+resource-allocation graph of the newest frame), Deadlock, Ask (the AI helper)
+and About. `dash/model.ts` holds the pure data shaping, unit-tested in
+`tests/unit/dash-model.test.ts`.
+
+The deadlock demo (`apps/demo/src/deadlock.ts`) gives the minimap and glow jobs
+two shared locks. The locks are enforced by the scheduler for real and the two
+jobs really stop when stuck; that these two jobs need them is a setup for the
+demo (the renderer does not make them share a texture).
+
+The vanilla panel:
 
 `packages/dashboard/src/`:
 

@@ -3,6 +3,7 @@ import type { FrameRecord, Metrics, PCB, TransitionEvent } from '@frameslice/cor
 import type { BenchRow, LoopMode, Stats } from './live';
 import type { QualityName } from './scene/quality';
 import type { DriveInput } from './scene/vehicle';
+import type { DeadlockMode } from './deadlock';
 
 export type ToWorker =
   | {
@@ -29,7 +30,9 @@ export type ToWorker =
   | { type: 'pause'; on: boolean }
   | { type: 'step' }
   | { type: 'load'; job: string; times: number }
-  | { type: 'time'; t: number | string };
+  | { type: 'time'; t: number | string }
+  | { type: 'deadlock'; mode: DeadlockMode }
+  | { type: 'breakDeadlock' };
 
 /** A PCB without its handle (the handle holds GPU objects and cannot be copied). */
 export type PcbData = Omit<PCB, 'handle' | 'hasWork'> & { handle: null };

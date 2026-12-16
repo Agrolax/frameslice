@@ -47,6 +47,17 @@ export interface MountOptions {
     jobs: Readonly<Record<string, string>>;
     onLoad(job: string, times: number): void;
   };
+  /** The deadlock demo: two jobs made to share two locks. */
+  deadlock?: {
+    /** The two jobs that share the locks. */
+    jobs: readonly [string, string];
+    /** Lock id to plain name. */
+    locks: Readonly<Record<string, string>>;
+    /** off: no locks; same: both take them in one order; opposite: in opposite orders. */
+    onMode(order: 'off' | 'same' | 'opposite', recovery: 'preempt' | 'wait'): void;
+    /** Takes the locks back from one job in the cycle, now. */
+    onBreak(): void;
+  };
   /** A short note shown at the bottom, folded. */
   about?: { title: string; items: readonly string[] };
 }

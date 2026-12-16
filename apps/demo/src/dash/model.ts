@@ -2,7 +2,7 @@
  * Pure data shaping for the React dashboard: the Monitor table, one job's
  * trace, and the resource graph. No DOM and no React, so it runs in Node tests.
  */
-import type { DecisionOutcome, FrameRecord, JobId, PCB, State, TransitionEvent } from '@frameslice/core';
+import { findDeadlock, lockOwners, type DecisionOutcome, type FrameRecord, type JobId, type PCB, type State, type TransitionEvent } from '@frameslice/core';
 import { jobColor, tail } from '@frameslice/dashboard';
 
 /** A job that is ready, or had work, but has not run for this many frames reads as starving. */
@@ -15,7 +15,7 @@ export const SPARK_CELLS = 48;
 export type Kind = 'CPU' | 'GPU';
 
 /** One frame of one job, collapsed to what a person cares about. */
-export type Beat = 'ran' | 'held' | 'waited' | 'idle' | 'busy' | 'none';
+export type Beat = 'ran' | 'held' | 'waited' | 'locked' | 'idle' | 'busy' | 'none';
 
 /** How each scheduler outcome reads in the strips: held = had work but the budget or policy said no. */
 export function beatOf(o: DecisionOutcome | null | undefined): Beat {
@@ -28,6 +28,8 @@ export function beatOf(o: DecisionOutcome | null | undefined): Beat {
       return 'held';
     case 'waiting-deps':
       return 'waited';
+    case 'waiting-lock':
+      return 'locked';
     case 'no-work':
       return 'idle';
     case 'in-flight':
@@ -38,7 +40,7 @@ export function beatOf(o: DecisionOutcome | null | undefined): Beat {
   }
 }
 
-export type Health = 'running' | 'ok' | 'idle' | 'slow' | 'starving' | 'done';
+export type Health = 'running' | 'ok' | 'idle' | 'slow' | 'starving' | 'locked' | 'done';
 
 export interface MonitorRow {
   id: JobId;
@@ -144,6 +146,7 @@ function healthOf(j: PCB, held: number, list: readonly Beat[]): Health {
   if (j.state === 'SUBMITTED') return 'running';
   if (!j.mandatory && j.state === 'READY' && j.waitFrames >= STARVE_FRAMES) return 'starving';
   if (j.state === 'BLOCKED' && j.waitingFor === 'work') return 'idle';
+  if (j.state === 'BLOCKED' && j.waitingFor === 'lock') return 'locked';
   // Held back in more than a third of the frames where it wanted to run.
   const wanted = list.filter(b => b === 'ran' || b === 'held').length;
   if (wanted > 6 && held / wanted > 0.34) return 'slow';
@@ -185,7 +188,7 @@ export function sortRows(rows: readonly MonitorRow[], key: SortKey, desc: boolea
   });
 }
 
-const HEALTH_RANK: Record<Health, number> = { starving: 0, slow: 1, running: 2, ok: 3, idle: 4, done: 5 };
+const HEALTH_RANK: Record<Health, number> = { locked: 0, starving: 1, slow: 2, running: 3, ok: 4, idle: 5, done: 6 };
 
 // ---------------------------------------------------------------------------
 // One job's trace
@@ -277,6 +280,8 @@ export interface GraphEdge {
   to: string;
   kind: EdgeKind;
   label?: string;
+  /** Part of a deadlock cycle right now. */
+  hot?: boolean;
 }
 
 export interface Graph {
@@ -291,6 +296,8 @@ export interface GraphOptions {
   kinds?: Readonly<Record<string, Kind>>;
   /** Batches allowed on the GPU at once (the scheduler's maxInFlight). */
   slots?: number;
+  /** Lock id to plain name. */
+  lockLabels?: Readonly<Record<string, string>>;
 }
 
 export const GRAPH_W = 960;
@@ -359,10 +366,80 @@ export function buildGraph(jobs: readonly PCB[], trace: readonly FrameRecord[], 
       edges.push({ id: `${id}:dep:${dep}`, from: id, to: `j:${dep}`, kind: waiting ? 'waits-dep' : 'dep', label: 'reads' });
     }
   }
+  addLocks(jobs, nodes, edges, opts, at => {
+    // Locks sit between the centre column and the jobs that use them.
+    const near = at.map(id => nodes.find(n => n.id === `j:${id}`)).filter((n): n is GraphNode => !!n);
+    const x = (near.reduce((a, n) => a + n.x, 0) / Math.max(1, near.length) + cx) / 2;
+    const mid = near.reduce((a, n) => a + n.y, 0) / Math.max(1, near.length);
+    return (i, n) => ({ x, y: Math.min(GRAPH_H - 50, Math.max(50, mid + (i - (n - 1) / 2) * 110)) });
+  });
   const work = nodes.find(n => n.id === 'r:work')!;
   work.load = optional.length ? blockedWork / optional.length : 0;
   work.sub = blockedWork ? `${blockedWork} waiting for it` : 'nothing waiting';
   return { width: GRAPH_W, height: GRAPH_H, nodes, edges };
+}
+
+/** Lock boxes and their holds/asks arrows, red where they form a deadlock. */
+function addLocks(
+  jobs: readonly PCB[],
+  nodes: GraphNode[],
+  edges: GraphEdge[],
+  opts: GraphOptions,
+  place: (users: JobId[]) => (i: number, n: number) => { x: number; y: number },
+): void {
+  const users = jobs.filter(j => j.locks.length > 0 && j.state !== 'TERMINATED');
+  if (!users.length) return;
+  const locks = [...new Set(users.flatMap(j => j.locks))];
+  const owners = lockOwners(jobs);
+  const dl = findDeadlock(jobs);
+  const inCycle = new Set(dl?.cycle ?? []);
+  const pos = place(users.map(j => j.id));
+  locks.forEach((l, i) => {
+    const owner = owners.get(l);
+    const holder = owner === undefined ? null : jobs.find(j => j.id === owner);
+    const waiters = users.filter(j => j.wantsLock === l && j.state === 'BLOCKED').length;
+    nodes.push({
+      id: `l:${l}`,
+      kind: 'resource',
+      label: opts.lockLabels?.[l] ?? l,
+      sub: holder ? `held by ${opts.labels?.[holder.name] ?? holder.name}` + (waiters ? `, ${waiters} waiting` : '') : 'free',
+      ...pos(i, locks.length),
+      color: dl && dl.locks.includes(l) ? '#c8352b' : '#3e8ed0',
+      load: holder ? 1 : 0,
+    });
+  });
+  for (const j of users) {
+    for (const l of j.held) edges.push({ id: `l:${l}:j:${j.id}`, from: `l:${l}`, to: `j:${j.id}`, kind: 'holds', hot: inCycle.has(j.id) });
+    if (j.wantsLock && j.state === 'BLOCKED' && j.waitingFor === 'lock')
+      edges.push({ id: `j:${j.id}:l:${j.wantsLock}`, from: `j:${j.id}`, to: `l:${j.wantsLock}`, kind: 'wants', label: 'waits', hot: inCycle.has(j.id) });
+  }
+}
+
+export const LOCK_W = 640;
+export const LOCK_H = 400;
+
+/**
+ * Just the jobs that use locks and the locks, as a small square: the textbook
+ * picture of a two-job deadlock when the arrows go all the way round.
+ */
+export function buildLockGraph(jobs: readonly PCB[], trace: readonly FrameRecord[], opts: GraphOptions = {}): Graph {
+  const rows = buildMonitorRows(jobs, trace, { ...opts, window: MONITOR_WINDOW });
+  const byId = new Map(jobs.map(j => [j.id, j]));
+  const users = rows.filter(r => (byId.get(r.id)?.locks.length ?? 0) > 0 && r.state !== 'TERMINATED');
+  const nodes: GraphNode[] = [];
+  const edges: GraphEdge[] = [];
+  // Corners: job, lock, job, lock, going round, so a cycle reads as a loop.
+  const corners = [
+    { x: 150, y: 80 },
+    { x: LOCK_W - 150, y: 80 },
+    { x: LOCK_W - 150, y: LOCK_H - 80 },
+    { x: 150, y: LOCK_H - 80 },
+  ];
+  users.slice(0, 2).forEach((r, i) => nodes.push(jobNode(r, corners[i * 2]!.x, corners[i * 2]!.y)));
+  addLocks(jobs, nodes, edges, opts, () => (i, n) =>
+    n <= 2 ? corners[i * 2 + 1]! : { x: LOCK_W / 2, y: 60 + (i * (LOCK_H - 120)) / Math.max(1, n - 1) },
+  );
+  return { width: LOCK_W, height: LOCK_H, nodes, edges };
 }
 
 function jobNode(r: MonitorRow, x: number, y: number): GraphNode {
@@ -389,6 +466,8 @@ function subFor(r: MonitorRow): string {
       return `waiting ${r.waitNow} frames`;
     case 'idle':
       return 'nothing to do';
+    case 'locked':
+      return `stuck ${r.waitNow} frames`;
     case 'slow':
       return `held back ${r.held}×`;
     case 'done':

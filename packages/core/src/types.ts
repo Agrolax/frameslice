@@ -29,6 +29,12 @@ export interface JobSpec<H = unknown> {
    * it goes back to READY on the first frame this returns true again.
    * Ignored for mandatory jobs. Default: always has work. */
   hasWork?: () => boolean;
+  /** Named exclusive resources (locks) the job must hold to run, taken in
+   * this order, one per frame, and all given back when its batch finishes.
+   * A job keeps what it has taken while it waits for the next one (hold and
+   * wait), so two jobs that take the same locks in opposite orders can
+   * deadlock. The scheduler finds that cycle every frame. Default: none. */
+  locks?: string[];
 }
 
 /** Process control block. One per job, owned by the Scheduler. */
@@ -61,7 +67,13 @@ export interface PCB<H = unknown> {
   color?: string;
   /** Why a BLOCKED job waits: 'deps' (an input has never been produced) or
    * 'work' (JobSpec.hasWork returned false). null when not BLOCKED. */
-  waitingFor: 'deps' | 'work' | null;
+  waitingFor: 'deps' | 'work' | 'lock' | null;
+  /** Locks this job needs to run, in the order it takes them. */
+  locks: string[];
+  /** Locks it holds right now, in the order it took them. */
+  held: string[];
+  /** The lock it is waiting for, when BLOCKED on a lock. */
+  wantsLock: string | null;
   hasWork?: () => boolean;
   handle: H;
 }
@@ -114,6 +126,18 @@ export interface FrameRecord {
   timeMs?: number;
   /** Why each job did or did not run this frame, in the order the scheduler looked at them. */
   decisions?: Decision[];
+  /** Set when the wait-for graph had a cycle this frame. */
+  deadlock?: Deadlock;
+}
+
+/** A cycle of jobs, each waiting for a lock the next one holds. */
+export interface Deadlock {
+  /** Jobs in the cycle, in wait order: cycle[i] waits for cycle[i + 1]. */
+  cycle: JobId[];
+  /** locks[i] is the lock cycle[i] waits for (held by cycle[i + 1]). */
+  locks: string[];
+  /** The job the scheduler took locks back from to break it, if it did. */
+  broken?: JobId;
 }
 
 /**
@@ -125,6 +149,7 @@ export interface FrameRecord {
  *  - not-picked: ready, but the policy chose to pick nothing more.
  *  - no-work: nothing to do (waiting, like a process on I/O).
  *  - waiting-deps: a job it depends on has not finished.
+ *  - waiting-lock: it needs a lock another job holds.
  *  - in-flight: its last batch is still on the GPU.
  *  - deferred: the whole frame was skipped, two batches already in flight.
  */
@@ -135,6 +160,7 @@ export type DecisionOutcome =
   | 'not-picked'
   | 'no-work'
   | 'waiting-deps'
+  | 'waiting-lock'
   | 'in-flight'
   | 'deferred';
 

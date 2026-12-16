@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo } from 'react';
-import { Activity, Bot, ChartGantt, Info, Pause, Play, Radio, SlidersHorizontal, StepForward, Waypoints } from 'lucide-react';
+import { Activity, Bot, ChartGantt, Info, Lock, OctagonX, Pause, Play, Radio, SlidersHorizontal, StepForward, Waypoints } from 'lucide-react';
+import { findDeadlock } from '@frameslice/core';
 import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { fmtMs } from '@frameslice/dashboard';
@@ -11,6 +12,7 @@ import { ControlView } from './views/ControlView';
 import { MonitorView } from './views/MonitorView';
 import { TimelineView } from './views/TimelineView';
 import { GraphView } from './views/GraphView';
+import { DeadlockView } from './views/DeadlockView';
 import { HelperView, AboutView } from './views/MiscViews';
 
 const TABS: { id: Tab; label: string; icon: typeof Play; hint: string }[] = [
@@ -18,6 +20,7 @@ const TABS: { id: Tab; label: string; icon: typeof Play; hint: string }[] = [
   { id: 'monitor', label: 'Monitor', icon: Activity, hint: 'Every job, like a task manager' },
   { id: 'timeline', label: 'Timeline', icon: ChartGantt, hint: 'Frame by frame, and one job’s whole story' },
   { id: 'graph', label: 'Graph', icon: Waypoints, hint: 'Who holds what, and who is waiting' },
+  { id: 'deadlock', label: 'Deadlock', icon: Lock, hint: 'Two jobs, two locks, and what happens when they wait on each other' },
   { id: 'helper', label: 'Ask', icon: Bot, hint: 'Ask the AI helper' },
   { id: 'about', label: 'About', icon: Info, hint: 'What is real and what is simulated' },
 ];
@@ -40,6 +43,7 @@ function Shell() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [store.version],
   );
+  const stuck = findDeadlock(store.sched.getJobs()) !== null;
   return (
     <div className="fsx flex h-full min-h-0 bg-background text-foreground max-[760px]:flex-col-reverse">
       <nav
@@ -56,12 +60,15 @@ function Shell() {
                 aria-current={on ? 'page' : undefined}
                 onClick={() => store.set('tab', t.id)}
                 className={cn(
-                  'relative flex w-[64px] flex-col items-center gap-1 rounded-xl py-2 text-[11.5px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary',
+                  'relative flex w-[64px] flex-col items-center gap-1 rounded-xl py-2 text-[11.5px] max-[760px]:w-auto max-[760px]:min-w-0 max-[760px]:flex-1 max-[760px]:text-[10.5px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary',
                   on ? 'bg-primary text-primary-foreground' : 'hover:bg-white/10',
                 )}
               >
                 <Icon className="size-5" aria-hidden />
                 {t.label}
+                {t.id === 'deadlock' && stuck && (
+                  <span className="absolute top-1 right-2 size-2.5 animate-pulse rounded-full bg-starve ring-2 ring-rail" aria-label="Deadlocked now" />
+                )}
                 {t.id === 'monitor' && starving > 0 && (
                   <span className="absolute top-1 right-2 grid size-4 place-items-center rounded-full bg-starve text-[10px] font-semibold text-white">
                     {starving}
@@ -79,6 +86,7 @@ function Shell() {
           {store.tab === 'monitor' && <MonitorView />}
           {store.tab === 'timeline' && <TimelineView />}
           {store.tab === 'graph' && <GraphView />}
+          {store.tab === 'deadlock' && <DeadlockView />}
           {store.tab === 'helper' && <HelperView />}
           {store.tab === 'about' && <AboutView />}
         </main>
@@ -117,6 +125,15 @@ function TopBar() {
             </Button>
           </span>
         </Tip>
+        {findDeadlock(sched.getJobs()) && (
+          <button
+            type="button"
+            onClick={() => store.set('tab', 'deadlock')}
+            className="ml-1 inline-flex items-center gap-1 rounded-full bg-starve px-2 py-0.5 text-xs font-semibold text-white"
+          >
+            <OctagonX className="size-3" aria-hidden /> Deadlock
+          </button>
+        )}
         {paused ? (
           <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-held/15 px-2 py-0.5 text-xs font-medium text-held">
             <Pause className="size-3" aria-hidden /> Paused

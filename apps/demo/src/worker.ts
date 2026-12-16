@@ -10,6 +10,7 @@ import { SceneStartError, autoQuality, message, runBench, startScene, type Scene
 import type { FromWorker, PcbData, ToWorker } from './protocol';
 import { HEAVY_JOBS, type HeavyJob } from './scene/plan';
 import type { TimeName } from './scene/daycycle';
+import { applyDeadlockMode } from './deadlock';
 
 /** Rows of the trace sent with each snapshot: the timeline can show up to 480 frames. */
 const TRACE_SENT = 480;
@@ -82,6 +83,12 @@ function handle(r: SceneRun, m: ToWorker): void {
       break;
     case 'time':
       r.demo.setTimeOfDay(m.t as TimeName | number);
+      break;
+    case 'deadlock':
+      applyDeadlockMode(r.sched, m.mode);
+      break;
+    case 'breakDeadlock':
+      r.sched.breakDeadlock();
       break;
     case 'init':
       break;
