@@ -11,14 +11,29 @@ before showing the demo outside the course.
 
 Source: https://github.com/brunosimon/folio-2025 (license file: `license.md`, MIT).
 
-The current "hill road" scene is our own code. folio-2025 was read for ideas
-(cheap stylised grass, foliage that sways, a light-weight arcade car), and no
-models, textures, sounds or other assets were copied.
+The trees, bushes and flowers of the "hill road" scene are ported from
+folio-2025, and include material taken from it:
+
+- `apps/demo/src/scene/folio-data.ts` holds data extracted from his files:
+  the trunk meshes and vertex colours of his oak, birch and cherry trees
+  (`static/trees/*/*Visual.glb` with their palette texture), the positions and
+  sizes of the leaf balls inside each tree, and his foliage SDF texture
+  (`static/foliage/foliageSDF.png`). `tools/folio2ts.mjs` produces it from a
+  checkout of folio-2025.
+- `apps/demo/src/scene/foliage.ts` ports his code: `Foliage.js` (leaf ball
+  geometry, alpha, see-through), `Trees.js`, `Bushes.js` and `Flowers.js`
+  (colours, flower geometry), `Materials/MeshDefaultMaterial.js` (shading),
+  `Wind.js`, the perlin function from `Noises.js`, and the Alea random
+  generator from the `seedrandom` package he uses (MIT, David Bau; Alea by
+  Johannes Baagøe).
+
+Placement in the endless world, the pooling per chunk, the camera-facing
+leaf balls and the fog hookup are ours. The rest of the scene (terrain,
+road, grass, rocks, jeep handling) is our own code.
 
 The earlier "sunny island" scene (removed on 2026-12-15, still in the git
-history) adapted code from folio-2025 in `apps/demo/src/scene/grass.ts`,
-`trees.ts` and `wind.ts` (blade shaping and wind, leaf cards, the wind
-offset). Its MIT licence is kept here for those commits:
+history) also adapted code from folio-2025 in `grass.ts`, `trees.ts` and
+`wind.ts`.
 
 ```
 MIT License

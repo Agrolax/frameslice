@@ -86,7 +86,7 @@ the streaming that a real open-world game does. All files are in
 | Job | Kind | File | What one run does | When it is starved |
 | --- | --- | --- | --- | --- |
 | terrain | CPU, bursty | `chunks.ts`, `terrain.ts` | builds the nearest 64 m ground chunk that is missing (heights, normals, colours, one upload) | ground ahead appears a little later, inside the fog |
-| props | CPU, bursty | `props.ts` | scatters trees, bushes, rocks and flowers on up to two new chunks | new chunks are bare for a moment |
+| props | CPU, bursty | `props.ts`, `foliage.ts` | scatters trees, bushes, rocks and flowers on up to two new chunks | new chunks are bare for a moment |
 | grass | CPU, bursty | `grass.ts` | lays out the grass tiles that moved to the front of the 7 x 7 grid | bare ground at the front edge |
 | dust | CPU, bursty | `dust.ts` | moves the dust puffs behind the rear wheels | puffs hang in the air |
 | sky | GPU | `sky.ts` | paints the sky panorama (gradient, sun, clouds) | clouds stop drifting |
@@ -108,6 +108,17 @@ tiers: pixel ratio, MSAA, view distance, grass count, prop density, shadow map
 size, fog distance). Controls are in `apps/demo/src/controls.ts`: arrows or WASD
 to drive, Space to brake, P for autopilot, and on a phone hold the left or right
 half of the scene (both halves brake).
+
+The trees, bushes and flowers are Bruno Simon's from folio-2025 (MIT),
+ported in `foliage.ts`: his trunk models and leaf texture (extracted into
+`folio-data.ts` by `tools/folio2ts.mjs`), his 80-plane leaf balls, his wind,
+and his shading (warm light, a purple "core shadow" from the normal, drop
+shadows caught from the shadow map). Two things had to change for an endless
+world with a chase camera. His camera never turns, so he points each leaf
+ball at it once; ours turn to face the camera in the vertex shader. And his
+props are placed by hand; ours live in fixed pools of instance slots that a
+chunk borrows and gives back, so streaming never creates or frees GPU
+buffers for them.
 
 Everything a dropped chunk used is freed on the spot: its geometry, and also the
 renderer's per-object state (`mesh.dispatchEvent({ type: 'dispose' })`). Without

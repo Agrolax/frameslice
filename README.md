@@ -82,8 +82,8 @@ The repo is set up for Vercel (`vercel.json`): install `npm ci`, build
 
 ## Credits
 
-- [folio-2025](https://github.com/brunosimon/folio-2025) by Bruno Simon (MIT) was read
-  for ideas; the earlier island scene adapted some of its code. No models, textures or
-  other assets were copied. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- The trees, bushes, flowers, wind and leaf shading are ported from
+  [folio-2025](https://github.com/brunosimon/folio-2025) by Bruno Simon (MIT), including
+  his tree models and foliage texture. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - The jeep model comes from Md's own "Infinite Jeep World" project.
 - Built with [three.js](https://threejs.org) (MIT), Vite and Vitest.

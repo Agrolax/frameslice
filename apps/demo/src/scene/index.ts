@@ -208,10 +208,8 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
   // object group, which three only refreshes when the object itself changes, so
   // static meshes (the ground chunks) kept the camera position from their first frame.
   const camPos = uniform(new Vector3()).setGroup(renderGroup);
-  scene.fogNode = fog(
-    vec3(...linear(PALETTE.fog)),
-    smoothstep(quality.fog[0], quality.fog[1], distance(positionWorld, camPos)).pow(1.6),
-  );
+  const fogFactor = smoothstep(quality.fog[0], quality.fog[1], distance(positionWorld, camPos)).pow(1.6);
+  scene.fogNode = fog(vec3(...linear(PALETTE.fog)), fogFactor);
 
   const hemi = new HemisphereLight(PALETTE.hemiSky, PALETTE.hemiGround, 1.25);
   scene.add(hemi);
@@ -237,7 +235,18 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
   const propsGroup = new Group();
   scene.add(propsGroup);
   const maxChunks = Math.ceil(Math.PI * (quality.radius + 1.6) ** 2) + 6;
-  const props = new Props(world, propsGroup, { maxChunks, density: quality.density, shadows: quality.shadowMap > 0 });
+  const props = new Props(world, propsGroup, {
+    maxChunks,
+    density: quality.density,
+    shadows: quality.shadowMap > 0,
+    // Bruno's shading needs our sun direction, our fog and a ground colour for the bounce light.
+    shading: {
+      lightDir: vec3(...SUN_DIR),
+      fogFactor,
+      fogColor: vec3(...linear(PALETTE.fog)),
+      bounceColor: vec3(...linear(PALETTE.grassDark)),
+    },
+  });
   field.onDrop = c => props.release(c);
 
   const grass = new Grass(world, scene as unknown as Group, quality.grassPerTile);
@@ -276,6 +285,7 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
 
   // --- Frame state, advanced once per batch ---------------------------------
   let lastT = Number.NaN;
+  const _jeepScreen = new Vector3();
   const beforeBatch = (t: number) => {
     const dt = Number.isNaN(lastT) ? 0 : Math.min(0.1, Math.max(0, t - lastT));
     lastT = t;
@@ -287,6 +297,11 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
     sun.target.position.set(vehicle.x, vehicle.y, vehicle.z);
     sun.position.set(vehicle.x + SUN_DIR[0] * 150, vehicle.y + SUN_DIR[1] * 150, vehicle.z + SUN_DIR[2] * 150);
     sky.clock.value = t;
+    // Wind time, and where the jeep sits on screen for the see-through leaves.
+    _jeepScreen.set(vehicle.x, vehicle.y + 0.8, vehicle.z);
+    const jeepDist = camera.position.distanceTo(_jeepScreen);
+    _jeepScreen.project(camera);
+    props.foliage.update(dt, _jeepScreen.x * 0.5 + 0.5, 0.5 - _jeepScreen.y * 0.5, jeepDist);
     composite.mapStale.value = opts.staleness ? staleAmount(opts.staleness('minimap')) : 0;
   };
 
@@ -344,7 +359,9 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
         mapCam.position.set(vehicle.x, vehicle.y + 300, vehicle.z);
         mapCam.up.set(vehicle.forwardX, 0, vehicle.forwardZ);
         mapCam.lookAt(vehicle.x, vehicle.y, vehicle.z);
+        props.foliage.seeThrough.value = 0;
         for (let i = 0; i < repeats; i++) renderPass(r, scene, mapCam, mapRT, true, fogColor.getHex(), 1);
+        props.foliage.seeThrough.value = 1;
       },
       r => compileInto(r, scene, mapCam, mapRT),
     ),
