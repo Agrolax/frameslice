@@ -35,17 +35,19 @@ import {
   Vector2,
   Vector3,
   WebGPURenderer,
+  type Node,
 } from 'three/webgpu';
-import { distance, fog, positionWorld, renderGroup, smoothstep, uniform, vec3 } from 'three/tsl';
+import { attribute, distance, fog, positionWorld, renderGroup, smoothstep, uniform, vec3 } from 'three/tsl';
 import { ChunkField, CHUNK_SIZE } from './chunks';
 import { createBloom } from './bloom';
 import { createComposite } from './composite';
 import { Dust } from './dust';
-import { Grass } from './grass';
+import { Grass, grassFieldFade } from './grass';
 import { JeepModel } from './jeep';
 import { PALETTE, SUN_DIR, linear } from './palette';
 import { JOB_COLORS, JOB_COST_HINTS, JOB_PRIORITIES, type JobName } from './plan';
 import { Props } from './props';
+import { defaultMaterial, type ShadingContext } from './foliage';
 import { QUALITY, type Quality } from './quality';
 import { createSky } from './sky';
 import { World } from './terrain';
@@ -227,8 +229,24 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
   }
   scene.add(sun, sun.target);
 
+  // Bruno's shading needs our sun direction, our fog and a ground colour for the bounce light.
+  const shading: ShadingContext = {
+    lightDir: vec3(...SUN_DIR),
+    fogFactor,
+    fogColor: vec3(...linear(PALETTE.fog)),
+    bounceColor: vec3(...linear(PALETTE.grassDark)),
+  };
   const ground = new Group();
-  const terrainMat = new MeshLambertNodeMaterial({ vertexColors: true });
+  // Bruno's floor (folio-2025 Floor.js): his shading, with the ground under the grass in shade.
+  // Ours: only inside the grass field, so the hills beyond it read as lit grass.
+  const grassCenter = uniform(new Vector2()).setGroup(renderGroup);
+  const terrainMat = defaultMaterial(shading, {
+    colorNode: attribute('color', 'vec3') as unknown as Node<'vec3'>,
+    lightBounce: false,
+    shadowNode: attribute('grass', 'float').mul(
+      grassFieldFade(positionWorld.xz as unknown as Node<'vec2'>, grassCenter, quality.grassSize),
+    ) as unknown as Node<'float'>,
+  });
   scene.add(ground);
   const field = new ChunkField(world, ground, terrainMat, quality.radius, quality.segments);
 
@@ -239,17 +257,18 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
     maxChunks,
     density: quality.density,
     shadows: quality.shadowMap > 0,
-    // Bruno's shading needs our sun direction, our fog and a ground colour for the bounce light.
-    shading: {
-      lightDir: vec3(...SUN_DIR),
-      fogFactor,
-      fogColor: vec3(...linear(PALETTE.fog)),
-      bounceColor: vec3(...linear(PALETTE.grassDark)),
-    },
+    shading,
   });
   field.onDrop = c => props.release(c);
 
-  const grass = new Grass(world, scene as unknown as Group, quality.grassPerTile);
+  const grass = new Grass(world, scene as unknown as Group, {
+    size: quality.grassSize,
+    subdivisions: quality.grassSubdivisions,
+    shading,
+    wind: props.foliage.wind,
+    perlin: props.foliage.perlin,
+    center: grassCenter,
+  });
   const dust = new Dust(scene as unknown as Group);
   const jeep = new JeepModel(await jeepData);
   scene.add(jeep.root);
@@ -293,7 +312,9 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
     jeep.sync(vehicle);
     placeCamera(dt);
     field.focus(vehicle.x, vehicle.z);
-    grass.focusOn(vehicle.x, vehicle.z);
+    // The field sits a little ahead of the jeep, where the camera looks.
+    const ahead = grass.size * 0.18;
+    grass.focusOn(vehicle.x + vehicle.forwardX * ahead, vehicle.z + vehicle.forwardZ * ahead);
     sun.target.position.set(vehicle.x, vehicle.y, vehicle.z);
     sun.position.set(vehicle.x + SUN_DIR[0] * 150, vehicle.y + SUN_DIR[1] * 150, vehicle.z + SUN_DIR[2] * 150);
     sky.clock.value = t;

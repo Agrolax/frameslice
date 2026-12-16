@@ -1,231 +1,324 @@
 /**
- * Grass near the jeep: a 7 x 7 grid of 8 m tiles that follows it. Every tile
- * owns a fixed block of blade instances. When the jeep moves on, the tiles
- * that fell behind are reused for the ground ahead: the "grass" job lays out
- * their blades again (position on the height field, lean, colour from the
- * ground). A starved grass job leaves bare ground at the front edge for a
- * moment; the blades fade out with distance so the edge is soft.
+ * Bruno Simon's grass from folio-2025 (World/Grass.js, MIT, see
+ * THIRD_PARTY_NOTICES.md), on our hills.
+ *
+ * His, as written: one mesh of single-triangle blades on a jittered grid that
+ * wraps around a moving centre in the vertex shader, so the field follows the
+ * view without touching its vertex buffer; blade size from his formula
+ * (bigger when the field is bigger); height = random x his perlin texture x
+ * how much grass the ground has; each blade turned to face the camera; his
+ * wind bends the tip; his shading with the blade base fully in shadow and the
+ * tip lit, which is what gives the field its look.
+ *
+ * Ours: his ground is flat and its "terrain data" is a painted texture. Our
+ * ground is endless hills, so the "grass" job bakes a ground map around the
+ * view instead: 128 x 128 cells of 0.5 m holding height, grass amount and a
+ * key saying which 64 m square the cell was baked for. The map wraps like the
+ * blades do, so moving on only re-bakes the strip of cells that came into
+ * range. A blade whose cell is not baked yet (the job was starved) is hidden.
+ * Blades shrink away towards the edge of the field because our camera looks
+ * at the horizon, where his looks down.
  */
 import {
+  Box3,
   BufferAttribute,
   BufferGeometry,
-  DynamicDrawUsage,
-  InstancedBufferAttribute,
-  InstancedMesh,
-  Matrix4,
-  MeshLambertNodeMaterial,
-  Quaternion,
+  DataTexture,
+  DataUtils,
+  HalfFloatType,
+  LinearFilter,
+  Mesh,
+  RGBAFormat,
+  RepeatWrapping,
+  Sphere,
+  Vector2,
   Vector3,
   type Group,
   type Node,
+  type Texture,
+  type UniformNode,
 } from 'three/webgpu';
 import {
+  Fn,
+  abs,
+  atan,
+  attribute,
+  cameraPosition,
+  color,
   distance,
   float,
-  instanceIndex,
-  instancedBufferAttribute,
-  mix,
-  positionLocal,
+  floor,
+  mod,
   renderGroup,
-  sin,
+  rotateUV,
   smoothstep,
-  time,
+  step,
+  texture,
   uniform,
-  uv,
+  varying,
   vec2,
   vec3,
-  vec4,
+  vertexIndex,
 } from 'three/tsl';
-import { PALETTE, linear, mixRgb } from './palette';
+import { defaultMaterial, type ShadingContext, type Wind } from './foliage';
 import { hash2, type World } from './terrain';
 
-export const GRASS_TILE = 8;
-const GRID = 7;
+/** His Terrain.js grass colour, and the dirt end of his terrain gradient. */
+export const BRUNO_GRASS = '#b8b62e';
+export const BRUNO_DIRT = '#ffa94e';
 
-function bladeGeometry(): BufferGeometry {
-  // A tapered blade, 3 triangles, base at y = 0, height 1, width 0.12.
-  const w = 0.06;
-  const pos = [-w, 0, 0, w, 0, 0, -w * 0.7, 0.45, 0.02, w * 0.7, 0.45, 0.02, 0, 1, 0.08];
-  const uvs = [0, 0, 1, 0, 0, 0.45, 1, 0.45, 0.5, 1];
-  const g = new BufferGeometry();
-  g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
-  g.setAttribute('uv', new BufferAttribute(new Float32Array(uvs), 2));
-  g.setAttribute('normal', new BufferAttribute(new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]), 3));
-  // Both windings, so the back is a front face too: with side: DoubleSide the
-  // back would get its normal flipped downwards and turn dark.
-  g.setIndex([0, 1, 2, 2, 1, 3, 2, 3, 4, 2, 1, 0, 3, 1, 2, 4, 3, 2]);
-  return g;
+/** Ground map: MAP x MAP cells of CELL metres, wrapping every SPAN = 64 m. */
+export const GRASS_MAP = 128;
+export const GRASS_CELL = 0.5;
+const MAP = GRASS_MAP;
+const CELL = GRASS_CELL;
+const SPAN = MAP * CELL;
+/** Cells baked per unit of `layout(count)`. */
+const BATCH = 256;
+
+export interface GrassOptions {
+  /** Blades per side of the field (his `subdivisions`, 280). */
+  subdivisions: number;
+  /** Field width in metres (his `size`). At most SPAN - 4. */
+  size: number;
+  shading: ShadingContext;
+  wind: Wind;
+  perlin: Texture;
+  /** Field centre uniform, shared with the floor shading. Made here when not given. */
+  center?: UniformNode<'vec2', Vector2>;
 }
 
-interface Tile {
-  /** World tile coordinates this block currently holds. */
-  tx: number;
-  tz: number;
-  /** Needs laying out again. */
-  dirty: boolean;
+/**
+ * 1 inside the grass field, fading to 0 over its last few metres (ours). The
+ * blades shrink by it and the floor shades by it, so where the blades end the
+ * floor under them turns from his shade colour to lit grass.
+ */
+export function grassFieldFade(xz: Node<'vec2'>, center: Node<'vec2'>, size: number): Node<'float'> {
+  const fadeIn = size / 2 - 1;
+  const fadeOut = Math.max(size / 2 - 9, size * 0.3);
+  return smoothstep(fadeIn, fadeOut, distance(xz, center)) as unknown as Node<'float'>;
 }
 
-const ZERO = new Matrix4().makeScale(0, 0, 0);
-const _m = new Matrix4();
-const _q = new Quaternion();
-const _q2 = new Quaternion();
-const _p = new Vector3();
-const _s = new Vector3();
-const _y = new Vector3(0, 1, 0);
-const _x = new Vector3(1, 0, 0);
+/** Which 64 m square a cell belongs to, folded to 0..15 (stored with the cell). */
+export const grassKey = (cx: number, cz: number) => (Math.floor(cx / MAP) & 3) + 4 * (Math.floor(cz / MAP) & 3);
 
-const COL = {
-  light: linear(PALETTE.grassLight),
-  dark: linear(PALETTE.grassDark),
-  dry: linear(PALETTE.dryGrass),
-};
+const wrap = (i: number) => ((i % MAP) + MAP) % MAP;
 
 export class Grass {
-  readonly mesh: InstancedMesh;
-  private readonly tint: InstancedBufferAttribute;
-  /** Blade root (world x, z) per instance, for the wind phase and the distance fade. */
-  private readonly root: InstancedBufferAttribute;
-  private readonly tiles: Tile[] = [];
-  private readonly material: MeshLambertNodeMaterial;
-  /** Where the blades fade out, for the shader. renderGroup: refreshed every render (see index.ts). */
-  readonly focus = uniform(new Vector3()).setGroup(renderGroup);
-  private cx = Number.NaN;
-  private cz = Number.NaN;
+  readonly mesh: Mesh;
+  /** Field centre (x, z). Uniform in the render group: refreshed every render. */
+  readonly center: UniformNode<'vec2', Vector2>;
+  readonly size: number;
+  readonly blades: number;
+  private readonly map: DataTexture;
+  /** Half floats: R = whole metres of height, G = grass, B = rest of the height, A = key. */
+  readonly data: Uint16Array;
+  /** World cell each map texel holds, or NaN. */
+  private readonly heldX = new Float64Array(MAP * MAP).fill(Number.NaN);
+  private readonly heldZ = new Float64Array(MAP * MAP).fill(Number.NaN);
+  /** Cells waiting to be baked, as world cell coordinates. */
+  private queue: [number, number][] = [];
+  private wx0 = Number.NaN;
+  private wz0 = Number.NaN;
   private uploadPending = false;
+  private readonly half: number;
 
   constructor(
     private readonly world: World,
     group: Group,
-    private readonly perTile: number,
+    opts: GrassOptions,
   ) {
-    const n = GRID * GRID * perTile;
-    const geo = bladeGeometry();
-    this.tint = new InstancedBufferAttribute(new Float32Array(n * 3), 3);
-    this.tint.setUsage(DynamicDrawUsage);
-    this.root = new InstancedBufferAttribute(new Float32Array(n * 2), 2);
-    this.root.setUsage(DynamicDrawUsage);
-    const root = instancedBufferAttribute(this.root, 'vec2') as unknown as Node<'vec2'>;
-    const m = new MeshLambertNodeMaterial();
-    const t = instancedBufferAttribute(this.tint, 'vec3') as unknown as Node<'vec3'>;
-    const tip = uv().y;
-    m.colorNode = vec4(t.mul(mix(float(0.78), float(1.12), tip)), 1);
-    // Sway with the wind, more at the tip; shrink with distance from the jeep.
-    const sway = sin(time.mul(1.7).add(float(instanceIndex).mul(0.731)))
-      .mul(0.08)
-      .add(sin(time.mul(0.6).add(root.x.mul(0.05)).add(root.y.mul(0.04))).mul(0.12));
-    const bend = tip.mul(tip);
-    const swayed = positionLocal.add(vec3(sway.mul(bend), 0, sway.mul(bend).mul(0.5)));
-    // Fade by shrinking (no transparency): blades within 18 m full size, gone by 27 m.
-    const fade = smoothstep(27, 18, distance(root, vec2(this.focus.x, this.focus.z)));
-    m.positionNode = swayed.mul(vec3(1, fade, 1));
-    this.material = m;
-    this.mesh = new InstancedMesh(geo, m, n);
-    this.mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.center = opts.center ?? uniform(new Vector2()).setGroup(renderGroup);
+    const size = Math.min(opts.size, SPAN - 4);
+    this.size = size;
+    this.half = size / 2 + 1;
+
+    this.data = new Uint16Array(MAP * MAP * 4);
+    this.map = new DataTexture(this.data, MAP, MAP, RGBAFormat, HalfFloatType);
+    this.map.wrapS = RepeatWrapping;
+    this.map.wrapT = RepeatWrapping;
+    this.map.minFilter = LinearFilter;
+    this.map.magFilter = LinearFilter;
+    this.map.generateMipmaps = false;
+    // Key 255 matches nothing, so nothing shows before the first bake.
+    const none = DataUtils.toHalfFloat(255);
+    for (let i = 0; i < MAP * MAP; i++) this.data[i * 4 + 3] = none;
+    this.map.needsUpdate = true;
+
+    // --- his setGeometry: a jittered grid, three vertices per blade, all at the blade's centre.
+    const n = opts.subdivisions;
+    this.blades = n * n;
+    const frag = size / n;
+    const position = new Float32Array(n * n * 3 * 2);
+    const heightRandomness = new Float32Array(n * n * 3);
+    let k = 0;
+    for (let iX = 0; iX < n; iX++) {
+      const fx = (iX / n - 0.5) * size + frag * 0.5;
+      for (let iZ = 0; iZ < n; iZ++) {
+        const fz = (iZ / n - 0.5) * size + frag * 0.5;
+        // He uses Math.random(); a hash keeps the field the same on every load.
+        const px = fx + (hash2(iX, iZ, 11) - 0.5) * frag;
+        const pz = fz + (hash2(iX, iZ, 12) - 0.5) * frag;
+        position.set([px, pz, px, pz, px, pz], k * 6);
+        heightRandomness.set([hash2(iX, iZ, 13), hash2(iX, iZ, 14), hash2(iX, iZ, 15)], k * 3);
+        k++;
+      }
+    }
+    const geo = new BufferGeometry();
+    geo.setAttribute('position', new BufferAttribute(position, 2));
+    geo.setAttribute('heightRandomness', new BufferAttribute(heightRandomness, 1));
+    // The position attribute is 2D, so three cannot work out bounds itself. The field moves; it is never culled.
+    geo.boundingSphere = new Sphere(new Vector3(), 1e6);
+    geo.boundingBox = new Box3(new Vector3(-1e6, -1e6, -1e6), new Vector3(1e6, 1e6, 1e6));
+
+    // --- his setMaterial
+    const surfaceOverflow = Math.max(0, size * size - 2000) / 2000;
+    const bladeWidth = 0.1 * (1 + surfaceOverflow * 0.5);
+    const bladeHeight = 0.6 * (1 + surfaceOverflow * 0.5);
+    const bladeHeightRandomness = 0.6;
+    const sizeU = float(size);
+
+    const vertexLoopIndex = varying(vertexIndex.toFloat().mod(3));
+    const tipness = varying(step(vertexLoopIndex, 0.5));
+    const grassAmount = varying(float(0));
+
+    const mat = defaultMaterial(opts.shading, {
+      colorNode: color(BRUNO_GRASS) as unknown as Node<'vec3'>,
+      normalNode: vec3(0, 1, 0) as unknown as Node<'vec3'>,
+      lightBounce: false,
+      shadowNode: tipness.oneMinus().mul(grassAmount) as unknown as Node<'float'>,
+    });
+
+    const map = this.map;
+    const center = this.center;
+    mat.positionNode = Fn(() => {
+      // Wrap around the centre (his).
+      const p = attribute('position', 'vec2');
+      const halfSize = sizeU.mul(0.5);
+      const lx = mod(p.x.sub(center.x).add(halfSize), sizeU).sub(halfSize);
+      const lz = mod(p.y.sub(center.y).add(halfSize), sizeU).sub(halfSize);
+      const xz = vec2(lx, lz).add(center).toVar();
+
+      // Our ground map: height, grass amount, and whether the cell is baked for this square.
+      const ground = texture(map, xz.div(SPAN)).toVar();
+      const cell = floor(xz.div(CELL));
+      const stored = texture(map, cell.add(0.5).div(MAP)).a;
+      const want = mod(floor(cell.x.div(MAP)), 4).add(mod(floor(cell.y.div(MAP)), 4).mul(4));
+      const valid = step(abs(stored.sub(want)), 0.5);
+      const grass = ground.g.mul(valid).mul(grassFieldFade(xz, center, size)).toVar();
+      grassAmount.assign(grass);
+      const worldPosition = vec3(xz.x, ground.r.add(ground.b).sub(0.04), xz.y).toVar();
+
+      // Height (his).
+      const heightVariation = texture(opts.perlin, xz.mul(0.0321)).r.add(0.5);
+      const height = float(bladeHeight)
+        .mul(attribute('heightRandomness', 'float').mul(bladeHeightRandomness).add(1 - bladeHeightRandomness))
+        .mul(heightVariation)
+        .mul(grass)
+        .toVar();
+
+      // Shape (his): tip (0, 1), left (1, 0), right (-1, 0), picked by vertex index.
+      const shapeX = vertexLoopIndex.mul(float(5).sub(vertexLoopIndex.mul(3))).mul(0.5);
+      const shape = vec3(shapeX.mul(bladeWidth).mul(grass), tipness.mul(height), 0);
+      const vertexPosition = worldPosition.add(shape).toVar();
+
+      // Face the camera (his).
+      const angleToCamera = atan(worldPosition.z.sub(cameraPosition.z), worldPosition.x.sub(cameraPosition.x)).add(
+        -Math.PI * 0.5,
+      );
+      vertexPosition.xz.assign(rotateUV(vertexPosition.xz, angleToCamera, worldPosition.xz));
+
+      // Wind (his).
+      const wind = opts.wind.offset(worldPosition.xz).mul(tipness).mul(height).mul(2);
+      vertexPosition.x.addAssign(wind.x);
+      vertexPosition.z.addAssign(wind.y);
+
+      // Hide blades with too little grass (his threshold), by moving them under the hill.
+      vertexPosition.y.addAssign(step(grass.sub(0.4), 0.1).mul(-1000));
+      return vertexPosition;
+    })();
+
+    this.mesh = new Mesh(geo, mat);
     this.mesh.frustumCulled = false;
     this.mesh.receiveShadow = true;
+    this.mesh.matrixAutoUpdate = false;
+    // Main view only: the minimap is drawn from 300 m up.
     this.mesh.layers.set(1);
-    for (let i = 0; i < n; i++) this.mesh.setMatrixAt(i, ZERO);
-    for (let i = 0; i < GRID * GRID; i++) this.tiles.push({ tx: Number.NaN, tz: Number.NaN, dirty: false });
     group.add(this.mesh);
   }
 
-  /** Every frame: which world tiles should be around (x, z); marks blocks that must be laid out again. */
+  /** Every frame: move the field and queue the ground cells that came into range. */
   focusOn(x: number, z: number): void {
-    this.focus.value.set(x, 0, z);
-    const cx = Math.floor(x / GRASS_TILE);
-    const cz = Math.floor(z / GRASS_TILE);
-    if (cx === this.cx && cz === this.cz) return;
-    this.cx = cx;
-    this.cz = cz;
-    const half = (GRID - 1) / 2;
-    for (let j = -half; j <= half; j++) {
-      for (let i = -half; i <= half; i++) {
-        const tx = cx + i;
-        const tz = cz + j;
-        // Each world tile always maps to the same block, so tiles that stay in range keep their blades.
-        const b = (((tx % GRID) + GRID) % GRID) + (((tz % GRID) + GRID) % GRID) * GRID;
-        const tile = this.tiles[b]!;
-        if (tile.tx !== tx || tile.tz !== tz) {
-          tile.tx = tx;
-          tile.tz = tz;
-          tile.dirty = true;
+    this.center.value.set(x, z);
+    const x0 = Math.floor((x - this.half) / CELL);
+    const z0 = Math.floor((z - this.half) / CELL);
+    if (x0 === this.wx0 && z0 === this.wz0) return;
+    const w = Math.ceil((2 * this.half) / CELL) + 2;
+    const fresh = Number.isNaN(this.wx0) || Math.abs(x0 - this.wx0) >= w || Math.abs(z0 - this.wz0) >= w;
+    if (fresh) this.queue = [];
+    let added = false;
+    for (let j = z0; j < z0 + w; j++) {
+      // Only the strips that entered the window need a look.
+      const rowNew = fresh || j < this.wz0 || j >= this.wz0 + w;
+      for (let i = x0; i < x0 + w; i++) {
+        if (!rowNew && i >= this.wx0 && i < this.wx0 + w) continue;
+        const t = wrap(j) * MAP + wrap(i);
+        if (this.heldX[t] !== i || this.heldZ[t] !== j) {
+          this.queue.push([i, j]);
+          added = true;
         }
       }
     }
+    this.wx0 = x0;
+    this.wz0 = z0;
+    if (!added) return;
+    // Nearest first, and drop cells that left the window.
+    const cx = x / CELL;
+    const cz = z / CELL;
+    this.queue = this.queue.filter(([i, j]) => i >= x0 && i < x0 + w && j >= z0 && j < z0 + w);
+    this.queue.sort((a, b) => (a[0] - cx) ** 2 + (a[1] - cz) ** 2 - ((b[0] - cx) ** 2 + (b[1] - cz) ** 2));
   }
 
-  /** Tiles waiting to be laid out. */
+  /** Batches of ground cells waiting to be baked. */
   get pending(): number {
-    let n = 0;
-    for (const t of this.tiles) if (t.dirty) n++;
-    return n;
+    return Math.ceil(this.queue.length / BATCH);
   }
 
-  /** Lays out up to `count` dirty tiles, nearest first. The "grass" job. */
+  /** The "grass" job: bakes up to `count` batches of ground cells, nearest first. */
   layout(count: number): number {
-    const dirty = this.tiles
-      .map((t, b) => ({ t, b }))
-      .filter(e => e.t.dirty)
-      .sort((a, b) => (a.t.tx - this.cx) ** 2 + (a.t.tz - this.cz) ** 2 - ((b.t.tx - this.cx) ** 2 + (b.t.tz - this.cz) ** 2));
-    let done = 0;
-    for (const { t, b } of dirty) {
-      if (done >= count) break;
-      this.layTile(t, b);
-      t.dirty = false;
-      done++;
-    }
-    if (done > 0) this.uploadPending = true;
-    return done;
-  }
-
-  private layTile(t: Tile, block: number): void {
+    const take = this.queue.splice(0, count === Infinity ? this.queue.length : count * BATCH);
     const w = this.world;
-    const base = block * this.perTile;
-    const x0 = t.tx * GRASS_TILE;
-    const z0 = t.tz * GRASS_TILE;
-    for (let k = 0; k < this.perTile; k++) {
-      const h1 = hash2(t.tx * 4096 + k, t.tz, 11);
-      const h2 = hash2(t.tx, t.tz * 4096 + k, 23);
-      const h3 = hash2(k, t.tx ^ t.tz, 37);
-      const x = x0 + h1 * GRASS_TILE;
-      const z = z0 + h2 * GRASS_TILE;
-      const ny = w.normalY(x, z, 0.8);
-      const kind = w.ground(x, z, ny);
-      if (kind === 'dirt' || kind === 'rock') {
-        this.mesh.setMatrixAt(base + k, ZERO);
-        continue;
-      }
-      const y = w.height(x, z) - 0.05;
-      _p.set(x, y, z);
-      _q.setFromAxisAngle(_y, h3 * 6.283);
-      _q2.setFromAxisAngle(_x, (h1 - 0.5) * 0.5);
-      _q.multiply(_q2);
-      const hgt = (kind === 'dry' ? 0.42 : 0.3) + h2 * 0.3;
-      _s.set(1 + h3, hgt, 1);
-      this.mesh.setMatrixAt(base + k, _m.compose(_p, _q, _s));
-      const mt = w.mottle(x, z);
-      const c =
-        kind === 'dry'
-          ? mixRgb(COL.dry, COL.light, h3 * 0.4)
-          : mixRgb(COL.light, COL.dark, Math.min(1, Math.max(0, mt * 1.1 - 0.15 + (h3 - 0.5) * 0.3)));
-      this.tint.setXYZ(base + k, c[0], c[1], c[2]);
-      this.root.setXY(base + k, x, z);
+    const d = this.data;
+    for (const [i, j] of take) {
+      const t = wrap(j) * MAP + wrap(i);
+      if (this.heldX[t] === i && this.heldZ[t] === j) continue;
+      const x = (i + 0.5) * CELL;
+      const z = (j + 0.5) * CELL;
+      const kind = w.ground(x, z, w.normalY(x, z, 0.8));
+      const h = w.height(x, z);
+      const whole = Math.floor(h);
+      d[t * 4] = DataUtils.toHalfFloat(whole);
+      d[t * 4 + 1] = DataUtils.toHalfFloat(kind === 'grass' || kind === 'dry' ? 1 : 0);
+      d[t * 4 + 2] = DataUtils.toHalfFloat(h - whole);
+      d[t * 4 + 3] = DataUtils.toHalfFloat(grassKey(i, j));
+      this.heldX[t] = i;
+      this.heldZ[t] = j;
     }
+    if (take.length > 0) this.uploadPending = true;
+    return Math.ceil(take.length / BATCH);
   }
 
-  /** Uploads the instance buffers if any tile changed. */
+  /** Uploads the ground map if any cell changed. */
   flush(): void {
     if (!this.uploadPending) return;
-    this.mesh.instanceMatrix.needsUpdate = true;
-    this.tint.needsUpdate = true;
-    this.root.needsUpdate = true;
+    this.map.needsUpdate = true;
     this.uploadPending = false;
   }
 
   dispose(): void {
     this.mesh.removeFromParent();
     this.mesh.geometry.dispose();
-    this.mesh.dispose();
-    this.material.dispose();
+    (this.mesh.material as { dispose(): void }).dispose();
+    this.map.dispose();
   }
 }

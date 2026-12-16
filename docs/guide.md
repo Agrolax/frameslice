@@ -87,7 +87,7 @@ the streaming that a real open-world game does. All files are in
 | --- | --- | --- | --- | --- |
 | terrain | CPU, bursty | `chunks.ts`, `terrain.ts` | builds the nearest 64 m ground chunk that is missing (heights, normals, colours, one upload) | ground ahead appears a little later, inside the fog |
 | props | CPU, bursty | `props.ts`, `foliage.ts` | scatters trees, bushes, rocks and flowers on up to two new chunks | new chunks are bare for a moment |
-| grass | CPU, bursty | `grass.ts` | lays out the grass tiles that moved to the front of the 7 x 7 grid | bare ground at the front edge |
+| grass | CPU, bursty | `grass.ts` | bakes the ground map (height and grass amount, 0.5 m cells) for the strip of ground that came into the grass field | no blades on the cells not baked yet, at the front edge |
 | dust | CPU, bursty | `dust.ts` | moves the dust puffs behind the rear wheels | puffs hang in the air |
 | sky | GPU | `sky.ts` | paints the sky panorama (gradient, sun, clouds) | clouds stop drifting |
 | minimap | GPU | `index.ts` | renders the top-down map | the map greys out and lags |
@@ -119,6 +119,18 @@ ball at it once; ours turn to face the camera in the vertex shader. And his
 props are placed by hand; ours live in fixed pools of instance slots that a
 chunk borrows and gives back, so streaming never creates or frees GPU
 buffers for them.
+
+The grass is his too (`grass.ts`, from his `Grass.js`): one mesh of small
+triangles, about 78,000 on high, that wraps around a centre a few metres
+ahead of the jeep in the vertex shader, so the field moves with the jeep
+without touching its vertex buffer. Each blade faces the camera, bends in his
+wind, and is in shade at the base and lit at the tip. His ground is flat with
+a painted map of where grass grows; ours is endless hills, so the "grass" job
+bakes a 64 m map around the jeep (height and grass amount per 0.5 m cell) and
+only re-bakes the strip that comes into range. The floor uses his colours
+(olive grass, orange dirt) and his floor shading: dark under the blades,
+fading to lit grass where the field ends, so the far hills match the blade
+tips.
 
 Everything a dropped chunk used is freed on the spot: its geometry, and also the
 renderer's per-object state (`mesh.dispatchEvent({ type: 'dispose' })`). Without

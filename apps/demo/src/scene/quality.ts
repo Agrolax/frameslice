@@ -17,7 +17,9 @@ export interface Quality {
   /** Grid squares per chunk side. */
   segments: number;
   /** Grass blades per 8 m tile. */
-  grassPerTile: number;
+  /** Bruno's grass field: width in metres and blades per side. */
+  grassSize: number;
+  grassSubdivisions: number;
   /** Multiplier on trees, bushes, rocks and flowers. */
   density: number;
   /** Sun shadow map size, 0 = no shadow map. */
@@ -27,9 +29,9 @@ export interface Quality {
 }
 
 export const QUALITY: Record<QualityName, Quality> = {
-  low: { name: 'low', pixelRatio: 0.75, msaa: 0, radius: 3, segments: 18, grassPerTile: 300, density: 0.6, shadowMap: 0, fog: [45, 175] },
-  medium: { name: 'medium', pixelRatio: 1, msaa: 0, radius: 4, segments: 24, grassPerTile: 650, density: 0.85, shadowMap: 1024, fog: [55, 235] },
-  high: { name: 'high', pixelRatio: 1, msaa: 4, radius: 5, segments: 28, grassPerTile: 1000, density: 1, shadowMap: 2048, fog: [65, 300] },
+  low: { name: 'low', pixelRatio: 0.75, msaa: 0, radius: 3, segments: 18, grassSize: 44, grassSubdivisions: 150, density: 0.6, shadowMap: 0, fog: [45, 175] },
+  medium: { name: 'medium', pixelRatio: 1, msaa: 0, radius: 4, segments: 24, grassSize: 52, grassSubdivisions: 220, density: 0.85, shadowMap: 1024, fog: [55, 235] },
+  high: { name: 'high', pixelRatio: 1, msaa: 4, radius: 5, segments: 28, grassSize: 60, grassSubdivisions: 280, density: 1, shadowMap: 2048, fog: [65, 300] },
 };
 
 export const QUALITY_ORDER: readonly QualityName[] = ['low', 'medium', 'high'];

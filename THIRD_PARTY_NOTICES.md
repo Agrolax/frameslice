@@ -26,10 +26,18 @@ folio-2025, and include material taken from it:
   `Wind.js`, the perlin function from `Noises.js`, and the Alea random
   generator from the `seedrandom` package he uses (MIT, David Bau; Alea by
   Johannes Baagøe).
+- `apps/demo/src/scene/grass.ts` ports his `World/Grass.js`: the field of
+  single-triangle blades wrapped around a moving centre, the blade size
+  formula, the perlin height variation, the camera-facing turn, the wind on
+  the tip and the shade at the blade base.
+- `apps/demo/src/scene/chunks.ts` and the terrain material in
+  `apps/demo/src/scene/index.ts` use his floor (`World/Floor.js`) and the grass
+  and dirt colours from `World/Terrain.js`.
 
 Placement in the endless world, the pooling per chunk, the camera-facing
-leaf balls and the fog hookup are ours. The rest of the scene (terrain,
-road, grass, rocks, jeep handling) is our own code.
+leaf balls, the fog hookup, the ground map that the grass reads on our hills
+and the fade at the edge of the grass field are ours. The rest of the scene
+(terrain shape, road, rocks, jeep handling) is our own code.
 
 The earlier "sunny island" scene (removed on 2026-12-15, still in the git
 history) also adapted code from folio-2025 in `grass.ts`, `trees.ts` and

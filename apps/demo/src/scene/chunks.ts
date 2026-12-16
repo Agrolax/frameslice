@@ -20,12 +20,10 @@ export interface Chunk {
   propsPlaced: boolean;
 }
 
+// Bruno Simon's floor colours (folio-2025 Terrain.js, MIT): his grass, and the dry end of his dirt gradient.
 const C = {
-  grassLight: linear(PALETTE.grassLight),
-  grassDark: linear(PALETTE.grassDark),
-  dry: linear(PALETTE.dryGrass),
-  dirt: linear(PALETTE.dirt),
-  dirtDark: linear(PALETTE.dirtDark),
+  grass: linear(0xb8b62e),
+  dirt: linear(0xffa94e),
   rock: linear(PALETTE.rock),
   rockDark: linear(PALETTE.rockDark),
 };
@@ -47,6 +45,8 @@ export function buildChunkGeometry(world: World, cx: number, cz: number, segment
   const pos = new Float32Array(n * n * 3);
   const nor = new Float32Array(n * n * 3);
   const col = new Float32Array(n * n * 3);
+  // How much grass grows here, 0..1 (his terrain data's green channel): the floor under the blades is in shade.
+  const grs = new Float32Array(n * n);
   for (let j = 0; j < n; j++) {
     for (let i = 0; i < n; i++) {
       const k = j * n + i;
@@ -65,10 +65,10 @@ export function buildChunkGeometry(world: World, cx: number, cz: number, segment
       const kind = world.ground(x, z, 1 / len);
       const mt = world.mottle(x, z);
       let c: [number, number, number];
-      if (kind === 'dirt') c = mixRgb(C.dirt, C.dirtDark, Math.min(1, Math.max(0, mt - 0.2)) * 0.6);
+      if (kind === 'dirt') c = C.dirt;
       else if (kind === 'rock') c = mixRgb(C.rock, C.rockDark, mt);
-      else if (kind === 'dry') c = mixRgb(C.dry, C.grassLight, Math.max(0, 0.6 - mt) * 0.8);
-      else c = mixRgb(C.grassLight, C.grassDark, Math.min(1, Math.max(0, mt * 1.1 - 0.15)));
+      else c = C.grass;
+      grs[k] = kind === 'grass' || kind === 'dry' ? 1 : 0;
       col[k * 3] = c[0];
       col[k * 3 + 1] = c[1];
       col[k * 3 + 2] = c[2];
@@ -95,6 +95,7 @@ export function buildChunkGeometry(world: World, cx: number, cz: number, segment
   g.setAttribute('position', new BufferAttribute(pos, 3));
   g.setAttribute('normal', new BufferAttribute(nor, 3));
   g.setAttribute('color', new BufferAttribute(col, 3));
+  g.setAttribute('grass', new BufferAttribute(grs, 1));
   g.setIndex(new BufferAttribute(idx, 1));
   g.computeBoundingSphere();
   return g;

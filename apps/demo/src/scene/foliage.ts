@@ -173,7 +173,7 @@ export function perlinValue(u: number, v: number): number {
   return (value - 0.1) / 0.8;
 }
 
-function perlinTexture(size = 128): DataTexture {
+export function perlinTexture(size = 128): DataTexture {
   const data = new Uint16Array(size * size);
   for (let j = 0; j < size; j++) {
     for (let i = 0; i < size; i++) data[j * size + i] = DataUtils.toHalfFloat(perlinValue((i + 0.5) / size, (j + 0.5) / size));
@@ -237,8 +237,12 @@ export interface ShadingContext {
   bounceColor: Node<'vec3'>;
 }
 
-interface DefaultMaterialParams {
+export interface DefaultMaterialParams {
   colorNode: Node<'vec3'>;
+  /** Extra shadow, 0..1 (his `shadowNode`: grass darkens the floor and blade bases). */
+  shadowNode?: Node<'float'>;
+  /** His hasLightBounce, on by default. */
+  lightBounce?: boolean;
   normalNode?: Node<'vec3'>;
   alphaNode?: Node<'float'>;
   /** World height of the ground under this instance, for the light bounce. */
@@ -251,7 +255,7 @@ interface DefaultMaterialParams {
  * shadow map: the receivedShadowNode catches the shadow value and the output
  * node does all the colouring.
  */
-function defaultMaterial(ctx: ShadingContext, p: DefaultMaterialParams): MeshLambertNodeMaterial {
+export function defaultMaterial(ctx: ShadingContext, p: DefaultMaterialParams): MeshLambertNodeMaterial {
   const m = new MeshLambertNodeMaterial();
   m.side = p.side ?? FrontSide;
   m.shadowSide = FrontSide;
@@ -277,16 +281,18 @@ function defaultMaterial(ctx: ShadingContext, p: DefaultMaterialParams): MeshLam
       });
     }
     // Light bounce from the ground.
-    const facingDown = n.dot(vec3(0, -1, 0)).smoothstep(LIGHT.bounceEdgeLow, LIGHT.bounceEdgeHigh);
-    const above = max(0, positionWorld.y.sub(p.groundY ?? float(0)));
-    const near = float(LIGHT.bounceDistance).sub(above).div(LIGHT.bounceDistance).max(0).pow(2);
-    out.assign(mix(out, ctx.bounceColor, facingDown.mul(near).mul(LIGHT.bounceMultiplier)));
+    if (p.lightBounce !== false) {
+      const facingDown = n.dot(vec3(0, -1, 0)).smoothstep(LIGHT.bounceEdgeLow, LIGHT.bounceEdgeHigh);
+      const above = max(0, positionWorld.y.sub(p.groundY ?? float(0)));
+      const near = float(LIGHT.bounceDistance).sub(above).div(LIGHT.bounceDistance).max(0).pow(2);
+      out.assign(mix(out, ctx.bounceColor, facingDown.mul(near).mul(LIGHT.bounceMultiplier)));
+    }
     // Light.
     out.mulAssign(lightColor.mul(LIGHT.intensity));
     // Core shadow and drop shadow, mixed towards the shadow colour.
     const core = n.dot(ctx.lightDir).smoothstep(LIGHT.coreShadowEdgeHigh, LIGHT.coreShadowEdgeLow);
     const drop = caught.oneMinus();
-    out.assign(mix(out, base.mul(shadowColor), max(core, drop).clamp(0, 1)));
+    out.assign(mix(out, base.mul(shadowColor), max(core, drop, p.shadowNode ?? float(0)).clamp(0, 1)));
     // Fog (ours).
     out.assign(mix(out, ctx.fogColor, ctx.fogFactor));
     alpha.lessThan(0.1).discard();
@@ -498,7 +504,7 @@ export class FolioFoliage {
   readonly trunks: Record<TreeKind, InstancePool>;
   readonly flowers: InstancePool;
 
-  private readonly perlin = perlinTexture();
+  readonly perlin = perlinTexture();
   private readonly sdf = foliageTexture();
   private readonly ballGeometry = foliageGeometry();
   private readonly materials: MeshLambertNodeMaterial[] = [];
