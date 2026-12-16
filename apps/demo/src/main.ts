@@ -126,7 +126,10 @@ function startSimulated(): Running {
     labels: JOB_LABELS,
     effects: JOB_EFFECTS,
     heavy: {
-      jobs: HEAVY_JOBS,
+      // No GPU here: each job is a timer, so heavier only means a bigger made-up cost.
+      jobs: Object.fromEntries(
+        Object.keys(HEAVY_JOBS).map(k => [k, 'gives this simulated job a made-up cost N times bigger (no real work runs without a GPU)']),
+      ),
       onLoad: (name, times) => {
         const job = jobs.find(j => j.name === name);
         if (job) job.handle.meanMs = JOB_COST_HINTS[name as HeavyJob] * times;

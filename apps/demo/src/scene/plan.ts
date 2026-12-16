@@ -90,11 +90,11 @@ export const JOB_EFFECTS: Readonly<Record<JobName, string>> = {
 
 /** Jobs the page can make heavy on purpose, and what N times heavier means for each. */
 export const HEAVY_JOBS = {
-  terrain: 'builds every new ground chunk again N times (the real chunk-building code; the copies are thrown away)',
-  grass: 'measures the ground under every grass cell N times (the real code; the copies are thrown away)',
+  terrain: 'builds every new ground chunk N times over (the real chunk-building code; the extra copies are thrown away)',
+  grass: 'measures the ground under every grass cell N times over (the real code; the extra results are thrown away)',
   dust: 'moves the dust and fireflies in N smaller steps (the real simulation, just finer)',
-  sky: 'repaints the sky panorama N times',
-  minimap: 'draws the top-down map N times',
-  bloom: 'runs the glow passes N times',
+  sky: 'repaints the sky panorama N times over',
+  minimap: 'draws the top-down map N times over',
+  bloom: 'runs the glow passes N times over',
 } as const;
 export type HeavyJob = keyof typeof HEAVY_JOBS;
