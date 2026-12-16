@@ -15,6 +15,8 @@ export interface ProviderStatus {
   ready: boolean;
   model: string;
   fallbacks?: string[];
+  /** Models the server lets the page pick from, main one first. */
+  choices?: string[];
   keyVar: string;
 }
 
@@ -30,9 +32,13 @@ export interface SessionEvents {
 export class AgentSession {
   history: AgentMessage[] = [];
   provider: ProviderName = 'gemini';
-  /** The model that answered last; sent back so a conversation stays on one model. */
+  /** The model the person picked; null means the server's main one. */
+  picked: string | null = null;
+  /** The model that wrote the last turn. */
   model: string | null = null;
-  /** Called when a different model starts answering (the main one was busy). */
+  /** Models that wrote turns for the current question, in order. */
+  answeredBy: string[] = [];
+  /** Called when a different model starts answering (a pick, or a backup when the pick was busy). */
   onModel?: (model: string) => void;
 
   constructor(
@@ -56,13 +62,20 @@ export class AgentSession {
     if (p !== this.provider) {
       this.history = []; // each company's ids and signatures only make sense to itself
       this.model = null;
+      this.picked = null;
     }
     this.provider = p;
+  }
+
+  /** Picks a model of the current provider. The chat carries on; the server handles the switch. */
+  pick(model: string | null): void {
+    this.picked = model;
   }
 
   reset(): void {
     this.history = [];
     this.model = null;
+    this.answeredBy = [];
   }
 
   private trimmed(): AgentMessage[] {
@@ -79,6 +92,7 @@ export class AgentSession {
   /** Asks one question; resolves with the model's answer in words. Throws with a readable message. */
   async ask(question: string, ev: SessionEvents = {}): Promise<string> {
     const start = this.history.length;
+    this.answeredBy = [];
     try {
       return await this.run(question, ev);
     } catch (err) {
@@ -92,7 +106,7 @@ export class AgentSession {
     this.history.push({ role: 'user', text: question });
     for (let round = 0; round < MAX_ROUNDS; round++) {
       const turn = await this.call();
-      this.history.push({ role: 'assistant', ...turn });
+      this.history.push({ role: 'assistant', ...turn, ...(this.model ? { model: this.model } : {}) });
       if (!turn.calls?.length) return turn.text ?? '(The helper had nothing to say.)';
       if (turn.text) ev.onThought?.(turn.text);
       for (const c of turn.calls) {
@@ -111,7 +125,7 @@ export class AgentSession {
     // Out of rounds: ask once more for words only.
     this.history.push({ role: 'user', text: 'Please answer now with what you have found, without calling more functions.' });
     const last = await this.call();
-    this.history.push({ role: 'assistant', ...(last.text ? { text: last.text } : {}) });
+    this.history.push({ role: 'assistant', ...(last.text ? { text: last.text } : {}), ...(this.model ? { model: this.model } : {}) });
     return last.text ?? '(The helper ran out of steps before answering.)';
   }
 
@@ -124,7 +138,7 @@ export class AgentSession {
         body: JSON.stringify({
           provider: this.provider,
           messages: this.trimmed(),
-          ...(this.model ? { model: this.model } : {}),
+          ...(this.picked ? { model: this.picked } : {}),
         }),
       });
     } catch {
@@ -137,9 +151,10 @@ export class AgentSession {
       /* not JSON */
     }
     if (!res.ok || !body.turn) throw new Error(body.error ?? `The helper failed (${res.status}).`);
-    if (body.model && body.model !== this.model) {
+    if (body.model) {
+      if (body.model !== this.model) this.onModel?.(body.model);
       this.model = body.model;
-      this.onModel?.(body.model);
+      if (this.answeredBy.at(-1) !== body.model) this.answeredBy.push(body.model);
     }
     return body.turn;
   }

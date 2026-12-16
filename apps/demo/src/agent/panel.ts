@@ -16,10 +16,50 @@ const QUICK = [
 
 const NAMES: Record<ProviderName, string> = { gemini: 'Gemini', grok: 'Grok' };
 
+/** Short words under each model's name, for the models the page knows. */
+const HINTS: Record<string, string> = {
+  'gemini-3.5-flash-lite': 'fastest',
+  'gemini-3.8-flash': 'newest',
+  'gemini-3.6-flash': 'backup',
+};
+
+/** "gemini-3.5-flash-lite" -> "3.5 Flash-Lite", "grok-4.7" -> "Grok 4.7". */
+export function modelName(id: string): string {
+  const words = id.replace(/^gemini-/, '').split('-');
+  const cap = (w: string) => (/^\d/.test(w) ? w : w[0]!.toUpperCase() + w.slice(1));
+  const out: string[] = [];
+  for (const w of words) {
+    if (w === 'lite' && out.length) out[out.length - 1] += '-Lite';
+    else out.push(cap(w));
+  }
+  return out.join(' ');
+}
+
+/** One line under an answer: which model wrote it, and whether a backup stepped in. */
+export function answeredLine(picked: string, by: readonly string[]): string {
+  const last = by.at(-1);
+  if (!last) return '';
+  if (by.every(m => m === picked)) return `Answered by ${modelName(last)}`;
+  if (!by.includes(picked)) return `Answered by ${modelName(last)}: ${modelName(picked)} was busy, so a backup stepped in`;
+  return `Answered by ${by.map(modelName).join(', then ')}: ${modelName(picked)} was busy for part of it`;
+}
+
 const CSS = `
 .fs-dash .fs-agent { display: grid; gap: 10px; }
 .fs-dash .fs-agent-head { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; justify-content: space-between; }
-.fs-dash .fs-agent-head select { font: inherit; font-size: 13px; padding: 3px 6px; border-radius: 8px; border: 1px solid var(--fs-line); background: #fffaf1; }
+.fs-dash .fs-agent-models { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px; border-radius: 14px; background: #fff4dc; border: 1px solid #f1dfb8; }
+.fs-dash .fs-agent-models[hidden] { display: none; }
+.fs-dash .fs-agent-models button { flex: 1 1 0; min-width: 96px; display: grid; gap: 1px; justify-items: center; font: inherit; padding: 6px 10px; border-radius: 10px; border: 1px solid transparent; background: transparent; color: var(--fs-ink-2); cursor: pointer; transition: background .15s, border-color .15s, box-shadow .15s; }
+.fs-dash .fs-agent-models button b { font-size: 13.5px; font-weight: 600; }
+.fs-dash .fs-agent-models button small { font-size: 11.5px; color: var(--fs-ink-3); }
+.fs-dash .fs-agent-models button:hover:not(:disabled) { background: #fffaf1; }
+.fs-dash .fs-agent-models button[aria-checked="true"] { background: #fff; border-color: var(--fs-accent); color: var(--fs-ink); box-shadow: 0 1px 2px rgba(150, 90, 20, .08); }
+.fs-dash .fs-agent-models button[aria-checked="true"] small { color: var(--fs-accent); }
+.fs-dash .fs-agent-models button:disabled { opacity: .55; cursor: default; }
+.fs-dash .fs-agent-models button:focus-visible { outline: 2px solid var(--fs-accent); outline-offset: 1px; }
+.fs-dash .fs-agent-by { font-size: 12px; color: var(--fs-ink-3); padding-left: 4px; margin-top: -4px; }
+.fs-dash .fs-agent-by[data-backup] { color: #a8620b; }
+.fs-dash .fs-agent-switch { justify-self: center; font-size: 12px; color: var(--fs-ink-3); background: #fffaf1; border: 1px solid var(--fs-line); border-radius: 999px; padding: 2px 10px; }
 .fs-dash .fs-agent-off { font-size: 14px; line-height: 1.5; color: var(--fs-ink-2); background: #fff4dc; border: 1px solid #f1d9a6; border-radius: 10px; padding: 10px 12px; }
 .fs-dash .fs-agent-off code { font-size: 13px; background: #fffaf1; padding: 1px 4px; border-radius: 4px; }
 .fs-dash .fs-agent-quick { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -149,16 +189,12 @@ export function mountAgent(dash: DashboardHandle, host: Omit<AgentHost, 'control
   const card = el('section', 'fs-card fs-agent');
   const head = el('div', 'fs-agent-head');
   head.append(el('h3', 'fs-h', 'Ask the helper'));
-  const pick = el('select');
-  pick.setAttribute('aria-label', 'AI service');
-  pick.hidden = true;
   const aside = el('span', 'fs-h-aside', 'Checking which AI service is set up…');
-  const headRight = el('div');
-  headRight.style.display = 'flex';
-  headRight.style.gap = '8px';
-  headRight.style.alignItems = 'center';
-  headRight.append(aside, pick);
-  head.append(headRight);
+  head.append(aside);
+  const models = el('div', 'fs-agent-models');
+  models.setAttribute('role', 'radiogroup');
+  models.setAttribute('aria-label', 'Model that answers');
+  models.hidden = true;
 
   const off = el('div', 'fs-agent-off');
   off.hidden = true;
@@ -181,7 +217,7 @@ export function mountAgent(dash: DashboardHandle, host: Omit<AgentHost, 'control
     'fs-agent-foot',
     'It can pause, step, switch policy and make jobs heavy on this page, and it tells you each thing it did. It sees numbers from the scheduler, not the picture.',
   );
-  card.append(head, off, quick, log, form, foot);
+  card.append(head, models, off, quick, log, form, foot);
   slot.append(card);
 
   let busy = false;
@@ -193,7 +229,7 @@ export function mountAgent(dash: DashboardHandle, host: Omit<AgentHost, 'control
     input.disabled = !ready;
     newBtn.disabled = b;
     for (const q of quick.querySelectorAll('button')) q.disabled = b || !ready;
-    pick.disabled = b;
+    for (const m of models.querySelectorAll('button')) m.disabled = b;
   };
   for (const q of QUICK) {
     const b = el('button', undefined, q);
@@ -237,6 +273,10 @@ export function mountAgent(dash: DashboardHandle, host: Omit<AgentHost, 'control
       const say = el('div', 'fs-agent-say');
       say.append(renderText(doc, answer));
       log.append(say);
+      const pickedNow = session.picked ?? statuses?.[session.provider]?.model ?? '';
+      const by = el('div', 'fs-agent-by', answeredLine(pickedNow, session.answeredBy));
+      if (session.answeredBy.some(m => m !== pickedNow)) by.dataset.backup = '';
+      if (by.textContent) log.append(by);
     } catch (err) {
       for (const line of running.values()) line.dataset.state = 'done';
       log.append(el('div', 'fs-agent-err', err instanceof Error ? err.message : String(err)));
@@ -260,18 +300,62 @@ export function mountAgent(dash: DashboardHandle, host: Omit<AgentHost, 'control
     session.reset();
     log.replaceChildren();
   });
-  pick.addEventListener('change', () => {
-    session.setProvider(pick.value as ProviderName);
-    log.replaceChildren();
-    showModel();
-  });
-
   let statuses: Record<ProviderName, ProviderStatus> | null = null;
   const showModel = () => {
-    const s = statuses?.[session.provider];
-    aside.textContent = s ? `${NAMES[session.provider]} · ${session.model ?? s.model}` : '';
+    aside.textContent = statuses ? NAMES[session.provider] : '';
+    const current = session.picked ?? statuses?.[session.provider]?.model;
+    for (const b of models.querySelectorAll<HTMLButtonElement>('button')) {
+      const on = b.dataset.provider === session.provider && b.dataset.model === current;
+      b.setAttribute('aria-checked', String(on));
+      b.tabIndex = on ? 0 : -1;
+    }
   };
-  session.onModel = () => showModel();
+
+  const choose = (provider: ProviderName, model: string) => {
+    const s = statuses?.[provider];
+    if (!s || busy) return;
+    const before = session.picked ?? statuses?.[session.provider]?.model;
+    if (provider !== session.provider) {
+      session.setProvider(provider); // another company: a fresh chat
+      log.replaceChildren();
+    } else if (model === before) return;
+    session.pick(model === s.model ? null : model);
+    if (log.childElementCount) log.append(el('div', 'fs-agent-switch', `Now asking ${modelName(model)}`));
+    showModel();
+    scroll();
+  };
+
+  /** One button per model the server allows, for every service that has a key. */
+  const buildPicker = (usable: ProviderName[]) => {
+    const both = usable.length > 1;
+    for (const p of usable) {
+      const s = statuses![p];
+      for (const m of s.choices ?? [s.model]) {
+        const b = el('button');
+        b.type = 'button';
+        b.setAttribute('role', 'radio');
+        b.dataset.provider = p;
+        b.dataset.model = m;
+        b.title = m;
+        const name = (both && p === 'gemini' ? 'Gemini ' : '') + modelName(m);
+        b.append(el('b', undefined, name), el('small', undefined, HINTS[m] ?? (m === s.model ? 'main' : 'backup')));
+        b.addEventListener('click', () => choose(p, m));
+        models.append(b);
+      }
+    }
+    // Arrow keys move between the choices, like any radio group.
+    models.addEventListener('keydown', e => {
+      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+      const all = [...models.querySelectorAll<HTMLButtonElement>('button')];
+      const i = all.indexOf(doc.activeElement as HTMLButtonElement);
+      if (i < 0) return;
+      e.preventDefault();
+      const next = all[(i + (e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? all.length - 1 : 1)) % all.length]!;
+      next.focus();
+      next.click();
+    });
+    models.hidden = models.childElementCount < 2;
+  };
 
   setBusy(false);
   void session.status().then(st => {
@@ -297,15 +381,7 @@ export function mountAgent(dash: DashboardHandle, host: Omit<AgentHost, 'control
     }
     ready = true;
     session.setProvider(usable[0]!);
-    if (usable.length > 1) {
-      pick.hidden = false;
-      for (const p of usable) {
-        const o = el('option', undefined, NAMES[p]);
-        o.value = p;
-        pick.append(o);
-      }
-      pick.value = session.provider;
-    }
+    buildPicker(usable);
     showModel();
     setBusy(false);
   });

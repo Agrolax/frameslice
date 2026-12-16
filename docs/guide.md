@@ -283,9 +283,16 @@ An AI model that can read and drive the scheduler on the page, and explain it.
 - Busy models: when the service says the model is overloaded or over quota (or
   gives no answer within 25 seconds), the
   route tries it once more, then `GEMINI_FALLBACK_MODELS` in order (default
-  `gemini-3.8-flash,gemini-3.6-flash`; `none` turns this off). A
-  conversation stays on the model that answered it, because Gemini's signatures
-  belong to one model. `XAI_FALLBACK_MODELS` does the same for Grok (default none).
+  `gemini-3.8-flash,gemini-3.6-flash`; `none` turns this off).
+  `XAI_FALLBACK_MODELS` does the same for Grok (default none).
+- Model picker: the card shows one button per model in that list (main model
+  first, plus Grok's when `XAI_API_KEY` is set). The page sends its pick; the
+  route only accepts a name from its own list and otherwise uses the main
+  model, so the page cannot ask for anything else. Under each answer a line says
+  which model wrote it and whether a backup stepped in. Each turn in the chat
+  is tagged with its model: Gemini's thought signatures only go back to the
+  model that made them, and calls from another model get Gemini's documented
+  placeholder signature, so switching models mid-chat keeps the conversation.
 - Accuracy: the functions spell out, per job, how many frames it ran, had
   nothing to do, or had work and did not run (`jobsOver` in `tools.ts`), and the
   prompt tells the model to quote those counts and not generalize from one frame.

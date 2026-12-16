@@ -112,6 +112,33 @@ describe('/api/agent', () => {
     expect((await info.json()).providers.gemini.fallbacks).toEqual([]);
   });
 
+  it('lets the page pick a model only from the server\'s own list', async () => {
+    const seen: string[] = [];
+    const fetchImpl = async (url: string | URL | Request) => {
+      seen.push(/models\/([^:]+):/.exec(String(url))![1]!);
+      return geminiReply([{ text: 'Fine.' }]);
+    };
+    const deps = { env: { GEMINI_API_KEY: KEY }, limiter: new RateLimiter(), fetchImpl: fetchImpl as unknown as typeof fetch, retryDelayMs: 0 };
+    const info = (await handleGet(deps).json()).providers;
+    expect(info.gemini.choices).toEqual(['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3.6-flash']);
+    expect(info.grok.ready).toBe(false);
+
+    const r = await handlePost(post({ provider: 'gemini', model: 'gemini-3.8-flash', messages: [{ role: 'user', text: 'hi' }] }), deps);
+    expect(await r.json()).toMatchObject({ model: 'gemini-3.8-flash', picked: 'gemini-3.8-flash' });
+    for (const bad of ['gemini-4-argon', '../../models/x', 42, { a: 1 }]) {
+      seen.length = 0;
+      const r2 = await handlePost(post({ provider: 'gemini', model: bad, messages: [{ role: 'user', text: 'hi' }] }), deps);
+      expect(seen).toEqual(['gemini-3.5-flash-lite']);
+      expect((await r2.json()).picked).toBe('gemini-3.5-flash-lite');
+    }
+    // The server's own settings decide the list, not the page.
+    const custom = { ...deps, env: { GEMINI_API_KEY: KEY, GEMINI_MODEL: 'gemini-3.8-flash', GEMINI_FALLBACK_MODELS: 'none' } };
+    expect((await handleGet(custom).json()).providers.gemini.choices).toEqual(['gemini-3.8-flash']);
+    seen.length = 0;
+    await handlePost(post({ provider: 'gemini', model: 'gemini-3.5-flash-lite', messages: [{ role: 'user', text: 'hi' }] }), custom);
+    expect(seen).toEqual(['gemini-3.8-flash']);
+  });
+
   it('moves to the next model when one is too slow, without waiting on it twice', async () => {
     const seen: string[] = [];
     const fetchImpl = async (url: string | URL | Request, init?: RequestInit) => {
@@ -207,6 +234,23 @@ describe('provider formats', () => {
     expect(c[2]!.parts).toHaveLength(2);
     expect(c[2]!.parts[0]!.functionResponse).toMatchObject({ name: 'set_paused', id: 'm1' });
     expect(c[2]!.parts[1]!.functionResponse!.id).toBeUndefined();
+  });
+
+  it('Gemini: after a model switch, the other model\'s signatures stay out and calls get the placeholder', () => {
+    const history: AgentMessage[] = [
+      { role: 'user', text: 'q1' },
+      { role: 'assistant', model: 'gemini-3.5-flash-lite', textSignature: 'T1', calls: [{ id: 'a', name: 'get_state', args: {}, signature: 'S1' }] },
+      { role: 'tool', id: 'a', name: 'get_state', result: {} },
+      { role: 'assistant', model: 'gemini-3.5-flash-lite', text: 'Answer one.', textSignature: 'T2' },
+      { role: 'user', text: 'q2' },
+    ];
+    const same = toGeminiContents(history, 'gemini-3.5-flash-lite');
+    expect(same[1]!.parts.map(p => p.thoughtSignature)).toEqual(['T1', 'S1']);
+    const other = toGeminiContents(history, 'gemini-3.8-flash');
+    expect(other[1]!.parts.map(p => p.thoughtSignature)).toEqual(['skip_thought_signature_validator']);
+    expect(other[1]!.parts[0]!.functionCall?.name).toBe('get_state');
+    expect(other[3]!.parts).toEqual([{ text: 'Answer one.' }]);
+    expect(JSON.stringify(other)).not.toMatch(/"(T1|T2|S1)"/);
   });
 
   it('Gemini: skips thought text and keeps the answer', () => {

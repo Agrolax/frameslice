@@ -112,16 +112,30 @@ interface GeminiContent {
   parts: GeminiPart[];
 }
 
-export function toGeminiContents(messages: readonly AgentMessage[]): GeminiContent[] {
+/**
+ * Gemini's documented placeholder for a function call that has no signature
+ * from this model (for example, one another model made earlier in the chat).
+ */
+export const NO_SIGNATURE = 'skip_thought_signature_validator';
+
+/**
+ * Thought signatures belong to the model that made them. When the chat moves
+ * to another model (the person picked one, or a backup stepped in), signatures
+ * from a different model are left out, and Gemini 3 function calls without one
+ * get the placeholder, so the switch does not break the conversation.
+ */
+export function toGeminiContents(messages: readonly AgentMessage[], model?: string): GeminiContent[] {
+  const needsSig = !!model && /^gemini-3/.test(model);
   const modelIds = new Set<string>();
   const out: GeminiContent[] = [];
   for (const m of messages) {
     if (m.role === 'user') out.push({ role: 'user', parts: [{ text: m.text }] });
     else if (m.role === 'assistant') {
       const parts: GeminiPart[] = [];
-      if (m.text || m.textSignature) {
+      const own = !model || !m.model || m.model === model;
+      if (m.text || (own && m.textSignature)) {
         const p: GeminiPart = { text: m.text ?? '' };
-        if (m.textSignature) p.thoughtSignature = m.textSignature;
+        if (own && m.textSignature) p.thoughtSignature = m.textSignature;
         parts.push(p);
       }
       for (const c of m.calls ?? []) {
@@ -131,7 +145,8 @@ export function toGeminiContents(messages: readonly AgentMessage[]): GeminiConte
           modelIds.add(c.id);
         }
         const p: GeminiPart = { functionCall: fc };
-        if (c.signature) p.thoughtSignature = c.signature;
+        if (own && c.signature) p.thoughtSignature = c.signature;
+        else if (needsSig) p.thoughtSignature = NO_SIGNATURE;
         parts.push(p);
       }
       if (parts.length) out.push({ role: 'model', parts });
@@ -195,7 +210,7 @@ async function callGemini(o: CallOptions): Promise<AgentTurn> {
   const thinking = /gemini-2/.test(o.model) ? { thinkingBudget: 512 } : { thinkingLevel: 'low' };
   const body = {
     systemInstruction: { parts: [{ text: o.system }] },
-    contents: toGeminiContents(o.messages),
+    contents: toGeminiContents(o.messages, o.model),
     tools: [{ functionDeclarations: o.tools }],
     toolConfig: { functionCallingConfig: { mode: 'AUTO' } },
     generationConfig: { maxOutputTokens: o.maxOutputTokens, temperature: 0.4, thinkingConfig: thinking },

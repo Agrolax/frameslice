@@ -4,7 +4,9 @@
  * environment variables; the browser never sees them.
  *
  *   GET  /api/agent  -> which AI services have a key set (never the keys)
- *   POST /api/agent  -> { provider, messages } in, one model turn out
+ *   POST /api/agent  -> { provider, model?, messages } in, one model turn out.
+ *                       model must be one of that provider's choices from GET;
+ *                       anything else falls back to the main model.
  */
 import { SYSTEM_PROMPT } from './prompt.js';
 import { DEFAULT_FALLBACKS, DEFAULT_MODELS, PROVIDERS, ProviderError, type CallOptions } from './providers.js';
@@ -46,7 +48,8 @@ export function providerInfo(env: Env) {
     const raw = env[FALLBACK_VAR[p]]?.trim();
     const list = raw === undefined || raw === '' ? DEFAULT_FALLBACKS[p] : raw.toLowerCase() === 'none' ? [] : raw.split(',');
     const fallbacks = [...new Set(list.map(m => m.trim()).filter(m => m && m !== model))].slice(0, 3);
-    return { ready: !!env[KEY_VAR[p]]?.trim(), model, fallbacks, keyVar: KEY_VAR[p] };
+    const choices = [model, ...fallbacks];
+    return { ready: !!env[KEY_VAR[p]]?.trim(), model, fallbacks, choices, keyVar: KEY_VAR[p] };
   };
   return { gemini: info('gemini'), grok: info('grok') };
 }
@@ -105,6 +108,7 @@ export function validateMessages(raw: unknown): { messages: AgentMessage[] } | {
       const msg: AgentMessage = { role: 'assistant' };
       if (typeof m.text === 'string') msg.text = m.text;
       if (typeof m.textSignature === 'string') msg.textSignature = m.textSignature;
+      if (typeof m.model === 'string' && m.model.length <= 80) msg.model = m.model;
       if (calls.length) {
         msg.calls = [];
         for (const c of calls) {
@@ -179,10 +183,10 @@ export async function handlePost(req: Request, deps: Deps): Promise<Response> {
   const limited = deps.limiter.take(ip);
   if (limited) return json({ error: limited }, 429);
 
-  // Models to try: the one this conversation already uses (its signatures belong to it), then the rest.
-  const chain = [info.model, ...info.fallbacks];
-  const hint = typeof body.model === 'string' && chain.includes(body.model) ? body.model : null;
-  const order = hint ? [hint, ...chain.filter(m => m !== hint)] : chain;
+  // The page may pick a model, but only from the server's own fixed list; any other name is ignored.
+  const chain = info.choices;
+  const picked = typeof body.model === 'string' && chain.includes(body.model) ? body.model : chain[0]!;
+  const order = [picked, ...chain.filter(m => m !== picked)];
 
   const opts: CallOptions = {
     apiKey: key,
@@ -201,7 +205,7 @@ export async function handlePost(req: Request, deps: Deps): Promise<Response> {
       try {
         const turn: AgentTurn = await PROVIDERS[provider]({ ...opts, model: order[i]! });
         if (turn.calls) turn.calls = turn.calls.filter(c => names.has(c.name)).slice(0, LIMITS.maxCallsPerTurn);
-        return json({ turn, model: order[i] });
+        return json({ turn, model: order[i], picked });
       } catch (err) {
         if (!(err instanceof ProviderError)) return json({ error: 'The helper hit an unexpected error on the server.' }, 500);
         if (!err.busy) return json({ error: err.message }, err.status);

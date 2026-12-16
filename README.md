@@ -31,7 +31,7 @@ phone, hold the left or right half of the scene.
 
 ```bash
 npm ci
-npm test            # 110 unit and integration tests, no GPU needed
+npm test            # 113 unit and integration tests, no GPU needed
 npm run typecheck
 npm run bench       # policy x budget sweep, writes bench/results/
 npm run dev         # demo at http://localhost:5173

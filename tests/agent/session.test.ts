@@ -4,7 +4,7 @@ import { defaultPolicies, type DashboardControl } from '@frameslice/dashboard';
 import { buildScene, runFrames } from '../../bench/scene';
 import { AgentSession } from '../../apps/demo/src/agent/session';
 import { makeTools, type AgentHost } from '../../apps/demo/src/agent/tools';
-import { describeTool, renderText } from '../../apps/demo/src/agent/panel';
+import { answeredLine, describeTool, modelName, renderText } from '../../apps/demo/src/agent/panel';
 import { TOOL_NAMES } from '../../api/_agent/tools';
 import type { AgentTurn } from '../../api/_agent/types';
 
@@ -161,6 +161,30 @@ describe('the helper\'s loop', () => {
     expect(h.control.policy()).toBe('SJF');
     const second = sent[1] as { messages: { role: string }[] };
     expect(second.messages.map(m => m.role)).toEqual(['user', 'assistant', 'tool', 'tool']);
+  });
+
+  it('sends the picked model, tags each turn with the model that wrote it, and notes backups', async () => {
+    const { h, sched } = host();
+    await runFrames(sched, 10);
+    const replies = [
+      { turn: { calls: [{ id: 'a', name: 'get_state', args: {} }] }, model: 'gemini-3.8-flash' },
+      { turn: { text: 'Done.' }, model: 'gemini-3.6-flash' },
+    ];
+    const sent: { model?: string; messages: { role: string; model?: string }[] }[] = [];
+    const fetchImpl = (async (_url: unknown, init?: RequestInit) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify(replies.shift()), { status: 200 });
+    }) as unknown as typeof fetch;
+    const s = new AgentSession(makeTools(h), '/api/agent', fetchImpl);
+    s.pick('gemini-3.8-flash');
+    await s.ask('What now?');
+    expect(sent.map(b => b.model)).toEqual(['gemini-3.8-flash', 'gemini-3.8-flash']);
+    expect(sent[1]!.messages.find(m => m.role === 'assistant')!.model).toBe('gemini-3.8-flash');
+    expect(s.answeredBy).toEqual(['gemini-3.8-flash', 'gemini-3.6-flash']);
+    expect(answeredLine('gemini-3.8-flash', s.answeredBy)).toBe('Answered by 3.8 Flash, then 3.6 Flash: 3.8 Flash was busy for part of it');
+    expect(answeredLine('gemini-3.5-flash-lite', ['gemini-3.5-flash-lite'])).toBe('Answered by 3.5 Flash-Lite');
+    expect(answeredLine('gemini-3.5-flash-lite', ['gemini-3.8-flash'])).toBe('Answered by 3.8 Flash: 3.5 Flash-Lite was busy, so a backup stepped in');
+    expect(modelName('grok-4.7')).toBe('Grok 4.7');
   });
 
   it('forgets a failed exchange and shows the server\'s reason', async () => {

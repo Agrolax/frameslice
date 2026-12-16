@@ -19,7 +19,14 @@ export interface ToolCall {
 
 export type AgentMessage =
   | { role: 'user'; text: string }
-  | { role: 'assistant'; text?: string; textSignature?: string; calls?: ToolCall[] }
+  | {
+      role: 'assistant';
+      text?: string;
+      textSignature?: string;
+      calls?: ToolCall[];
+      /** The model that wrote this turn. Its signatures are only sent back to that same model. */
+      model?: string;
+    }
   | { role: 'tool'; id: string; name: string; result: unknown };
 
 /** What the server sends back for one model turn. */
