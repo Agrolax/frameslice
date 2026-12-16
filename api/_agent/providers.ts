@@ -34,13 +34,13 @@ export class ProviderError extends Error {
 }
 
 export const DEFAULT_MODELS: Record<ProviderName, string> = {
-  gemini: 'gemini-3.8-flash',
+  gemini: 'gemini-3.5-flash-lite',
   grok: 'grok-4.7',
 };
 
 /** Tried in order when the main model is busy (overloaded or over quota). */
 export const DEFAULT_FALLBACKS: Record<ProviderName, readonly string[]> = {
-  gemini: ['gemini-3.6-flash', 'gemini-3.5-flash-lite'],
+  gemini: ['gemini-3.8-flash', 'gemini-3.6-flash'],
   grok: [],
 };
 

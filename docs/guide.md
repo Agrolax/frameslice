@@ -276,15 +276,19 @@ An AI model that can read and drive the scheduler on the page, and explain it.
   calls a minute and 300 a day per address, 3000 a day in all (per server
   instance, so a speed bump rather than a wall), requests only from the site itself.
 - Settings (Vercel, Production): `GEMINI_API_KEY`, optional `GEMINI_MODEL`
-  (default `gemini-3.8-flash`); `XAI_API_KEY` and optional `XAI_MODEL` (default
+  (default `gemini-3.5-flash-lite`, the cheap fast one: the helper only reads
+  numbers and calls functions, so a big model buys little); `XAI_API_KEY` and optional `XAI_MODEL` (default
   `grok-4.7`) for Grok. A new key takes effect on the next deploy. With no key,
   the card says so and stays off.
 - Busy models: when the service says the model is overloaded or over quota (or
   gives no answer within 25 seconds), the
   route tries it once more, then `GEMINI_FALLBACK_MODELS` in order (default
-  `gemini-3.6-flash,gemini-3.5-flash-lite`; `none` turns this off). A
+  `gemini-3.8-flash,gemini-3.6-flash`; `none` turns this off). A
   conversation stays on the model that answered it, because Gemini's signatures
   belong to one model. `XAI_FALLBACK_MODELS` does the same for Grok (default none).
+- Accuracy: the functions spell out, per job, how many frames it ran, had
+  nothing to do, or had work and did not run (`jobsOver` in `tools.ts`), and the
+  prompt tells the model to quote those counts and not generalize from one frame.
 - Adding another company: write a `call...` function in `providers.ts` that maps
   `AgentMessage[]` to its format and its answer back to an `AgentTurn`.
 

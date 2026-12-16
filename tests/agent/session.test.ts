@@ -89,6 +89,33 @@ describe('the helper\'s functions', () => {
     expect(f.jobs.every(j => j.why.length > 0)).toBe(true);
   });
 
+  it('spells out per job how often it ran, idled or was held back, matching the trace', async () => {
+    const { h, sched } = host();
+    await runFrames(sched, 120);
+    const t = makeTools(h);
+    const st = (await t.get_state({})) as {
+      jobsLast120Frames: {
+        job: string; framesLooked: number; ran: number; nothingToDo: number; skippedDidNotFit: number;
+        waitedTurn: number; waitedOnOtherJob: number; busyOnGpu: number; frameSkipped: number;
+        ranEveryFrame: boolean; summary: string;
+      }[];
+    };
+    const recent = sched.getTrace().slice(-120);
+    expect(st.jobsLast120Frames.length).toBe(sched.getJobs().length);
+    for (const j of st.jobsLast120Frames) {
+      const parts = j.ran + j.nothingToDo + j.skippedDidNotFit + j.waitedTurn + j.waitedOnOtherJob + j.busyOnGpu + j.frameSkipped;
+      expect(parts).toBe(j.framesLooked);
+      const name = sched.getJobs().find(x => (h.labels[x.name] ?? x.name) === j.job)!.name;
+      const ranInTrace = recent.filter(r => r.decisions?.some(d => d.name === name && d.outcome === 'ran')).length;
+      expect(j.ran).toBe(ranInTrace);
+      expect(j.ranEveryFrame).toBe(j.ran === j.framesLooked);
+      expect(j.summary).toContain(`ran in ${j.ran} of ${j.framesLooked} frames`);
+    }
+    const frames = (await t.recent_frames({ count: 5 })) as { ran: string[]; nothingToDo: string[]; hadWorkButDidNotRun: { job: string; why: string }[] }[];
+    expect(frames.length).toBe(5);
+    expect(frames.every(f => Array.isArray(f.nothingToDo) && Array.isArray(f.hadWorkButDidNotRun))).toBe(true);
+  });
+
   it('compares policies live and puts the old policy back', async () => {
     const { h, control } = host();
     const t = makeTools(h);

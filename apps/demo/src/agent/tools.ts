@@ -3,7 +3,7 @@
  * model; the model asks for one; this file runs it against the live
  * dashboard and scheduler and returns plain data.
  */
-import type { FrameRecord } from '@frameslice/core';
+import type { DecisionOutcome, FrameRecord } from '@frameslice/core';
 import {
   framesPerSecond,
   inspectFrame,
@@ -39,15 +39,81 @@ const int = (x: unknown, lo: number, hi: number, dflt: number) => {
 };
 const num = (x: unknown) => (typeof x === 'number' ? x : typeof x === 'string' ? Number(x) : NaN);
 
-/** How each job fared over some frames: counts by outcome. */
-function outcomeCounts(recs: readonly FrameRecord[]): Record<string, Record<string, number>> {
-  const out: Record<string, Record<string, number>> = {};
+/** Plain words for each scheduler outcome, so the model never has to guess what a code means. */
+export const OUTCOME_WORDS: Record<DecisionOutcome, string> = {
+  ran: 'ran',
+  'too-big': 'had work, skipped: did not fit the budget left',
+  'behind-miss': 'had work, waited: FCFS stopped at an earlier job that did not fit',
+  'not-picked': 'had work, waited: the policy picked nothing more',
+  'no-work': 'nothing to do this frame',
+  'waiting-deps': 'had work, waited: a job it depends on had not finished',
+  'in-flight': 'busy: its earlier batch was still on the GPU',
+  deferred: 'whole frame skipped: two batches were still on the GPU',
+};
+
+/** Outcomes where the job had work but did not run. */
+const HELD = new Set<DecisionOutcome>(['too-big', 'behind-miss', 'not-picked', 'waiting-deps']);
+
+/**
+ * How each job fared over some frames, spelled out: in how many frames it had
+ * work, ran, waited, was skipped or had nothing to do, plus one sentence. The
+ * sentence states counts only, so the model can quote it without generalizing.
+ */
+export function jobsOver(recs: readonly FrameRecord[], host: AgentHost) {
+  type Row = {
+    job: string;
+    framesLooked: number;
+    hadWork: number;
+    ran: number;
+    nothingToDo: number;
+    skippedDidNotFit: number;
+    waitedTurn: number;
+    waitedOnOtherJob: number;
+    busyOnGpu: number;
+    frameSkipped: number;
+    lastRanFrame: number | null;
+    ranEveryFrame: boolean;
+    ranEveryTimeItHadWork: boolean;
+    summary: string;
+  };
+  const rows = new Map<string, Row>();
   for (const r of recs)
     for (const d of r.decisions ?? []) {
-      const c = (out[d.name] ??= {});
-      c[d.outcome] = (c[d.outcome] ?? 0) + 1;
+      let row = rows.get(d.name);
+      if (!row) {
+        row = {
+          job: host.labels[d.name] ?? d.name,
+          framesLooked: 0, hadWork: 0, ran: 0, nothingToDo: 0, skippedDidNotFit: 0, waitedTurn: 0,
+          waitedOnOtherJob: 0, busyOnGpu: 0, frameSkipped: 0, lastRanFrame: null,
+          ranEveryFrame: false, ranEveryTimeItHadWork: false, summary: '',
+        };
+        rows.set(d.name, row);
+      }
+      row.framesLooked++;
+      switch (d.outcome) {
+        case 'ran': row.ran++; row.hadWork++; row.lastRanFrame = r.frame; break;
+        case 'no-work': row.nothingToDo++; break;
+        case 'too-big': row.skippedDidNotFit++; row.hadWork++; break;
+        case 'behind-miss':
+        case 'not-picked': row.waitedTurn++; row.hadWork++; break;
+        case 'waiting-deps': row.waitedOnOtherJob++; row.hadWork++; break;
+        case 'in-flight': row.busyOnGpu++; break;
+        case 'deferred': row.frameSkipped++; break;
+      }
     }
-  return out;
+  for (const row of rows.values()) {
+    row.ranEveryFrame = row.framesLooked > 0 && row.ran === row.framesLooked;
+    row.ranEveryTimeItHadWork = row.hadWork > 0 && row.ran === row.hadWork;
+    const parts = [`ran in ${row.ran} of ${row.framesLooked} frames`];
+    if (row.nothingToDo) parts.push(`had nothing to do in ${row.nothingToDo}`);
+    const held = row.skippedDidNotFit + row.waitedTurn + row.waitedOnOtherJob;
+    if (held) parts.push(`had work but did not run in ${held} (${row.skippedDidNotFit} did not fit, ${row.waitedTurn} waited its turn, ${row.waitedOnOtherJob} waited on another job)`);
+    else if (row.hadWork) parts.push('never left waiting when it had work');
+    if (row.busyOnGpu) parts.push(`still on the GPU in ${row.busyOnGpu}`);
+    if (row.frameSkipped) parts.push(`whole frame skipped in ${row.frameSkipped}`);
+    row.summary = `${row.job}: ${parts.join('; ')}.`;
+  }
+  return [...rows.values()];
 }
 
 /** Numbers for a stretch of frames: what a person would call "how did it go". */
@@ -71,9 +137,7 @@ export function measure(recs: readonly FrameRecord[], host: AgentHost) {
     overBudgetPct: timed.length ? round((100 * over) / timed.length, 0) : null,
     avgBatchMs: timed.length ? round(timed.reduce((a, r) => a + r.actualMs!, 0) / timed.length) : null,
     starved,
-    turns: Object.fromEntries(
-      Object.entries(outcomeCounts(recs)).map(([name, c]) => [host.labels[name] ?? name, c]),
-    ),
+    ranInFramesPerJob: Object.fromEntries(jobsOver(recs, host).map(j => [j.job, `${j.ran} of ${j.framesLooked}`])),
   };
 }
 
@@ -101,6 +165,9 @@ export function makeTools(host: AgentHost): Record<ToolName, ToolImpl> {
         timeOfDay: host.timeOfDay?.() ?? null,
         whatIsHappening: summarizeNow(t, sched.getJobs(), { labels: host.labels, effects: host.effects }),
         last120Frames: measure(recent, host),
+        jobsLast120Frames: jobsOver(recent, host),
+        howToRead:
+          'Counts are over the frames named, not every frame. A job "ran every frame" only if ranEveryFrame is true. "Nothing to do" is not starving: the job had no work.',
         sincePolicyChosen: {
           frames: m.frames,
           overBudgetPct: round(m.missPct, 0),
@@ -141,9 +208,11 @@ export function makeTools(host: AgentHost): Record<ToolName, ToolImpl> {
         budgetMs: ins.budgetMs,
         plannedMs: round(ins.plannedMs),
         measuredMs: round(ins.actualMs),
+        note: 'This is one frame only. Use get_state or recent_frames before saying what happens in general.',
         jobs: ins.rows.map(r => ({
           job: r.label,
           result: r.explained.word,
+          hadWork: r.explained.verdict !== 'idle' && r.explained.verdict !== 'busy' && r.explained.verdict !== 'deferred',
           why: r.explained.reason,
           costEstimateMs: round(r.costEstMs),
           budgetLeftMs: round(r.budgetLeftMs),
@@ -163,6 +232,11 @@ export function makeTools(host: AgentHost): Record<ToolName, ToolImpl> {
             const name = sched.getJobs().find(j => j.id === id)?.name ?? String(id);
             return host.labels[name] ?? name;
           }),
+          nothingToDo: (r.decisions ?? []).filter(d => d.outcome === 'no-work').map(d => host.labels[d.name] ?? d.name),
+          hadWorkButDidNotRun: (r.decisions ?? [])
+            .filter(d => HELD.has(d.outcome))
+            .map(d => ({ job: host.labels[d.name] ?? d.name, why: OUTCOME_WORDS[d.outcome] })),
+          stillOnGpu: (r.decisions ?? []).filter(d => d.outcome === 'in-flight').map(d => host.labels[d.name] ?? d.name),
           plannedMs: round(r.predictedMs),
           measuredMs: round(r.actualMs),
         }));
@@ -251,7 +325,7 @@ export function makeTools(host: AgentHost): Record<ToolName, ToolImpl> {
           await sleep(seconds * 1000);
           const recs = trace().filter(r => r.frame > from);
           const m = measure(recs, host);
-          results.push({ policy: p, ...m, turns: undefined });
+          results.push({ policy: p, ...m });
         }
       } finally {
         if (before) control.setPolicy(before);
