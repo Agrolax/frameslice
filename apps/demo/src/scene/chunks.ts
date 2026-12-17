@@ -5,9 +5,15 @@
  * few per run (heights, normals and colours on the CPU, then one upload).
  * Chunks that fall behind are dropped at once and their GPU buffers freed.
  */
-import { BufferAttribute, BufferGeometry, Mesh, type Group, type Material } from 'three/webgpu';
-import { PALETTE, linear, mixRgb } from './palette';
-import { LAKE_CELL, type Lake, type World } from './terrain';
+import {
+  BufferAttribute,
+  BufferGeometry,
+  Mesh,
+  type Group,
+  type Material,
+} from "three/webgpu";
+import { PALETTE, linear, mixRgb } from "./palette";
+import { LAKE_CELL, type Lake, type World } from "./terrain";
 
 export const CHUNK_SIZE = 64;
 
@@ -18,6 +24,10 @@ export interface Chunk {
   mesh: Mesh | null;
   /** Set by the props job once trees and rocks stand on this chunk. */
   propsPlaced: boolean;
+  /** Set by the landmarks job once turbines, ramps, cameras and tunnels stand on this chunk. */
+  landmarksPlaced: boolean;
+  /** How much snow the seasons job has laid on this chunk so far (0..1). */
+  snow: number;
 }
 
 // Bruno Simon's floor colours (folio-2025 Terrain.js, MIT): his grass, and the dry end of his dirt gradient.
@@ -34,7 +44,12 @@ const C = {
 export const chunkKey = (cx: number, cz: number) => `${cx},${cz}`;
 
 /** Builds one chunk's geometry: (segments + 1)^2 vertices, shared edges line up with the neighbours exactly. */
-export function buildChunkGeometry(world: World, cx: number, cz: number, segments: number): BufferGeometry {
+export function buildChunkGeometry(
+  world: World,
+  cx: number,
+  cz: number,
+  segments: number,
+): BufferGeometry {
   const n = segments + 1;
   const step = CHUNK_SIZE / segments;
   const x0 = cx * CHUNK_SIZE;
@@ -43,7 +58,8 @@ export function buildChunkGeometry(world: World, cx: number, cz: number, segment
   const m = n + 2;
   const h = new Float32Array(m * m);
   for (let j = 0; j < m; j++) {
-    for (let i = 0; i < m; i++) h[j * m + i] = world.height(x0 + (i - 1) * step, z0 + (j - 1) * step);
+    for (let i = 0; i < m; i++)
+      h[j * m + i] = world.height(x0 + (i - 1) * step, z0 + (j - 1) * step);
   }
   // Lakes reaching into this chunk (usually none).
   const lakes: Lake[] = [];
@@ -99,18 +115,24 @@ export function buildChunkGeometry(world: World, cx: number, cz: number, segment
           // Only inside the lake's basin; ground lower than the lake elsewhere
           // (down the hill from it) stays dry.
           const inside = world.water(x, z);
-          wdepth[k] = inside && inside.lake === best && inside.d < 1.05 ? best.level - y : Math.min(-0.3, best.level - y);
+          wdepth[k] =
+            inside && inside.lake === best && inside.d < 1.05
+              ? best.level - y
+              : Math.min(-0.3, best.level - y);
           wlevel[k] = best.level;
         }
       }
       let c: [number, number, number];
-      if (kind === 'water') {
+      if (kind === "water") {
         const b = Math.min(1, Math.max(0, (wdepth?.[k] ?? 0) / 3.6));
-        c = b < 0.3 ? mixRgb(C.dirt, C.shallow, b / 0.3) : mixRgb(C.shallow, C.deep, Math.min(1, (b - 0.3) / 0.6));
-      } else if (kind === 'dirt') c = C.dirt;
-      else if (kind === 'rock') c = mixRgb(C.rock, C.rockDark, mt);
+        c =
+          b < 0.3
+            ? mixRgb(C.dirt, C.shallow, b / 0.3)
+            : mixRgb(C.shallow, C.deep, Math.min(1, (b - 0.3) / 0.6));
+      } else if (kind === "dirt") c = C.dirt;
+      else if (kind === "rock") c = mixRgb(C.rock, C.rockDark, mt);
       else c = C.grass;
-      grs[k] = kind === 'grass' || kind === 'dry' ? 1 : 0;
+      grs[k] = kind === "grass" || kind === "dry" ? 1 : 0;
       col[k * 3] = c[0];
       col[k * 3 + 1] = c[1];
       col[k * 3 + 2] = c[2];
@@ -134,13 +156,16 @@ export function buildChunkGeometry(world: World, cx: number, cz: number, segment
     }
   }
   const g = new BufferGeometry();
-  g.setAttribute('position', new BufferAttribute(pos, 3));
-  g.setAttribute('normal', new BufferAttribute(nor, 3));
-  g.setAttribute('color', new BufferAttribute(col, 3));
-  g.setAttribute('grass', new BufferAttribute(grs, 1));
+  g.setAttribute("position", new BufferAttribute(pos, 3));
+  g.setAttribute("normal", new BufferAttribute(nor, 3));
+  g.setAttribute("color", new BufferAttribute(col, 3));
+  g.setAttribute("grass", new BufferAttribute(grs, 1));
+  // Snow cover, 0..1 per vertex, written later by the seasons job (see snow.ts).
+  g.setAttribute("snow", new BufferAttribute(new Float32Array(n * n), 1));
   g.setIndex(new BufferAttribute(idx, 1));
   g.computeBoundingSphere();
-  g.userData.water = wdepth && wlevel ? buildWaterGeometry(pos, wdepth, wlevel, segments) : null;
+  g.userData.water =
+    wdepth && wlevel ? buildWaterGeometry(pos, wdepth, wlevel, segments) : null;
   return g;
 }
 
@@ -150,13 +175,24 @@ export function buildChunkGeometry(world: World, cx: number, cz: number, segment
  * carries the water depth under it; the shader drops what lies over dry
  * ground, so the shore follows the terrain's own triangles.
  */
-function buildWaterGeometry(ground: Float32Array, depth: Float32Array, level: Float32Array, segments: number): BufferGeometry | null {
+function buildWaterGeometry(
+  ground: Float32Array,
+  depth: Float32Array,
+  level: Float32Array,
+  segments: number,
+): BufferGeometry | null {
   const n = segments + 1;
   const keep: number[] = [];
   for (let j = 0; j < segments; j++) {
     for (let i = 0; i < segments; i++) {
       const a = j * n + i;
-      if (depth[a]! > 0 || depth[a + 1]! > 0 || depth[a + n]! > 0 || depth[a + n + 1]! > 0) keep.push(a);
+      if (
+        depth[a]! > 0 ||
+        depth[a + 1]! > 0 ||
+        depth[a + n]! > 0 ||
+        depth[a + n + 1]! > 0
+      )
+        keep.push(a);
     }
   }
   if (keep.length === 0) return null;
@@ -167,10 +203,18 @@ function buildWaterGeometry(ground: Float32Array, depth: Float32Array, level: Fl
     pos[k * 3 + 2] = ground[k * 3 + 2]!;
   }
   const idx = new Uint16Array(keep.length * 6);
-  keep.forEach((a, o) => idx.set([a, a + n, a + 1, a + 1, a + n, a + n + 1], o * 6));
+  keep.forEach((a, o) =>
+    idx.set([a, a + n, a + 1, a + 1, a + n, a + n + 1], o * 6),
+  );
   const g = new BufferGeometry();
-  g.setAttribute('position', new BufferAttribute(pos, 3));
-  g.setAttribute('depth', new BufferAttribute(depth.map(d => Math.max(d, -1.5)), 1));
+  g.setAttribute("position", new BufferAttribute(pos, 3));
+  g.setAttribute(
+    "depth",
+    new BufferAttribute(
+      depth.map((d) => Math.max(d, -1.5)),
+      1,
+    ),
+  );
   g.setIndex(new BufferAttribute(idx, 1));
   g.computeBoundingSphere();
   return g;
@@ -228,7 +272,15 @@ export class ChunkField {
         if (i * i + j * j > (r + 0.5) * (r + 0.5)) continue;
         const key = chunkKey(cx + i, cz + j);
         if (!this.chunks.has(key)) {
-          const c: Chunk = { cx: cx + i, cz: cz + j, key, mesh: null, propsPlaced: false };
+          const c: Chunk = {
+            cx: cx + i,
+            cz: cz + j,
+            key,
+            mesh: null,
+            propsPlaced: false,
+            landmarksPlaced: false,
+            snow: 0,
+          };
           this.chunks.set(key, c);
           this.queue.push(c);
         }
@@ -241,7 +293,9 @@ export class ChunkField {
       const dj = c.cz - cz;
       if (di * di + dj * dj > keep) this.drop(c);
     }
-    this.queue = this.queue.filter(c => this.chunks.get(c.key) === c && !c.mesh);
+    this.queue = this.queue.filter(
+      (c) => this.chunks.get(c.key) === c && !c.mesh,
+    );
     this.queue.sort((a, b) => this.dist2(a) - this.dist2(b));
   }
 
@@ -257,13 +311,13 @@ export class ChunkField {
       for (const child of [...c.mesh.children]) {
         const wm = child as Mesh;
         wm.geometry.dispose();
-        wm.dispatchEvent({ type: 'dispose' });
+        wm.dispatchEvent({ type: "dispose" });
         c.mesh.remove(wm);
       }
       // The renderer keeps per-object state (uniform buffers, bindings) for
       // every pass that drew this mesh until the object itself says it is
       // disposed. Without this the GPU buffer count grows with every chunk.
-      c.mesh.dispatchEvent({ type: 'dispose' });
+      c.mesh.dispatchEvent({ type: "dispose" });
       c.mesh = null;
     }
     this.onDrop?.(c);
@@ -277,7 +331,8 @@ export class ChunkField {
   /** Built chunks that hold some lake. */
   get lakesInView(): number {
     let n = 0;
-    for (const c of this.chunks.values()) if (c.mesh && c.mesh.children.length > 0) n++;
+    for (const c of this.chunks.values())
+      if (c.mesh && c.mesh.children.length > 0) n++;
     return n;
   }
 
@@ -317,7 +372,9 @@ export class ChunkField {
 
   /** Whether the chunk under (x, z) has a mesh yet. */
   hasGround(x: number, z: number): boolean {
-    return !!this.chunks.get(chunkKey(Math.floor(x / CHUNK_SIZE), Math.floor(z / CHUNK_SIZE)))?.mesh;
+    return !!this.chunks.get(
+      chunkKey(Math.floor(x / CHUNK_SIZE), Math.floor(z / CHUNK_SIZE)),
+    )?.mesh;
   }
 
   dispose(): void {

@@ -37,7 +37,7 @@ import {
   type Node,
   type Texture,
   type UniformNode,
-} from 'three/webgpu';
+} from "three/webgpu";
 import {
   Fn,
   abs,
@@ -48,6 +48,7 @@ import {
   distance,
   float,
   floor,
+  mix,
   mod,
   renderGroup,
   rotateUV,
@@ -59,13 +60,14 @@ import {
   vec2,
   vec3,
   vertexIndex,
-} from 'three/tsl';
-import { defaultMaterial, type ShadingContext, type Wind } from './foliage';
-import { hash2, type World } from './terrain';
+} from "three/tsl";
+import { defaultMaterial, type ShadingContext, type Wind } from "./foliage";
+import { hash2, type World } from "./terrain";
+import { frost, leafAutumn } from "./snow";
 
 /** His Terrain.js grass colour, and the dirt end of his terrain gradient. */
-export const BRUNO_GRASS = '#b8b62e';
-export const BRUNO_DIRT = '#ffa94e';
+export const BRUNO_GRASS = "#b8b62e";
+export const BRUNO_DIRT = "#ffa94e";
 
 /** Ground map: MAP x MAP cells of CELL metres, wrapping every SPAN = 64 m. */
 export const GRASS_MAP = 128;
@@ -85,9 +87,9 @@ export interface GrassOptions {
   wind: Wind;
   perlin: Texture;
   /** Field centre uniform, shared with the floor shading. Made here when not given. */
-  center?: UniformNode<'vec2', Vector2>;
+  center?: UniformNode<"vec2", Vector2>;
   /** Bruno's wheel tracks: 0..1 for how much the ground at (x, z) was driven over. */
-  tracks?: (xz: Node<'vec2'>) => Node<'float'>;
+  tracks?: (xz: Node<"vec2">) => Node<"float">;
 }
 
 /**
@@ -95,21 +97,30 @@ export interface GrassOptions {
  * blades shrink by it and the floor shades by it, so where the blades end the
  * floor under them turns from his shade colour to lit grass.
  */
-export function grassFieldFade(xz: Node<'vec2'>, center: Node<'vec2'>, size: number): Node<'float'> {
+export function grassFieldFade(
+  xz: Node<"vec2">,
+  center: Node<"vec2">,
+  size: number,
+): Node<"float"> {
   const fadeIn = size / 2 - 1;
   const fadeOut = Math.max(size / 2 - 9, size * 0.3);
-  return smoothstep(fadeIn, fadeOut, distance(xz, center)) as unknown as Node<'float'>;
+  return smoothstep(
+    fadeIn,
+    fadeOut,
+    distance(xz, center),
+  ) as unknown as Node<"float">;
 }
 
 /** Which 64 m square a cell belongs to, folded to 0..15 (stored with the cell). */
-export const grassKey = (cx: number, cz: number) => (Math.floor(cx / MAP) & 3) + 4 * (Math.floor(cz / MAP) & 3);
+export const grassKey = (cx: number, cz: number) =>
+  (Math.floor(cx / MAP) & 3) + 4 * (Math.floor(cz / MAP) & 3);
 
 const wrap = (i: number) => ((i % MAP) + MAP) % MAP;
 
 export class Grass {
   readonly mesh: Mesh;
   /** Field centre (x, z). Uniform in the render group: refreshed every render. */
-  readonly center: UniformNode<'vec2', Vector2>;
+  readonly center: UniformNode<"vec2", Vector2>;
   readonly size: number;
   readonly blades: number;
   private readonly map: DataTexture;
@@ -166,16 +177,25 @@ export class Grass {
         const px = fx + (hash2(iX, iZ, 11) - 0.5) * frag;
         const pz = fz + (hash2(iX, iZ, 12) - 0.5) * frag;
         position.set([px, pz, px, pz, px, pz], k * 6);
-        heightRandomness.set([hash2(iX, iZ, 13), hash2(iX, iZ, 14), hash2(iX, iZ, 15)], k * 3);
+        heightRandomness.set(
+          [hash2(iX, iZ, 13), hash2(iX, iZ, 14), hash2(iX, iZ, 15)],
+          k * 3,
+        );
         k++;
       }
     }
     const geo = new BufferGeometry();
-    geo.setAttribute('position', new BufferAttribute(position, 2));
-    geo.setAttribute('heightRandomness', new BufferAttribute(heightRandomness, 1));
+    geo.setAttribute("position", new BufferAttribute(position, 2));
+    geo.setAttribute(
+      "heightRandomness",
+      new BufferAttribute(heightRandomness, 1),
+    );
     // The position attribute is 2D, so three cannot work out bounds itself. The field moves; it is never culled.
     geo.boundingSphere = new Sphere(new Vector3(), 1e6);
-    geo.boundingBox = new Box3(new Vector3(-1e6, -1e6, -1e6), new Vector3(1e6, 1e6, 1e6));
+    geo.boundingBox = new Box3(
+      new Vector3(-1e6, -1e6, -1e6),
+      new Vector3(1e6, 1e6, 1e6),
+    );
 
     // --- his setMaterial
     const surfaceOverflow = Math.max(0, size * size - 2000) / 2000;
@@ -189,17 +209,24 @@ export class Grass {
     const grassAmount = varying(float(0));
 
     const mat = defaultMaterial(opts.shading, {
-      colorNode: color(BRUNO_GRASS) as unknown as Node<'vec3'>,
-      normalNode: vec3(0, 1, 0) as unknown as Node<'vec3'>,
+      // Ours: straw-coloured in autumn, white under snow (both from the seasons job).
+      colorNode: mix(
+        mix(color(BRUNO_GRASS), color("#c99a3a"), leafAutumn.mul(0.55)),
+        vec3(0.9, 0.93, 0.98),
+        frost.mul(0.9),
+      ) as unknown as Node<"vec3">,
+      normalNode: vec3(0, 1, 0) as unknown as Node<"vec3">,
       lightBounce: false,
-      shadowNode: tipness.oneMinus().mul(grassAmount) as unknown as Node<'float'>,
+      shadowNode: tipness
+        .oneMinus()
+        .mul(grassAmount) as unknown as Node<"float">,
     });
 
     const map = this.map;
     const center = this.center;
     mat.positionNode = Fn(() => {
       // Wrap around the centre (his).
-      const p = attribute('position', 'vec2');
+      const p = attribute("position", "vec2");
       const halfSize = sizeU.mul(0.5);
       const lx = mod(p.x.sub(center.x).add(halfSize), sizeU).sub(halfSize);
       const lz = mod(p.y.sub(center.y).add(halfSize), sizeU).sub(halfSize);
@@ -209,35 +236,61 @@ export class Grass {
       const ground = texture(map, xz.div(SPAN)).toVar();
       const cell = floor(xz.div(CELL));
       const stored = texture(map, cell.add(0.5).div(MAP)).a;
-      const want = mod(floor(cell.x.div(MAP)), 4).add(mod(floor(cell.y.div(MAP)), 4).mul(4));
+      const want = mod(floor(cell.x.div(MAP)), 4).add(
+        mod(floor(cell.y.div(MAP)), 4).mul(4),
+      );
       const valid = step(abs(stored.sub(want)), 0.5);
-      const grass = ground.g.mul(valid).mul(grassFieldFade(xz, center, size)).toVar();
+      const grass = ground.g
+        .mul(valid)
+        .mul(grassFieldFade(xz, center, size))
+        .toVar();
       // His terrainNode: the grass lies down where the wheels went.
       if (opts.tracks) grass.mulAssign(opts.tracks(xz).oneMinus());
       grassAmount.assign(grass);
-      const worldPosition = vec3(xz.x, ground.r.add(ground.b).sub(0.04), xz.y).toVar();
+      const worldPosition = vec3(
+        xz.x,
+        ground.r.add(ground.b).sub(0.04),
+        xz.y,
+      ).toVar();
 
       // Height (his).
       const heightVariation = texture(opts.perlin, xz.mul(0.0321)).r.add(0.5);
       const height = float(bladeHeight)
-        .mul(attribute('heightRandomness', 'float').mul(bladeHeightRandomness).add(1 - bladeHeightRandomness))
+        .mul(
+          attribute("heightRandomness", "float")
+            .mul(bladeHeightRandomness)
+            .add(1 - bladeHeightRandomness),
+        )
         .mul(heightVariation)
         .mul(grass)
         .toVar();
 
       // Shape (his): tip (0, 1), left (1, 0), right (-1, 0), picked by vertex index.
-      const shapeX = vertexLoopIndex.mul(float(5).sub(vertexLoopIndex.mul(3))).mul(0.5);
-      const shape = vec3(shapeX.mul(bladeWidth).mul(grass), tipness.mul(height), 0);
+      const shapeX = vertexLoopIndex
+        .mul(float(5).sub(vertexLoopIndex.mul(3)))
+        .mul(0.5);
+      const shape = vec3(
+        shapeX.mul(bladeWidth).mul(grass),
+        tipness.mul(height),
+        0,
+      );
       const vertexPosition = worldPosition.add(shape).toVar();
 
       // Face the camera (his).
-      const angleToCamera = atan(worldPosition.z.sub(cameraPosition.z), worldPosition.x.sub(cameraPosition.x)).add(
-        -Math.PI * 0.5,
+      const angleToCamera = atan(
+        worldPosition.z.sub(cameraPosition.z),
+        worldPosition.x.sub(cameraPosition.x),
+      ).add(-Math.PI * 0.5);
+      vertexPosition.xz.assign(
+        rotateUV(vertexPosition.xz, angleToCamera, worldPosition.xz),
       );
-      vertexPosition.xz.assign(rotateUV(vertexPosition.xz, angleToCamera, worldPosition.xz));
 
       // Wind (his).
-      const wind = opts.wind.offset(worldPosition.xz).mul(tipness).mul(height).mul(2);
+      const wind = opts.wind
+        .offset(worldPosition.xz)
+        .mul(tipness)
+        .mul(height)
+        .mul(2);
       vertexPosition.x.addAssign(wind.x);
       vertexPosition.z.addAssign(wind.y);
 
@@ -262,7 +315,10 @@ export class Grass {
     const z0 = Math.floor((z - this.half) / CELL);
     if (x0 === this.wx0 && z0 === this.wz0) return;
     const w = Math.ceil((2 * this.half) / CELL) + 2;
-    const fresh = Number.isNaN(this.wx0) || Math.abs(x0 - this.wx0) >= w || Math.abs(z0 - this.wz0) >= w;
+    const fresh =
+      Number.isNaN(this.wx0) ||
+      Math.abs(x0 - this.wx0) >= w ||
+      Math.abs(z0 - this.wz0) >= w;
     if (fresh) this.queue = [];
     let added = false;
     for (let j = z0; j < z0 + w; j++) {
@@ -283,8 +339,15 @@ export class Grass {
     // Nearest first, and drop cells that left the window.
     const cx = x / CELL;
     const cz = z / CELL;
-    this.queue = this.queue.filter(([i, j]) => i >= x0 && i < x0 + w && j >= z0 && j < z0 + w);
-    this.queue.sort((a, b) => (a[0] - cx) ** 2 + (a[1] - cz) ** 2 - ((b[0] - cx) ** 2 + (b[1] - cz) ** 2));
+    this.queue = this.queue.filter(
+      ([i, j]) => i >= x0 && i < x0 + w && j >= z0 && j < z0 + w,
+    );
+    this.queue.sort(
+      (a, b) =>
+        (a[0] - cx) ** 2 +
+        (a[1] - cz) ** 2 -
+        ((b[0] - cx) ** 2 + (b[1] - cz) ** 2),
+    );
   }
 
   /** Batches of ground cells waiting to be baked. */
@@ -294,7 +357,10 @@ export class Grass {
 
   /** The "grass" job: bakes up to `count` batches of ground cells, nearest first. */
   layout(count: number): number {
-    const take = this.queue.splice(0, count === Infinity ? this.queue.length : count * BATCH);
+    const take = this.queue.splice(
+      0,
+      count === Infinity ? this.queue.length : count * BATCH,
+    );
     const w = this.world;
     const d = this.data;
     for (const [i, j] of take) {
@@ -306,7 +372,9 @@ export class Grass {
       const h = w.height(x, z);
       const whole = Math.floor(h);
       d[t * 4] = DataUtils.toHalfFloat(whole);
-      d[t * 4 + 1] = DataUtils.toHalfFloat(kind === 'grass' || kind === 'dry' ? 1 : 0);
+      d[t * 4 + 1] = DataUtils.toHalfFloat(
+        kind === "grass" || kind === "dry" ? 1 : 0,
+      );
       d[t * 4 + 2] = DataUtils.toHalfFloat(h - whole);
       d[t * 4 + 3] = DataUtils.toHalfFloat(grassKey(i, j));
       this.heldX[t] = i;

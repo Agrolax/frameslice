@@ -17,8 +17,12 @@
  * on I/O, and do not age. A starved job shows: chunks pop in late, trees
  * appear after the ground, clouds and the minimap freeze, dust hangs.
  */
-import type { JobSpec } from '@frameslice/core';
-import { ThreeAdapter, renderPass, type ThreeLayer } from '@frameslice/adapter-three';
+import type { JobSpec } from "@frameslice/core";
+import {
+  ThreeAdapter,
+  renderPass,
+  type ThreeLayer,
+} from "@frameslice/adapter-three";
 import {
   Color,
   DirectionalLight,
@@ -37,43 +41,81 @@ import {
   Vector3,
   WebGPURenderer,
   type Node,
-} from 'three/webgpu';
-import { attribute, color, distance, fog, mix, positionWorld, renderGroup, smoothstep, uniform, vec3 } from 'three/tsl';
-import { ChunkField, CHUNK_SIZE } from './chunks';
-import { createBloom } from './bloom';
-import { createComposite } from './composite';
-import { createLoad } from './load';
-import { DayCycle, type TimeName } from './daycycle';
-import { Dust } from './dust';
-import { Fireflies } from './fireflies';
-import { Grass, grassFieldFade } from './grass';
-import { JeepModel } from './jeep';
-import { PALETTE, linear } from './palette';
-import { JOB_COLORS, JOB_COST_HINTS, JOB_PRIORITIES, type JobName } from './plan';
-import { Props } from './props';
-import { defaultMaterial, type ShadingContext } from './foliage';
-import { QUALITY, type Quality } from './quality';
-import { createSky } from './sky';
-import { Track, Tracks } from './tracks';
-import { Boost } from './boost';
-import { Boards, type NearBoard } from './boards';
-import { decodePng } from './png';
-import { World } from './terrain';
-import { waterMaterial } from './water';
-import { Autopilot, Vehicle, WHEELS, type DriveInput } from './vehicle';
-import { WeatherClock, remapClamp, type WeatherName } from './weather';
-import { Lightnings, RainLines } from './weatherfx';
+} from "three/webgpu";
+import {
+  attribute,
+  color,
+  distance,
+  fog,
+  mix,
+  positionWorld,
+  renderGroup,
+  smoothstep,
+  uniform,
+  vec3,
+} from "three/tsl";
+import { ChunkField, CHUNK_SIZE } from "./chunks";
+import { createBloom } from "./bloom";
+import { createComposite } from "./composite";
+import { createLoad } from "./load";
+import { DayCycle, type TimeName } from "./daycycle";
+import { Dust } from "./dust";
+import { Fireflies } from "./fireflies";
+import { Grass, grassFieldFade } from "./grass";
+import { JeepModel } from "./jeep";
+import { PALETTE, linear } from "./palette";
+import {
+  JOB_COLORS,
+  JOB_COST_HINTS,
+  JOB_PRIORITIES,
+  type JobName,
+} from "./plan";
+import { Props } from "./props";
+import { Landmarks } from "./landmarks";
+import { Decals, markKind } from "./decals";
+import { SnowCover } from "./snow";
+import { SeasonClock, SEASON_LENGTH, type SeasonName } from "./seasons";
+import { rampLift, SPEED_LIMIT_KMH } from "./road";
+import { defaultMaterial, type ShadingContext } from "./foliage";
+import { QUALITY, type Quality } from "./quality";
+import { createSky } from "./sky";
+import { Track, Tracks } from "./tracks";
+import { Boost } from "./boost";
+import { Boards, type NearBoard } from "./boards";
+import { decodePng } from "./png";
+import { World } from "./terrain";
+import { waterMaterial } from "./water";
+import { Autopilot, Vehicle, WHEELS, type DriveInput } from "./vehicle";
+import { WeatherClock, remapClamp, type WeatherName } from "./weather";
+import { Lightnings, RainLines } from "./weatherfx";
 
-export { JOB_COLORS, JOB_COST_HINTS, JOB_PRIORITIES, JOB_NAMES, JOB_LABELS, JOB_KIND, JOB_EFFECTS, BURSTY, type JobName } from './plan';
-export { QUALITY, QUALITY_ORDER, isQualityName, type Quality, type QualityName } from './quality';
-export { isWebGPUAvailable } from '@frameslice/adapter-three';
-export type { DriveInput } from './vehicle';
-export { TIMES, DAY_LENGTH, type TimeName } from './daycycle';
+export {
+  JOB_COLORS,
+  JOB_COST_HINTS,
+  JOB_PRIORITIES,
+  JOB_NAMES,
+  JOB_LABELS,
+  JOB_KIND,
+  JOB_EFFECTS,
+  BURSTY,
+  type JobName,
+} from "./plan";
+export {
+  QUALITY,
+  QUALITY_ORDER,
+  isQualityName,
+  type Quality,
+  type QualityName,
+} from "./quality";
+export { isWebGPUAvailable } from "@frameslice/adapter-three";
+export type { DriveInput } from "./vehicle";
+export { TIMES, DAY_LENGTH, type TimeName } from "./daycycle";
 
-export { HEAVY_JOBS, type HeavyJob } from './plan';
-export { BOARDS, type NearBoard } from './boards';
-export { WEATHER_NAMES, type WeatherName } from './weather';
-import { type HeavyJob } from './plan';
+export { HEAVY_JOBS, type HeavyJob } from "./plan";
+export { BOARDS, type NearBoard } from "./boards";
+export { WEATHER_NAMES, type WeatherName } from "./weather";
+export { SEASON_NAMES, type SeasonName } from "./seasons";
+import { type HeavyJob } from "./plan";
 
 /** Staleness (frames since a job last ran) at which the minimap starts to grey out, and is fully grey. */
 export const STALE_FROM_FRAMES = 2;
@@ -106,6 +148,8 @@ export interface DemoOptions {
   weather?: WeatherName;
   /** Seconds into the weather script to start at. Default 0 (clear). */
   weatherStart?: number;
+  /** Season to start in and hold ("auto" runs the year). Default auto, from mid summer. */
+  season?: SeasonName;
 }
 
 export interface WorldInfo {
@@ -139,6 +183,25 @@ export interface WorldInfo {
   lakesInView: number;
   /** Md's board the jeep is driving past, if any (its link goes on the page). */
   nearBoard: NearBoard | null;
+  /** Season on screen, what picked it, and snow on the ground near the jeep (0..1). */
+  season: string;
+  seasonMode: SeasonName;
+  snow: number;
+  /** Landmarks built, and the last speed camera reading (km/h, over the limit). */
+  landmarks: number;
+  cameraKmh: number | null;
+  cameraOver: boolean;
+  /** Seconds ago the camera read the jeep, and gantries passed while the job was starved. */
+  cameraAgo: number | null;
+  camerasMissed: number;
+  speedLimit: number;
+  /** Mud on the jeep (0..1) and marks laid. */
+  dirt: number;
+  marks: number;
+  /** The photo: idle, waiting (frames so far), or the size of the last one. */
+  photo: "idle" | "waiting";
+  photoWaited: number;
+  photoSize: [number, number] | null;
 }
 
 export interface Demo {
@@ -169,6 +232,13 @@ export interface Demo {
   setTimeOfDay(t: TimeName | number, running?: boolean): void;
   /** Picks a weather, or "auto" to follow its own script again. Eases over a few seconds. */
   setWeather(w: WeatherName): void;
+  /** Picks a season, or "auto" to run the year again. */
+  setSeason(s: SeasonName): void;
+  /**
+   * Asks for a photo: a large still of the view, without the minimap. The
+   * "photo" job takes it when the scheduler gets to it (lowest priority, a long job).
+   */
+  takePhoto(): Promise<Blob>;
   /** Makes one job do its real work N times over (1 = normal). */
   setLoad(job: HeavyJob, times: number): void;
   readonly loads: Readonly<Record<HeavyJob, number>>;
@@ -185,7 +255,13 @@ const MAP_HALF = 90;
 
 function staleAmount(frames: number): number {
   if (Number.isNaN(frames)) return 0;
-  const t = Math.min(1, Math.max(0, (frames - STALE_FROM_FRAMES) / (STALE_FULL_FRAMES - STALE_FROM_FRAMES)));
+  const t = Math.min(
+    1,
+    Math.max(
+      0,
+      (frames - STALE_FROM_FRAMES) / (STALE_FULL_FRAMES - STALE_FROM_FRAMES),
+    ),
+  );
   return t * (2 - t);
 }
 
@@ -212,7 +288,11 @@ class CpuLayer implements ThreeLayer {
 class GpuLayer implements ThreeLayer {
   readonly target = null;
   constructor(
-    private readonly draw: (r: WebGPURenderer, timeSec: number, repeats: number) => void,
+    private readonly draw: (
+      r: WebGPURenderer,
+      timeSec: number,
+      repeats: number,
+    ) => void,
     private readonly compileFn: (r: WebGPURenderer) => Promise<void>,
     readonly weight = 1,
     readonly last = false,
@@ -220,12 +300,22 @@ class GpuLayer implements ThreeLayer {
   compile(r: WebGPURenderer): Promise<void> {
     return this.compileFn(r);
   }
-  render(r: WebGPURenderer, _t: RenderTarget | null, timeSec: number, repeats: number): void {
+  render(
+    r: WebGPURenderer,
+    _t: RenderTarget | null,
+    timeSec: number,
+    repeats: number,
+  ): void {
     this.draw(r, timeSec, repeats);
   }
 }
 
-async function compileInto(r: WebGPURenderer, scene: Parameters<WebGPURenderer['compileAsync']>[0], cam: Parameters<WebGPURenderer['compileAsync']>[1], target: RenderTarget | null) {
+async function compileInto(
+  r: WebGPURenderer,
+  scene: Parameters<WebGPURenderer["compileAsync"]>[0],
+  cam: Parameters<WebGPURenderer["compileAsync"]>[1],
+  target: RenderTarget | null,
+) {
   const prev = r.getRenderTarget();
   r.setRenderTarget(target);
   try {
@@ -235,10 +325,17 @@ async function compileInto(r: WebGPURenderer, scene: Parameters<WebGPURenderer['
   }
 }
 
-export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, opts: DemoOptions = {}): Promise<Demo> {
-  const jeepData = (opts.fetchBinary ?? defaultFetch)(new URL('./assets/jeep.bin', import.meta.url)).catch(() => null);
-  const boardPixels = (opts.fetchBinary ?? defaultFetch)(new URL('./assets/boards.png', import.meta.url))
-    .then(b => (b ? decodePng(b) : null))
+export async function createDemo(
+  canvas: HTMLCanvasElement | OffscreenCanvas,
+  opts: DemoOptions = {},
+): Promise<Demo> {
+  const jeepData = (opts.fetchBinary ?? defaultFetch)(
+    new URL("./assets/jeep.bin", import.meta.url),
+  ).catch(() => null);
+  const boardPixels = (opts.fetchBinary ?? defaultFetch)(
+    new URL("./assets/boards.png", import.meta.url),
+  )
+    .then((b) => (b ? decodePng(b) : null))
     .catch(() => null);
 
   const renderer = new WebGPURenderer({
@@ -247,7 +344,7 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
     alpha: false,
     trackTimestamp: true,
     forceWebGL: opts.forceWebGL ?? false,
-    powerPreference: 'high-performance',
+    powerPreference: "high-performance",
   });
   await renderer.init();
   let quality = opts.quality ?? QUALITY.medium;
@@ -276,7 +373,14 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
   // object group, which three only refreshes when the object itself changes, so
   // static meshes (the ground chunks) kept the camera position from their first frame.
   const camPos = uniform(new Vector3()).setGroup(renderGroup);
-  const fogFactor = smoothstep(quality.fog[0], quality.fog[1], distance(positionWorld, camPos)).pow(1.6);
+  // Ours: a sandstorm pulls the fog in close.
+  const fogNear = uniform(quality.fog[0]).setGroup(renderGroup);
+  const fogFar = uniform(quality.fog[1]).setGroup(renderGroup);
+  const fogFactor = smoothstep(
+    fogNear,
+    fogFar,
+    distance(positionWorld, camPos),
+  ).pow(1.6);
   scene.fogNode = fog(cycle.fog, fogFactor);
 
   const hemi = new HemisphereLight(PALETTE.hemiSky, PALETTE.hemiGround, 1.25);
@@ -311,21 +415,39 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
   // Bruno's wheel tracks (Tracks.js): one ribbon per wheel, drawn by the "tracks" job.
   const tracks = new Tracks();
   const wheelTracks = WHEELS.map(() => tracks.add(new Track(0.5)));
-  const worldXZ = positionWorld.xz as unknown as Node<'vec2'>;
+  const worldXZ = positionWorld.xz as unknown as Node<"vec2">;
   // His terrainNode: grass amount x (1 - tracks), so the floor goes from grass to dirt where the wheels went.
-  const floorGrass = attribute('grass', 'float').mul(tracks.node(worldXZ).oneMinus());
+  const floorGrass = attribute("grass", "float").mul(
+    tracks.node(worldXZ).oneMinus(),
+  );
   // Ours: rain darkens the ground, the dirt road more than the grass (wet earth).
   const wet = uniform(0).setGroup(renderGroup);
-  const floorMix = floorGrass.add(attribute('grass', 'float').oneMinus());
+  const floorMix = floorGrass.add(attribute("grass", "float").oneMinus());
+  // Ours: snow laid per vertex by the seasons job (snow.ts), thinner in the wheel tracks.
+  const floorSnow = attribute("snow", "float").mul(
+    tracks.node(worldXZ).mul(0.6).oneMinus(),
+  );
   const terrainMat = defaultMaterial(shading, {
-    colorNode: mix(color(0xffa94e), attribute('color', 'vec3'), floorMix).mul(
-      wet.mul(mix(0.42, 0.18, floorMix.clamp(0, 1))).oneMinus(),
-    ) as unknown as Node<'vec3'>,
+    colorNode: mix(
+      mix(color(0xffa94e), attribute("color", "vec3"), floorMix).mul(
+        wet.mul(mix(0.42, 0.18, floorMix.clamp(0, 1))).oneMinus(),
+      ),
+      vec3(0.9, 0.93, 0.98),
+      floorSnow,
+    ) as unknown as Node<"vec3">,
     lightBounce: false,
-    shadowNode: floorGrass.mul(grassFieldFade(worldXZ, grassCenter, quality.grassSize)) as unknown as Node<'float'>,
+    shadowNode: floorGrass.mul(
+      grassFieldFade(worldXZ, grassCenter, quality.grassSize),
+    ) as unknown as Node<"float">,
   });
   scene.add(ground);
-  const field = new ChunkField(world, ground, terrainMat, quality.radius, quality.segments);
+  const field = new ChunkField(
+    world,
+    ground,
+    terrainMat,
+    quality.radius,
+    quality.segments,
+  );
 
   const propsGroup = new Group();
   scene.add(propsGroup);
@@ -337,9 +459,29 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
     shading,
     night: cycle.night,
   });
-  field.onDrop = c => props.release(c);
-  const boards = new Boards(world, propsGroup, shading, cycle.night, await boardPixels, quality.shadowMap > 0);
-  const water = waterMaterial({ cycle, perlin: props.foliage.perlin, time: props.foliage.wind.localTime, fogFactor });
+  const landmarks = new Landmarks(world, props.kit, propsGroup, cycle.night);
+  field.onDrop = (c) => {
+    props.release(c);
+    landmarks.release(c);
+  };
+  vehicle.lift = (x, z) =>
+    rampLift(world, x, z, (i) => landmarks.liveRamps.has(i));
+  const decals = new Decals(propsGroup);
+  const snowCover = new SnowCover(world);
+  const boards = new Boards(
+    world,
+    propsGroup,
+    shading,
+    cycle.night,
+    await boardPixels,
+    quality.shadowMap > 0,
+  );
+  const water = waterMaterial({
+    cycle,
+    perlin: props.foliage.perlin,
+    time: props.foliage.wind.localTime,
+    fogFactor,
+  });
   field.waterMaterial = water;
 
   const grass = new Grass(world, scene as unknown as Group, {
@@ -349,10 +491,15 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
     wind: props.foliage.wind,
     perlin: props.foliage.perlin,
     center: grassCenter,
-    tracks: xz => tracks.node(xz),
+    tracks: (xz) => tracks.node(xz),
   });
   const dust = new Dust(scene as unknown as Group);
-  const fireflies = new Fireflies(world, scene as unknown as Group, cycle.night, quality.radius >= 3 ? 140 : 90);
+  const fireflies = new Fireflies(
+    world,
+    scene as unknown as Group,
+    cycle.night,
+    quality.radius >= 3 ? 140 : 90,
+  );
   const jeep = new JeepModel(await jeepData);
   scene.add(jeep.root);
   const boost = new Boost(scene as unknown as Group);
@@ -363,15 +510,39 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
 
   // The weather, on its own clock (see weather.ts and weatherfx.ts).
   const weather = new WeatherClock(opts.weatherStart ?? 0);
-  if (opts.weather && opts.weather !== 'auto') weather.set(opts.weather, true);
-  const rain = new RainLines(world, scene as unknown as Group, mix(cycle.horizon, vec3(0.85, 0.9, 1), 0.4) as unknown as Node<'vec3'>);
+  if (opts.weather && opts.weather !== "auto") weather.set(opts.weather, true);
+  const SEASON_START: Record<Exclude<SeasonName, "auto">, number> = {
+    spring: 0.125,
+    summer: 0.375,
+    autumn: 0.625,
+    winter: 0.875,
+  };
+  const seasons = new SeasonClock(
+    opts.season && opts.season !== "auto"
+      ? SEASON_START[opts.season] * SEASON_LENGTH
+      : undefined,
+  );
+  if (opts.season) seasons.set(opts.season);
+  seasons.advance(0, 0);
+  const rain = new RainLines(
+    world,
+    scene as unknown as Group,
+    mix(cycle.horizon, vec3(0.85, 0.9, 1), 0.4) as unknown as Node<"vec3">,
+  );
   const lightnings = new Lightnings(world, scene as unknown as Group);
 
   // --- Cameras -------------------------------------------------------------
   const camera = new PerspectiveCamera(FOV, 1, 0.3, 1000);
   camera.layers.enable(1);
   const look = new Vector3();
-  const mapCam = new OrthographicCamera(-MAP_HALF, MAP_HALF, MAP_HALF, -MAP_HALF, 1, 600);
+  const mapCam = new OrthographicCamera(
+    -MAP_HALF,
+    MAP_HALF,
+    MAP_HALF,
+    -MAP_HALF,
+    1,
+    600,
+  );
 
   const placeCamera = (dt: number) => {
     const fx = vehicle.forwardX;
@@ -399,22 +570,43 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
   let held = false;
   const _jeepScreen = new Vector3();
   const beforeBatch = (t: number) => {
-    const dt = held ? 1 / 60 : Number.isNaN(lastT) ? 0 : Math.min(0.1, Math.max(0, t - lastT));
+    const dt = held
+      ? 1 / 60
+      : Number.isNaN(lastT)
+        ? 0
+        : Math.min(0.1, Math.max(0, t - lastT));
     lastT = t;
-    vehicle.update(dt, autopilot ? pilot.input(vehicle, !!manual.boost) : manual);
+    vehicle.update(
+      dt,
+      autopilot ? pilot.input(vehicle, !!manual.boost) : manual,
+    );
     // The weather's state moves every frame (cheap); its drops and strikes are the weather job.
     const w = weather.advance(dt);
+    // Ours: the sandstorm browns the sky and pulls the fog in.
+    cycle.sand = w.dust;
+    fogNear.value = quality.fog[0] * (1 - 0.85 * w.dust);
+    fogFar.value = quality.fog[1] * (1 - 0.78 * w.dust);
+    // The year moves every frame (cheap); the snow and leaves follow in the seasons job.
+    seasons.advance(dt, w.snow, w.rain + Math.max(0, w.temperature) / 30);
+    landmarks.fade(dt);
+    for (const p of photoWanted) p.frames++;
     // Ours: clouds grey the sky, a charged storm sky a little more.
-    cycle.overcast = remapClamp(w.clouds, 0.1, 1, 0, 0.8) + 0.2 * remapClamp(w.lightning, 0, 0.9, 0, 1);
+    cycle.overcast =
+      remapClamp(w.clouds, 0.1, 1, 0, 0.8) +
+      0.2 * remapClamp(w.lightning, 0, 0.9, 0, 1);
     cycle.flash = lightnings.flash;
     // His Wind.js: the wind's strength follows the weather.
     props.foliage.wind.strength.value = remapClamp(w.wind, 0, 1, 0.25, 1.1);
     // Ours: the ground gets wet in the rain and dries more slowly.
     const wetGoal = Math.min(1, w.rain * 1.4) * (w.snow > 0.3 ? 0.4 : 1);
-    wet.value += (wetGoal - wet.value) * Math.min(1, dt / (wetGoal > wet.value ? 12 : 35));
+    wet.value +=
+      (wetGoal - wet.value) * Math.min(1, dt / (wetGoal > wet.value ? 12 : 35));
     cycle.advance(dt);
     sun.color.copy(cycle.lightColor);
-    sun.intensity = 3.6 * Math.min(1.5, cycle.state.intensity / 1.2) * (1 - 0.35 * cycle.state.night);
+    sun.intensity =
+      3.6 *
+      Math.min(1.5, cycle.state.intensity / 1.2) *
+      (1 - 0.35 * cycle.state.night);
     hemi.color.copy(cycle.hemiColor);
     // The jeep keeps its own colours all day: only the light's brightness reaches it.
     const lc = sun.color;
@@ -455,37 +647,127 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
     boards.update(vehicle.x, vehicle.z);
     // The field sits a little ahead of the jeep, where the camera looks.
     const ahead = grass.size * 0.18;
-    grass.focusOn(vehicle.x + vehicle.forwardX * ahead, vehicle.z + vehicle.forwardZ * ahead);
+    grass.focusOn(
+      vehicle.x + vehicle.forwardX * ahead,
+      vehicle.z + vehicle.forwardZ * ahead,
+    );
     sun.target.position.set(vehicle.x, vehicle.y, vehicle.z);
     const ld = cycle.lightDir.value;
-    sun.position.set(vehicle.x + ld.x * 150, vehicle.y + ld.y * 150, vehicle.z + ld.z * 150);
+    sun.position.set(
+      vehicle.x + ld.x * 150,
+      vehicle.y + ld.y * 150,
+      vehicle.z + ld.z * 150,
+    );
     sky.clock.value = t;
     // Wind time, and where the jeep sits on screen for the see-through leaves.
     _jeepScreen.set(vehicle.x, vehicle.y + 0.8, vehicle.z);
     const jeepDist = camera.position.distanceTo(_jeepScreen);
     _jeepScreen.project(camera);
-    props.foliage.update(dt, _jeepScreen.x * 0.5 + 0.5, 0.5 - _jeepScreen.y * 0.5, jeepDist);
-    composite.mapStale.value = opts.staleness ? staleAmount(opts.staleness('minimap')) : 0;
+    props.foliage.update(
+      dt,
+      _jeepScreen.x * 0.5 + 0.5,
+      0.5 - _jeepScreen.y * 0.5,
+      jeepDist,
+    );
+    composite.mapStale.value = opts.staleness
+      ? staleAmount(opts.staleness("minimap"))
+      : 0;
   };
 
-  const adapter = new ThreeAdapter(renderer, { pressure: opts.pressure ?? 1, beforeBatch });
+  const adapter = new ThreeAdapter(renderer, {
+    pressure: opts.pressure ?? 1,
+    beforeBatch,
+  });
 
   // --- Targets and passes --------------------------------------------------
-  const sceneRT = new RenderTarget(1, 1, { type: HalfFloatType, samples: quality.msaa, depthBuffer: true });
-  const mapRT = new RenderTarget(MAP_SIZE, MAP_SIZE, { depthBuffer: true, samples: 0 });
+  const sceneRT = new RenderTarget(1, 1, {
+    type: HalfFloatType,
+    samples: quality.msaa,
+    depthBuffer: true,
+  });
+  const mapRT = new RenderTarget(MAP_SIZE, MAP_SIZE, {
+    depthBuffer: true,
+    samples: 0,
+  });
   const bloom = createBloom(sceneRT.texture);
-  const composite = createComposite({ scene: sceneRT.texture, bloom: bloom.texture, minimap: mapRT.texture });
+  const composite = createComposite({
+    scene: sceneRT.texture,
+    bloom: bloom.texture,
+    minimap: mapRT.texture,
+  });
   const load = createLoad();
 
   // --- Jobs ------------------------------------------------------------------
   let lastDust = Number.NaN;
   let lastWeather = Number.NaN;
-  const loads: Record<HeavyJob, number> = { terrain: 1, grass: 1, dust: 1, sky: 1, minimap: 1, bloom: 1, weather: 1 };
+  let lastLandmarks = Number.NaN;
+  let lastDecals = Number.NaN;
+  let lastSeasons = Number.NaN;
+  const since = (t: number, last: number) =>
+    held || Number.isNaN(last) ? 1 / 60 : Math.min(0.1, Math.max(0, t - last));
+  const muddy = () => {
+    const water = world.water(vehicle.x, vehicle.z);
+    return (
+      !vehicle.airborne && (wet.value > 0.3 || (!!water && water.depth > -0.3))
+    );
+  };
+  const rearWheels: [number, number][] = [
+    [-0.65, -1.25],
+    [0.65, -1.25],
+  ];
+  // The photo: wanted (with how many frames it has waited) until the job takes it.
+  let photoWanted: {
+    resolve: (b: Blob) => void;
+    reject: (e: unknown) => void;
+    frames: number;
+  }[] = [];
+  let photoSize: [number, number] | null = null;
+  const takeShot = (r: Parameters<ThreeLayer["render"]>[0]) => {
+    if (photoWanted.length === 0) return;
+    const want = photoWanted;
+    photoWanted = [];
+    const ratio = Math.min(
+      3,
+      Math.sqrt(4e6 / Math.max(1, cssW * cssH)),
+      3840 / Math.max(1, cssW),
+    );
+    const keep = renderer.getPixelRatio();
+    try {
+      renderer.setPixelRatio(Math.max(keep, ratio));
+      applySize(cssW, cssH);
+      composite.mapRect.value.z = 0;
+      renderPass(r, scene, camera, sceneRT, true, fogColor.getHex(), 1);
+      bloom.render(r, 1);
+      renderPass(r, composite.quad, composite.quad.camera, null, true, 0, 1);
+      const src = canvas as unknown as OffscreenCanvas;
+      const out = new OffscreenCanvas(src.width, src.height);
+      out.getContext("2d")!.drawImage(src, 0, 0);
+      photoSize = [src.width, src.height];
+      out.convertToBlob({ type: "image/jpeg", quality: 0.92 }).then(
+        (b) => want.forEach((p) => p.resolve(b)),
+        (e) => want.forEach((p) => p.reject(e)),
+      );
+    } catch (e) {
+      want.forEach((p) => p.reject(e));
+    } finally {
+      renderer.setPixelRatio(keep);
+      applySize(cssW, cssH);
+    }
+  };
+  const loads: Record<HeavyJob, number> = {
+    terrain: 1,
+    grass: 1,
+    dust: 1,
+    sky: 1,
+    minimap: 1,
+    bloom: 1,
+    weather: 1,
+  };
   const wheelDust: [number, number, number][] = [
     [0, 0, 0],
     [0, 0, 0],
   ];
-  const layers: Record<JobName | 'draw', ThreeLayer> = {
+  const layers: Record<JobName | "draw", ThreeLayer> = {
     terrain: new CpuLayer(() => field.build(1, 4)),
     props: new CpuLayer(() => {
       let n = 0;
@@ -501,8 +783,11 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
       grass.layout(3);
       grass.flush();
     }),
-    dust: new CpuLayer(t => {
-      const dt = held || Number.isNaN(lastDust) ? 1 / 60 : Math.min(0.1, Math.max(0, t - lastDust));
+    dust: new CpuLayer((t) => {
+      const dt =
+        held || Number.isNaN(lastDust)
+          ? 1 / 60
+          : Math.min(0.1, Math.max(0, t - lastDust));
       lastDust = t;
       for (let i = 0; i < 2; i++) {
         const [x, z] = vehicle.toWorld(i === 0 ? -0.65 : 0.65, -1.25);
@@ -516,30 +801,118 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
       const n = loads.dust;
       for (let k = 0; k < n; k++) {
         dust.step(dt / n);
-        if (cycle.night.value > 0.3) fireflies.step(dt / n, vehicle.x + vehicle.forwardX * 18, vehicle.z + vehicle.forwardZ * 18);
+        if (cycle.night.value > 0.3)
+          fireflies.step(
+            dt / n,
+            vehicle.x + vehicle.forwardX * 18,
+            vehicle.z + vehicle.forwardZ * 18,
+          );
       }
     }),
-    weather: new CpuLayer(t => {
-      const dt = held || Number.isNaN(lastWeather) ? 1 / 60 : Math.min(0.1, Math.max(0, t - lastWeather));
+    weather: new CpuLayer((t) => {
+      const dt =
+        held || Number.isNaN(lastWeather)
+          ? 1 / 60
+          : Math.min(0.1, Math.max(0, t - lastWeather));
       lastWeather = t;
       const w = weather.state;
       rain.apply(w, dt);
       // The drops loop in a square a little ahead of the jeep, where the camera looks.
-      if (rain.active) rain.place(vehicle.x + vehicle.forwardX * 20, vehicle.z + vehicle.forwardZ * 20, loads.weather);
-      lightnings.step(dt, w.lightning, vehicle.x, vehicle.z, vehicle.forwardX, vehicle.forwardZ, vehicle.speed);
+      if (rain.active)
+        rain.place(
+          vehicle.x + vehicle.forwardX * 20,
+          vehicle.z + vehicle.forwardZ * 20,
+          loads.weather,
+        );
+      lightnings.step(
+        dt,
+        w.lightning,
+        vehicle.x,
+        vehicle.z,
+        vehicle.forwardX,
+        vehicle.forwardZ,
+        vehicle.speed,
+      );
     }),
+    landmarks: new CpuLayer((t) => {
+      const dt = since(t, lastLandmarks);
+      lastLandmarks = t;
+      let n = 0;
+      for (const c of field.chunks.values()) {
+        if (c.mesh && !c.landmarksPlaced) {
+          landmarks.place(c);
+          if (++n >= 2) break;
+        }
+      }
+      props.kit.flush();
+      landmarks.update(
+        dt,
+        t,
+        vehicle.x,
+        vehicle.z,
+        vehicle.speed,
+        cycle.night.value,
+      );
+    }),
+    decals: new CpuLayer((t) => {
+      const dt = since(t, lastDecals);
+      lastDecals = t;
+      const mud = muddy();
+      const kind = markKind({
+        lateral: vehicle.lateral,
+        braking: vehicle.braking,
+        sinceLanding: vehicle.sinceLanding,
+        speed: vehicle.speed,
+        muddy: mud,
+      });
+      decals.time.value = t;
+      for (let i = 0; i < 2; i++) {
+        const [x, z] = vehicle.toWorld(rearWheels[i]![0], rearWheels[i]![1]);
+        decals.wheel(
+          i,
+          x,
+          world.height(x, z) + vehicle.lift(x, z),
+          z,
+          vehicle.airborne ? null : kind,
+          t,
+        );
+      }
+      decals.flush();
+      decals.soil(mud && Math.abs(vehicle.speed) > 2, vehicle.speed, dt);
+      jeep.dirt.value = decals.dirt;
+      dust.mud.value = mud ? 1 : 0;
+    }),
+    seasons: new CpuLayer((t) => {
+      const dt = since(t, lastSeasons);
+      lastSeasons = t;
+      const s = seasons.state;
+      snowCover.run(
+        field.chunks.values(),
+        s.snow,
+        s.autumn,
+        vehicle.x,
+        vehicle.z,
+        dt,
+      );
+    }),
+    photo: new GpuLayer(
+      (r) => takeShot(r),
+      async () => {},
+      0,
+    ),
     tracks: new GpuLayer(
       (r, _t, repeats) => {
         for (let i = 0; i < repeats; i++) tracks.render(r);
       },
-      r => tracks.compile(r),
+      (r) => tracks.compile(r),
       0.3,
     ),
     sky: new GpuLayer(
       (r, _t, repeats) => {
-        for (let i = 0; i < repeats * loads.sky; i++) renderPass(r, sky.quad, sky.quad.camera, sky.target);
+        for (let i = 0; i < repeats * loads.sky; i++)
+          renderPass(r, sky.quad, sky.quad.camera, sky.target);
       },
-      r => compileInto(r, sky.quad, sky.quad.camera, sky.target),
+      (r) => compileInto(r, sky.quad, sky.quad.camera, sky.target),
     ),
     minimap: new GpuLayer(
       (r, _t, repeats) => {
@@ -547,14 +920,15 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
         mapCam.up.set(vehicle.forwardX, 0, vehicle.forwardZ);
         mapCam.lookAt(vehicle.x, vehicle.y, vehicle.z);
         props.foliage.seeThrough.value = 0;
-        for (let i = 0; i < repeats * loads.minimap; i++) renderPass(r, scene, mapCam, mapRT, true, fogColor.getHex(), 1);
+        for (let i = 0; i < repeats * loads.minimap; i++)
+          renderPass(r, scene, mapCam, mapRT, true, fogColor.getHex(), 1);
         props.foliage.seeThrough.value = 1;
       },
-      r => compileInto(r, scene, mapCam, mapRT),
+      (r) => compileInto(r, scene, mapCam, mapRT),
     ),
     bloom: new GpuLayer(
       (r, _t, repeats) => bloom.render(r, repeats * loads.bloom),
-      r => bloom.compile(r),
+      (r) => bloom.compile(r),
     ),
     draw: new GpuLayer(
       (r, t) => {
@@ -562,7 +936,7 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
         renderPass(r, scene, camera, sceneRT, true, fogColor.getHex(), 1);
         renderPass(r, composite.quad, composite.quad.camera, null, true, 0, 1);
       },
-      async r => {
+      async (r) => {
         await compileInto(r, scene, camera, sceneRT);
         await compileInto(r, composite.quad, composite.quad.camera, null);
         await load.compile(r);
@@ -575,18 +949,68 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
   const hasWork: Partial<Record<JobName, () => boolean>> = {
     terrain: () => field.pending > 0,
     props: () => {
-      for (const c of field.chunks.values()) if (c.mesh && !c.propsPlaced) return true;
+      for (const c of field.chunks.values())
+        if (c.mesh && !c.propsPlaced) return true;
       return false;
     },
     grass: () => grass.pending > 0,
-    dust: () => dust.busy || Math.abs(vehicle.speed) > 2.5 || cycle.night.value > 0.3,
+    dust: () =>
+      dust.busy || Math.abs(vehicle.speed) > 2.5 || cycle.night.value > 0.3,
     // Waits like a process on I/O while the jeep stands still: nothing new to draw.
     tracks: () => tracks.draws === 0 || Math.abs(vehicle.speed) > 0.05,
+    landmarks: () => {
+      for (const c of field.chunks.values())
+        if (c.mesh && !c.landmarksPlaced) return true;
+      return (
+        landmarks.beamsWanted(vehicle.x, vehicle.z, cycle.night.value) ||
+        landmarks.cameraNear(vehicle.z)
+      );
+    },
+    decals: () => {
+      const mud = muddy();
+      return (
+        decals.dirt > 0.002 ||
+        mud ||
+        markKind({
+          lateral: vehicle.lateral,
+          braking: vehicle.braking,
+          sinceLanding: vehicle.sinceLanding,
+          speed: vehicle.speed,
+          muddy: mud,
+        }) !== null
+      );
+    },
+    seasons: () =>
+      snowCover.pending(
+        field.chunks.values(),
+        seasons.state.snow,
+        seasons.state.autumn,
+      ),
+    photo: () => photoWanted.length > 0,
     // Waits while the sky is clear: no drops to move, no strikes to start.
-    weather: () => weather.state.rain > 0.001 || rain.active || lightnings.active || weather.state.lightning > 0,
+    weather: () =>
+      weather.state.rain > 0.001 ||
+      weather.state.dust > 0.001 ||
+      rain.active ||
+      lightnings.active ||
+      weather.state.lightning > 0,
   };
-  const optional: JobName[] = ['terrain', 'props', 'grass', 'tracks', 'dust', 'sky', 'minimap', 'bloom', 'weather'];
-  const jobs: JobSpec<ThreeLayer>[] = optional.map(name => ({
+  const optional: JobName[] = [
+    "terrain",
+    "props",
+    "grass",
+    "tracks",
+    "dust",
+    "sky",
+    "minimap",
+    "bloom",
+    "weather",
+    "landmarks",
+    "decals",
+    "seasons",
+    "photo",
+  ];
+  const jobs: JobSpec<ThreeLayer>[] = optional.map((name) => ({
     name,
     priority: JOB_PRIORITIES[name],
     costHintMs: JOB_COST_HINTS[name],
@@ -594,8 +1018,14 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
     handle: layers[name],
     ...(hasWork[name] ? { hasWork: hasWork[name] } : {}),
   }));
-  jobs.push({ name: 'draw', mandatory: true, costHintMs: JOB_COST_HINTS.draw, color: JOB_COLORS.draw, handle: layers.draw });
-  const all: ThreeLayer[] = [...optional.map(n => layers[n]), layers.draw];
+  jobs.push({
+    name: "draw",
+    mandatory: true,
+    costHintMs: JOB_COST_HINTS.draw,
+    color: JOB_COLORS.draw,
+    handle: layers.draw,
+  });
+  const all: ThreeLayer[] = [...optional.map((n) => layers[n]), layers.draw];
 
   // --- Size ------------------------------------------------------------------
   const size = new Vector2();
@@ -616,24 +1046,41 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
     camera.aspect = aspect;
     // Tall phone screens: widen the vertical view so the road ahead still shows.
     const halfTan = Math.tan(MathUtils.degToRad(FOV / 2));
-    camera.fov = aspect < 1.2 ? Math.min(78, MathUtils.radToDeg(2 * Math.atan((halfTan * 1.2) / aspect))) : FOV;
+    camera.fov =
+      aspect < 1.2
+        ? Math.min(
+            78,
+            MathUtils.radToDeg(2 * Math.atan((halfTan * 1.2) / aspect)),
+          )
+        : FOV;
     camera.updateProjectionMatrix();
   };
 
-  const cw = 'clientWidth' in canvas ? canvas.clientWidth : 0;
-  const ch = 'clientHeight' in canvas ? canvas.clientHeight : 0;
+  const cw = "clientWidth" in canvas ? canvas.clientWidth : 0;
+  const ch = "clientHeight" in canvas ? canvas.clientHeight : 0;
   applySize(cw || canvas.width || 1, ch || canvas.height || 1);
 
   // --- Warm-up: the whole neighbourhood exists before the first frame -------
   beforeBatch(0);
   field.build(Infinity);
-  for (const c of field.chunks.values()) if (c.mesh && !c.propsPlaced) props.place(c);
+  for (const c of field.chunks.values())
+    if (c.mesh && !c.propsPlaced) props.place(c);
   props.flush();
+  for (const c of field.chunks.values())
+    if (c.mesh && !c.landmarksPlaced) landmarks.place(c);
+  props.kit.flush();
+  snowCover.settle(
+    field.chunks.values(),
+    seasons.state.snow,
+    seasons.state.autumn,
+    vehicle.x,
+    vehicle.z,
+  );
   grass.layout(Infinity);
   grass.flush();
   // Compile the rain and the lightning now, so the first storm does not stall a frame.
   const weatherMeshes = [rain.mesh, ...lightnings.meshes];
-  const shown = weatherMeshes.map(m => m.visible);
+  const shown = weatherMeshes.map((m) => m.visible);
   for (const m of weatherMeshes) m.visible = true;
   await adapter.compileLayers(all);
   weatherMeshes.forEach((m, i) => (m.visible = shown[i]!));
@@ -651,7 +1098,7 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
       applySize(width, height);
       adapter.renderLayers([layers.bloom, layers.minimap, layers.draw]);
     },
-    setPressure: x => adapter.setPressure(x),
+    setPressure: (x) => adapter.setPressure(x),
     get quality() {
       return quality;
     },
@@ -681,7 +1128,8 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
     renderAll: () => adapter.renderUnscheduled(all),
     setInput(input) {
       manual = input;
-      if (input.throttle !== 0 || input.steer !== 0 || input.brake) autopilot = false;
+      if (input.throttle !== 0 || input.steer !== 0 || input.brake)
+        autopilot = false;
     },
     setAutopilot(on) {
       autopilot = on;
@@ -696,11 +1144,19 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
     setWeather(w) {
       weather.set(w);
     },
+    setSeason(sn) {
+      seasons.set(sn);
+    },
+    takePhoto() {
+      return new Promise<Blob>((resolve, reject) =>
+        photoWanted.push({ resolve, reject, frames: 0 }),
+      );
+    },
     setLoad(job, times) {
       const n = Math.max(1, Math.min(64, Math.round(times)));
       loads[job] = n;
-      if (job === 'terrain') field.extraBuilds = n - 1;
-      if (job === 'grass') grass.extraPasses = n - 1;
+      if (job === "terrain") field.extraBuilds = n - 1;
+      if (job === "grass") grass.extraPasses = n - 1;
     },
     get loads() {
       return loads;
@@ -735,12 +1191,30 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
         rainLookups: rain.lookups,
         lakesInView: field.lakesInView,
         nearBoard: boards.nearest(),
+        season: seasons.state.name,
+        seasonMode: seasons.mode,
+        snow: seasons.state.snow,
+        landmarks: landmarks.built,
+        cameraKmh: landmarks.reading ? landmarks.reading.kmh : null,
+        cameraOver: landmarks.reading?.over ?? false,
+        cameraAgo: landmarks.reading
+          ? Math.max(0, lastT - landmarks.reading.at)
+          : null,
+        camerasMissed: landmarks.missed,
+        speedLimit: SPEED_LIMIT_KMH,
+        dirt: decals.dirt,
+        marks: decals.laid,
+        photo: photoWanted.length > 0 ? "waiting" : "idle",
+        photoWaited: photoWanted[0]?.frames ?? 0,
+        photoSize,
       };
     },
     dispose() {
       field.dispose();
       props.dispose();
       boards.dispose();
+      landmarks.dispose();
+      decals.dispose();
       grass.dispose();
       tracks.dispose();
       dust.dispose();

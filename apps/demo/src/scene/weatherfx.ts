@@ -35,7 +35,7 @@ import {
   Vector3,
   type Group,
   type Node,
-} from 'three/webgpu';
+} from "three/webgpu";
 import {
   Fn,
   attribute,
@@ -62,10 +62,10 @@ import {
   vec3,
   vec4,
   vertexIndex,
-} from 'three/tsl';
-import { alea } from './foliage';
-import type { World } from './terrain';
-import { remapClamp, type WeatherState } from './weather';
+} from "three/tsl";
+import { alea } from "./foliage";
+import type { World } from "./terrain";
+import { remapClamp, type WeatherState } from "./weather";
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
@@ -89,6 +89,8 @@ export class RainLines {
   readonly visibleRatio = uniform(0);
   /** 1 for snow: lighter, rounder flakes. */
   readonly snowy = uniform(0);
+  /** 1 in a sandstorm (ours): low, fast, nearly flat streaks of sand. */
+  readonly sandy = uniform(0);
   speed = 0.25;
   private readonly drops: InstancedBufferAttribute;
   private readonly cellX = new Float64Array(RAIN_COUNT).fill(Number.NaN);
@@ -100,16 +102,22 @@ export class RainLines {
   constructor(
     private readonly world: World,
     group: Group,
-    tint: Node<'vec3'>,
+    tint: Node<"vec3">,
   ) {
     // His geometry: four corners with an offset (x across, y along the line).
     const g = new BufferGeometry();
-    g.setAttribute('position', new Float32BufferAttribute(new Float32Array(12), 3));
-    g.setAttribute('corner', new Float32BufferAttribute([1, 1, 1, 0, 0, 0, 0, 1], 2));
+    g.setAttribute(
+      "position",
+      new Float32BufferAttribute(new Float32Array(12), 3),
+    );
+    g.setAttribute(
+      "corner",
+      new Float32BufferAttribute([1, 1, 1, 0, 0, 0, 0, 1], 2),
+    );
     g.setIndex(new Uint16BufferAttribute([0, 3, 2, 2, 1, 0], 1));
 
     // Per drop: x, ground height, z, random (his random per line).
-    const r = alea('rain');
+    const r = alea("rain");
     const a = new Float32Array(RAIN_COUNT * 4);
     for (let i = 0; i < RAIN_COUNT; i++) {
       a[i * 4] = r();
@@ -121,17 +129,28 @@ export class RainLines {
     // The CPU keeps the square spots apart from the world spots it writes.
     this.home = a.slice();
 
-    const drop = instancedBufferAttribute(this.drops, 'vec4') as unknown as Node<'vec4'>;
+    const drop = instancedBufferAttribute(
+      this.drops,
+      "vec4",
+    ) as unknown as Node<"vec4">;
     // Both sides: his camera always sees the same face; ours drives in every direction.
-    const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: DoubleSide });
+    const m = new MeshBasicNodeMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: DoubleSide,
+    });
     m.fog = true;
     m.positionNode = Fn(() => {
-      const offset = attribute<'vec2'>('corner', 'vec2');
+      const offset = attribute<"vec2">("corner", "vec2");
       const tangent = vec2(0.707, -0.707);
       const random = drop.w;
       const p = vec3(drop.x, 0, drop.z).toVar();
       // Snow flakes are wider than rain lines so they read at our distance (ours).
-      const thick = mix(this.thickness, float(0.12), this.snowy);
+      const thick = mix(
+        mix(this.thickness, float(0.12), this.snowy),
+        float(0.06),
+        this.sandy,
+      );
       // Hidden drops get no width at all (his move them 99 m up, which our low camera would see).
       const visible = step(this.visibleRatio, fract(random.mul(99))).oneMinus();
       p.xz.addAssign(tangent.mul(offset.x.mul(thick).mul(visible)));
@@ -145,9 +164,17 @@ export class RainLines {
       p.xz.addAssign(tangent.mul(y.mul(this.incline).mul(-1)));
       p.y.assign(y.add(drop.y));
       return p;
-    })() as unknown as Node<'vec3'>;
-    m.colorNode = mix(tint, vec3(1, 1, 1), this.snowy.mul(0.7)) as unknown as Node<'vec3'>;
-    m.opacityNode = mix(float(0.6), float(0.95), this.snowy) as unknown as Node<'float'>;
+    })() as unknown as Node<"vec3">;
+    m.colorNode = mix(
+      mix(tint, vec3(1, 1, 1), this.snowy.mul(0.7)),
+      vec3(0.62, 0.43, 0.24),
+      this.sandy,
+    ) as unknown as Node<"vec3">;
+    m.opacityNode = mix(
+      mix(float(0.6), float(0.95), this.snowy),
+      float(0.5),
+      this.sandy,
+    ) as unknown as Node<"float">;
     this.material = m;
 
     this.mesh = new Mesh(g, m);
@@ -165,11 +192,23 @@ export class RainLines {
   /** His update: the weather sets how much rain or snow there is and how it falls. */
   apply(w: WeatherState, dt: number): void {
     const snowRatio = 1 - Math.pow(1 - Math.max(w.snow, 0), 4);
-    this.visibleRatio.value = Math.pow(w.rain, 2);
-    this.length.value = lerp(remapClamp(w.rain, 0, 1, 1, 3), 0.1, snowRatio);
-    this.speed = lerp(remapClamp(w.rain, 0, 1, 0.2, 0.4), 0.05, snowRatio);
-    this.incline.value = remapClamp(w.wind, 0, 1, 0.1, 0.4);
-    this.snowy.value = snowRatio;
+    // Ours: in a sandstorm the same lines carry sand, low and nearly flat in the wind.
+    const sand = remapClamp(w.dust, 0.15, 0.8, 0, 1);
+    this.visibleRatio.value = Math.max(Math.pow(w.rain, 2), sand * 0.85);
+    this.length.value = lerp(
+      lerp(remapClamp(w.rain, 0, 1, 1, 3), 0.1, snowRatio),
+      1.6,
+      sand,
+    );
+    this.speed = lerp(
+      lerp(remapClamp(w.rain, 0, 1, 0.2, 0.4), 0.05, snowRatio),
+      0.9,
+      sand,
+    );
+    this.incline.value = lerp(remapClamp(w.wind, 0, 1, 0.1, 0.4), 2.2, sand);
+    this.elevation.value = lerp(20, 5, sand);
+    this.snowy.value = snowRatio * (1 - sand);
+    this.sandy.value = sand;
     this.mesh.visible = this.visibleRatio.value > 0.00001;
     if (this.mesh.visible) this.localTime.value += dt * this.speed;
   }
@@ -198,7 +237,10 @@ export class RainLines {
       const z = hz + RAIN_SIZE * Math.round((cz - hz) / RAIN_SIZE);
       const due = (i - refreshFrom + RAIN_COUNT) % RAIN_COUNT < slice;
       if (due || x !== this.cellX[i] || z !== this.cellZ[i]) {
-        a[i * 4 + 1] = Math.max(this.world.height(x, z), this.world.waterLevel(x, z));
+        a[i * 4 + 1] = Math.max(
+          this.world.height(x, z),
+          this.world.waterLevel(x, z),
+        );
         this.cellX[i] = x;
         this.cellZ[i] = z;
         looked++;
@@ -208,7 +250,11 @@ export class RainLines {
     }
     // Heavy setting: the whole look-up again, as many times as asked (real work, same result).
     for (let k = RAIN_SLICE * load; k > RAIN_COUNT; k -= RAIN_COUNT) {
-      for (let i = 0; i < RAIN_COUNT; i++) a[i * 4 + 1] = Math.max(this.world.height(a[i * 4]!, a[i * 4 + 2]!), this.world.waterLevel(a[i * 4]!, a[i * 4 + 2]!));
+      for (let i = 0; i < RAIN_COUNT; i++)
+        a[i * 4 + 1] = Math.max(
+          this.world.height(a[i * 4]!, a[i * 4 + 2]!),
+          this.world.waterLevel(a[i * 4]!, a[i * 4 + 2]!),
+        );
       looked += RAIN_COUNT;
     }
     this.next = (this.next + RAIN_SLICE) % RAIN_COUNT;
@@ -242,12 +288,16 @@ function lineGeometry(points: Vector3[]): BufferGeometry {
       directions.set([d.x, d.y, d.z], i * 6 + k * 3);
       ratios[i * 2 + k] = i / (count - 1);
     }
-    if (i < count - 1) indices.set([i * 2 + 2, i * 2, i * 2 + 1, i * 2 + 1, i * 2 + 3, i * 2 + 2], i * 6);
+    if (i < count - 1)
+      indices.set(
+        [i * 2 + 2, i * 2, i * 2 + 1, i * 2 + 1, i * 2 + 3, i * 2 + 2],
+        i * 6,
+      );
   }
   const g = new BufferGeometry();
-  g.setAttribute('position', new Float32BufferAttribute(positions, 3));
-  g.setAttribute('direction', new Float32BufferAttribute(directions, 3));
-  g.setAttribute('ratio', new Float32BufferAttribute(ratios, 1));
+  g.setAttribute("position", new Float32BufferAttribute(positions, 3));
+  g.setAttribute("direction", new Float32BufferAttribute(directions, 3));
+  g.setAttribute("ratio", new Float32BufferAttribute(ratios, 1));
   g.setIndex(new Uint16BufferAttribute(indices, 1));
   return g;
 }
@@ -274,8 +324,8 @@ interface Strike {
 export class Lightnings {
   /** His clock (elapsedScaledUniform), moved by the weather job. */
   readonly clock = uniform(0).setGroup(renderGroup);
-  readonly colorA = uniform(color('#ff4c00'));
-  readonly colorB = uniform(color('#5180ff'));
+  readonly colorA = uniform(color("#ff4c00"));
+  readonly colorB = uniform(color("#5180ff"));
   readonly intensity = uniform(3);
   /** Ours: 1 at a strike, fading out; lights the sky and the ground. */
   flash = 0;
@@ -289,13 +339,21 @@ export class Lightnings {
     private readonly world: World,
     private readonly group: Group,
   ) {
-    const rng = alea('lightning');
+    const rng = alea("lightning");
     // Anticipation sparks (his 32 around a 3 m disc, rising 1.5 m).
     const antic = new Float32Array(32 * 4);
     for (let i = 0; i < 32; i++) {
       const angle = Math.PI * 2 * rng();
       const radius = rng() * 3 * SCALE;
-      antic.set([Math.sin(angle) * radius, -rng(), Math.cos(angle) * radius, rng() * 0.75 + 0.25], i * 4);
+      antic.set(
+        [
+          Math.sin(angle) * radius,
+          -rng(),
+          Math.cos(angle) * radius,
+          rng() * 0.75 + 0.25,
+        ],
+        i * 4,
+      );
     }
     // Explosion sparks (his 128 in a half sphere).
     const boom = new Float32Array(128 * 4);
@@ -303,76 +361,148 @@ export class Lightnings {
       const rad = rng();
       const phi = rng() * 0.5 * Math.PI;
       const theta = rng() * Math.PI * 2;
-      boom.set([rad * Math.sin(phi) * Math.sin(theta), rad * Math.cos(phi), rad * Math.sin(phi) * Math.cos(theta), rng() * 0.75 + 0.25], i * 4);
+      boom.set(
+        [
+          rad * Math.sin(phi) * Math.sin(theta),
+          rad * Math.cos(phi),
+          rad * Math.sin(phi) * Math.cos(theta),
+          rng() * 0.75 + 0.25,
+        ],
+        i * 4,
+      );
     }
     const anticAttr = new InstancedBufferAttribute(antic, 4);
     const boomAttr = new InstancedBufferAttribute(boom, 4);
     const quad = new PlaneGeometry(1, 1);
     // His arc: 15 jittered points, 15 m tall.
     const points: Vector3[] = [];
-    for (let i = 0; i < 15; i++) points.push(new Vector3((rng() - 0.5) * SCALE, (i * 15 * SCALE) / 14, (rng() - 0.5) * SCALE));
+    for (let i = 0; i < 15; i++)
+      points.push(
+        new Vector3(
+          (rng() - 0.5) * SCALE,
+          (i * 15 * SCALE) / 14,
+          (rng() - 0.5) * SCALE,
+        ),
+      );
     const arcGeometry = lineGeometry(points);
     this.disposables.push(quad, arcGeometry);
 
-    const bright = (c: Node<'vec3'>) => c.div(luminance(c)).mul(this.intensity);
+    const bright = (c: Node<"vec3">) => c.div(luminance(c)).mul(this.intensity);
     for (let s = 0; s < 3; s++) {
       const start = uniform(-100);
       const centre = uniform(new Vector3());
       const local = this.clock.sub(start);
 
       // Anticipation: sparks rise for his five seconds and shrink away in the second half.
-      const a = instancedBufferAttribute(anticAttr, 'vec4') as unknown as Node<'vec4'>;
-      const am = new SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending });
+      const a = instancedBufferAttribute(
+        anticAttr,
+        "vec4",
+      ) as unknown as Node<"vec4">;
+      const am = new SpriteNodeMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: AdditiveBlending,
+      });
       am.fog = false;
-      am.colorNode = bright(this.colorB as unknown as Node<'vec3'>);
-      const ap = a.xyz.add(vec3(0, min(local.div(ANTICIPATION), 1).max(0).mul(1.5 * SCALE), 0));
-      am.positionNode = ap as unknown as Node<'vec3'>;
+      am.colorNode = bright(this.colorB as unknown as Node<"vec3">);
+      const ap = a.xyz.add(
+        vec3(
+          0,
+          min(local.div(ANTICIPATION), 1)
+            .max(0)
+            .mul(1.5 * SCALE),
+          0,
+        ),
+      );
+      am.positionNode = ap as unknown as Node<"vec3">;
       am.scaleNode = a.w
         .mul(0.07 * SCALE)
         .mul(local.remapClamp(ANTICIPATION * 0.5, ANTICIPATION, 1, 0))
         .mul(ap.y.remapClamp(0, 0.2, 0, 1))
-        .mul(step(0, local)) as unknown as Node<'float'>;
+        .mul(step(0, local)) as unknown as Node<"float">;
       const anticipation = new Mesh(quad, am);
       anticipation.count = 32;
 
       // Arc: his camera-facing ribbon that drifts out and thins over three seconds.
       const arcT = local.sub(ANTICIPATION);
       const progress = min(arcT.div(ARC), 1).max(0);
-      const arcMat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: DoubleSide });
+      const arcMat = new MeshBasicNodeMaterial({
+        transparent: true,
+        depthWrite: false,
+        side: DoubleSide,
+      });
       arcMat.fog = false;
-      const mixStrength = positionWorld.sub(centre).length().div(8 * SCALE).min(1);
-      arcMat.colorNode = bright(mix(this.colorA, this.colorB, mixStrength) as unknown as Node<'vec3'>);
+      const mixStrength = positionWorld
+        .sub(centre)
+        .length()
+        .div(8 * SCALE)
+        .min(1);
+      arcMat.colorNode = bright(
+        mix(this.colorA, this.colorB, mixStrength) as unknown as Node<"vec3">,
+      );
       arcMat.vertexNode = Fn(() => {
-        const ratio = attribute<'float'>('ratio', 'float');
+        const ratio = attribute<"float">("ratio", "float");
         const tipness = step(ratio, 0.01);
         const p = positionGeometry.toVar();
-        p.xz.mulAssign(progress.oneMinus().pow(5).oneMinus().mul(tipness.oneMinus()).add(1));
+        p.xz.mulAssign(
+          progress.oneMinus().pow(5).oneMinus().mul(tipness.oneMinus()).add(1),
+        );
         const world = modelWorldMatrix.mul(vec4(p, 1)).toVar();
         const toCamera = world.xyz.sub(cameraPosition).normalize();
-        const nextWorld = modelWorldMatrix.mul(vec4(positionGeometry.add(attribute('direction', 'vec3')), 1));
+        const nextWorld = modelWorldMatrix.mul(
+          vec4(positionGeometry.add(attribute("direction", "vec3")), 1),
+        );
         const nextDelta = nextWorld.xyz.sub(world.xyz).normalize();
         const tangent = cross(nextDelta, toCamera).normalize();
-        const thickness = mul(float(0.1 * SCALE * 2.4), ratio.mul(10).min(1), progress.oneMinus(), step(0, arcT));
-        const side = floor(vertexIndex.toFloat().mul(3).sub(2).div(3).mod(2)).sub(0.5);
+        const thickness = mul(
+          float(0.1 * SCALE * 2.4),
+          ratio.mul(10).min(1),
+          progress.oneMinus(),
+          step(0, arcT),
+        );
+        const side = floor(
+          vertexIndex.toFloat().mul(3).sub(2).div(3).mod(2),
+        ).sub(0.5);
         world.addAssign(vec4(tangent.mul(side.mul(thickness)), 0));
         return cameraProjectionMatrix.mul(cameraViewMatrix.mul(world));
-      })() as unknown as Node<'vec4'>;
+      })() as unknown as Node<"vec4">;
       const arc = new Mesh(arcGeometry, arcMat);
 
       // Explosion: his burst out to 3 m, shrinking over four seconds.
       const boomT = local.sub(ANTICIPATION);
-      const b = instancedBufferAttribute(boomAttr, 'vec4') as unknown as Node<'vec4'>;
-      const bm = new SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending });
+      const b = instancedBufferAttribute(
+        boomAttr,
+        "vec4",
+      ) as unknown as Node<"vec4">;
+      const bm = new SpriteNodeMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: AdditiveBlending,
+      });
       bm.fog = false;
-      const bMix = positionWorld.sub(centre).length().div(4 * SCALE).min(1);
-      bm.colorNode = bright(mix(this.colorA, this.colorB, bMix) as unknown as Node<'vec3'>);
+      const bMix = positionWorld
+        .sub(centre)
+        .length()
+        .div(4 * SCALE)
+        .min(1);
+      bm.colorNode = bright(
+        mix(this.colorA, this.colorB, bMix) as unknown as Node<"vec3">,
+      );
       const bp = min(boomT.div(EXPLOSION * 0.75), 1).max(0);
       const fall = min(boomT.div(EXPLOSION), 1).max(0).mul(-1);
-      bm.positionNode = b.xyz.mul(bp.oneMinus().pow(8).oneMinus().mul(3 * SCALE)).add(vec3(0, fall, 0)) as unknown as Node<'vec3'>;
+      bm.positionNode = b.xyz
+        .mul(
+          bp
+            .oneMinus()
+            .pow(8)
+            .oneMinus()
+            .mul(3 * SCALE),
+        )
+        .add(vec3(0, fall, 0)) as unknown as Node<"vec3">;
       bm.scaleNode = b.w
         .mul(0.1 * SCALE)
         .mul(boomT.div(EXPLOSION).oneMinus().max(0))
-        .mul(step(0, boomT)) as unknown as Node<'float'>;
+        .mul(step(0, boomT)) as unknown as Node<"float">;
       const explosion = new Mesh(quad, bm);
       explosion.count = 128;
 
@@ -384,24 +514,40 @@ export class Lightnings {
         group.add(m);
       }
       this.disposables.push(am, arcMat, bm);
-      this.pool.push({ start, began: Number.NaN, fired: false, anticipation, arc, explosion, centre });
+      this.pool.push({
+        start,
+        began: Number.NaN,
+        fired: false,
+        anticipation,
+        arc,
+        explosion,
+        centre,
+      });
     }
   }
 
   /** Meshes to compile once at start-up (made visible for that, then hidden again). */
   get meshes(): Mesh[] {
-    return this.pool.flatMap(s => [s.anticipation, s.arc, s.explosion]);
+    return this.pool.flatMap((s) => [s.anticipation, s.arc, s.explosion]);
   }
 
   get active(): boolean {
-    return this.pool.some(s => !Number.isNaN(s.began)) || this.flash > 0.001;
+    return this.pool.some((s) => !Number.isNaN(s.began)) || this.flash > 0.001;
   }
 
   /**
    * The CPU part, run by the weather job: moves his clock, rolls his dice once a
    * second, and picks where a strike lands, on the ground ahead of the jeep.
    */
-  step(dt: number, odds: number, x: number, z: number, fx: number, fz: number, speed = 0): void {
+  step(
+    dt: number,
+    odds: number,
+    x: number,
+    z: number,
+    fx: number,
+    fz: number,
+    speed = 0,
+  ): void {
     this.clock.value += dt;
     const t = this.clock.value;
     this.flash = Math.max(0, this.flash - dt * 2.8);
@@ -422,7 +568,7 @@ export class Lightnings {
     this.second = second;
     const rng = alea(`strike${second}`);
     if (rng() >= odds) return;
-    const free = this.pool.find(s => Number.isNaN(s.began));
+    const free = this.pool.find((s) => Number.isNaN(s.began));
     if (!free) return;
     // Ahead of the jeep, where the camera looks: up to 25 degrees either side, and far enough
     // out that the jeep has not passed it when the arc comes down five seconds later.
@@ -432,7 +578,10 @@ export class Lightnings {
     const sa = Math.sin(ang);
     const sx = x + (fx * ca - fz * sa) * dist;
     const sz = z + (fx * sa + fz * ca) * dist;
-    const sy = Math.max(this.world.height(sx, sz), this.world.waterLevel(sx, sz));
+    const sy = Math.max(
+      this.world.height(sx, sz),
+      this.world.waterLevel(sx, sz),
+    );
     free.began = t;
     free.fired = false;
     free.start.value = t;
@@ -447,7 +596,9 @@ export class Lightnings {
   }
 
   dispose(): void {
-    for (const s of this.pool) for (const m of [s.anticipation, s.arc, s.explosion]) m.removeFromParent();
+    for (const s of this.pool)
+      for (const m of [s.anticipation, s.arc, s.explosion])
+        m.removeFromParent();
     for (const d of this.disposables) d.dispose();
     void this.group;
   }

@@ -5,7 +5,41 @@
  * the dashboard reads it. Quality and the scene thread take a page reload, so
  * those two are links; time of day and weather change the running scene.
  */
-import type { QualityName } from './scene/quality';
+import type { QualityName } from "./scene/quality";
+import type { WorldInfo } from "./scene";
+
+/** The world's live extras for the Control room (season, speed camera, mud, photo). */
+export interface WorldLive {
+  season: string;
+  snow: number;
+  cameraKmh: number | null;
+  cameraOver: boolean;
+  cameraAgo: number | null;
+  camerasMissed: number;
+  speedLimit: number;
+  dirt: number;
+  landmarks: number;
+  photo: "idle" | "waiting";
+  photoWaited: number;
+  photoSize: [number, number] | null;
+}
+
+export function worldLive(i: WorldInfo): WorldLive {
+  return {
+    season: i.season,
+    snow: i.snow,
+    cameraKmh: i.cameraKmh,
+    cameraOver: i.cameraOver,
+    cameraAgo: i.cameraAgo,
+    camerasMissed: i.camerasMissed,
+    speedLimit: i.speedLimit,
+    dirt: i.dirt,
+    landmarks: i.landmarks,
+    photo: i.photo,
+    photoWaited: i.photoWaited,
+    photoSize: i.photoSize,
+  };
+}
 
 export interface RoomStats {
   fps: number;
@@ -30,7 +64,7 @@ export interface RoomState {
   stats: RoomStats | null;
   quality: QualityName | null;
   qualityLowered: boolean;
-  thread: 'main' | 'worker' | null;
+  thread: "main" | "worker" | null;
   canWorker: boolean;
   /** The time of day last picked here, or null before any pick. */
   time: string | null;
@@ -38,18 +72,25 @@ export interface RoomState {
   weather: string;
   /** The weather on screen right now. */
   weatherNow: string | null;
+  /** The season picked here (auto runs the year). */
+  season: string;
+  live: WorldLive | null;
+  /** The last photo's state on this page: asked, saved, or failed with a reason. */
+  photoNote: string | null;
 }
 
 export interface RoomActions {
   setTime?: (t: string) => void;
   setWeather?: (w: string) => void;
+  setSeason?: (s: string) => void;
+  takePhoto?: () => void;
 }
 
 export class Room {
   state: RoomState = {
-    renderer: 'Simulated GPU',
-    timing: '',
-    fallback: '',
+    renderer: "Simulated GPU",
+    timing: "",
+    fallback: "",
     noScheduler: false,
     stats: null,
     quality: null,
@@ -57,8 +98,11 @@ export class Room {
     thread: null,
     canWorker: false,
     time: null,
-    weather: 'auto',
+    weather: "auto",
     weatherNow: null,
+    season: "auto",
+    live: null,
+    photoNote: null,
   };
   actions: RoomActions = {};
   private listeners = new Set<() => void>();
@@ -94,10 +138,24 @@ export class Room {
     this.actions.setWeather?.(w);
     this.patch({ weather: w });
   }
+
+  setSeason(s: string): void {
+    this.actions.setSeason?.(s);
+    this.patch({ season: s });
+  }
+
+  takePhoto(): void {
+    this.actions.takePhoto?.();
+    this.patch({ photoNote: "Asked" });
+  }
 }
 
 /** This page's address with one parameter changed (quality and thread need a reload). */
-export function withParam(key: string, value: string, search = location.search): string {
+export function withParam(
+  key: string,
+  value: string,
+  search = location.search,
+): string {
   const p = new URLSearchParams(search);
   p.set(key, value);
   return `?${p}`;

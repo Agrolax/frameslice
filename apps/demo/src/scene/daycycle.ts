@@ -8,9 +8,9 @@
  * Everything here is plain CPU arithmetic run once per frame; the result goes
  * into a handful of uniforms that every material reads.
  */
-import { Color, Vector3 } from 'three/webgpu';
-import { renderGroup, uniform } from 'three/tsl';
-import { linear } from './palette';
+import { Color, Vector3 } from "three/webgpu";
+import { renderGroup, uniform } from "three/tsl";
+import { linear } from "./palette";
 
 interface Preset {
   /** Light colour and strength in Bruno's shading (his values; dusk and night lifted a little to stay bright). */
@@ -147,7 +147,14 @@ export class DayCycle {
   readonly lightColor = new Color();
   readonly hemiColor = new Color();
   readonly fogColor = new Color();
-  readonly state: CycleState = { progress: 0, night: 0, sunDisc: 1, intensity: 1.2, elevation: 32, azimuth: 215 };
+  readonly state: CycleState = {
+    progress: 0,
+    night: 0,
+    sunDisc: 1,
+    intensity: 1.2,
+    elevation: 32,
+    azimuth: 215,
+  };
   /**
    * Ours, set by the weather each frame: how grey the sky is (0..1) and a
    * lightning flash (0..1). Clouds dim the light and wash the sky, fog and
@@ -155,18 +162,24 @@ export class DayCycle {
    */
   overcast = 0;
   flash = 0;
+  /** Ours: sand in the air (0..1), set by the sandstorm. Fog, sky and light go towards a dusty ochre. */
+  sand = 0;
 
   constructor() {
     this.apply();
   }
 
   setTime(name: TimeName | number): void {
-    this.progress = typeof name === 'number' ? ((name % 1) + 1) % 1 : (TIMES[name] ?? TIMES.day);
+    this.progress =
+      typeof name === "number"
+        ? ((name % 1) + 1) % 1
+        : (TIMES[name] ?? TIMES.day);
     this.apply();
   }
 
   advance(dt: number): void {
-    if (this.running && dt > 0) this.progress = (this.progress + dt / DAY_LENGTH) % 1;
+    if (this.running && dt > 0)
+      this.progress = (this.progress + dt / DAY_LENGTH) % 1;
     this.apply();
   }
 
@@ -177,7 +190,9 @@ export class DayCycle {
     while (i < STOPS.length - 2 && p >= STOPS[i + 1]![0]) i++;
     const [t0, A] = STOPS[i]!;
     const [t1, B] = STOPS[i + 1]!;
-    const t = smooth(t1 > t0 ? Math.min(1, Math.max(0, (p - t0) / (t1 - t0))) : 0);
+    const t = smooth(
+      t1 > t0 ? Math.min(1, Math.max(0, (p - t0) / (t1 - t0))) : 0,
+    );
     const mixN = (x: number, y: number) => x + (y - x) * t;
 
     lerpColor(tmp, A.light, B.light, t);
@@ -198,11 +213,18 @@ export class DayCycle {
     if (da < -180) da += 360;
     const az = ((A.azimuth + da * t) * Math.PI) / 180;
     const el = (mixN(A.elevation, B.elevation) * Math.PI) / 180;
-    this.lightDir.value.set(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)).normalize();
+    this.lightDir.value
+      .set(
+        Math.cos(el) * Math.sin(az),
+        Math.sin(el),
+        Math.cos(el) * Math.cos(az),
+      )
+      .normalize();
 
     this.night.value = mixN(A.night, B.night);
     this.sunDisc.value = mixN(A.sunDisc, B.sunDisc);
     if (this.overcast > 0 || this.flash > 0) this.weather(k);
+    if (this.sand > 0) this.sandstorm();
     const s = this.state;
     s.progress = p;
     s.night = this.night.value;
@@ -218,9 +240,17 @@ export class DayCycle {
     const f = Math.min(1, Math.max(0, this.flash));
     const grey = (v: Vector3, keep: number, lift: number) => {
       const l = (v.x * 0.2126 + v.y * 0.7152 + v.z * 0.0722) * keep;
-      v.set(v.x + (l - v.x) * o * 0.8, v.y + (l - v.y) * o * 0.8, v.z + (l - v.z) * o * 0.8);
+      v.set(
+        v.x + (l - v.x) * o * 0.8,
+        v.y + (l - v.y) * o * 0.8,
+        v.z + (l - v.z) * o * 0.8,
+      );
       v.multiplyScalar(1 - o * (1 - keep));
-      v.set(v.x + (0.85 - v.x) * f * lift, v.y + (0.88 - v.y) * f * lift, v.z + (1 - v.z) * f * lift);
+      v.set(
+        v.x + (0.85 - v.x) * f * lift,
+        v.y + (0.88 - v.y) * f * lift,
+        v.z + (1 - v.z) * f * lift,
+      );
     };
     grey(this.fog.value, 0.72, 0.35);
     grey(this.skyTop.value, 0.58, 0.5);
@@ -235,12 +265,43 @@ export class DayCycle {
     this.sunDisc.value *= 1 - o;
   }
 
+  /** Ours: a sandstorm tints the air ochre and hides the sun, keeping some of the time of day's colour. */
+  private sandstorm(): void {
+    const a = Math.min(1, Math.max(0, this.sand));
+    // Darker at night: the sand takes the colour of what light there is.
+    const lit = 1 - 0.75 * this.night.value;
+    const toward = (
+      v: Vector3,
+      r: number,
+      g: number,
+      b: number,
+      amount: number,
+    ) =>
+      v.set(
+        v.x + (r * lit - v.x) * amount,
+        v.y + (g * lit - v.y) * amount,
+        v.z + (b * lit - v.z) * amount,
+      );
+    toward(this.fog.value, 0.78, 0.52, 0.27, a * 0.85);
+    toward(this.horizon.value, 0.85, 0.58, 0.3, a * 0.85);
+    toward(this.skyTop.value, 0.62, 0.42, 0.24, a * 0.75);
+    toward(this.shadow.value, 0.55, 0.36, 0.22, a * 0.4);
+    this.fogColor.setRGB(this.fog.value.x, this.fog.value.y, this.fog.value.z);
+    tmp.set(this.hemiColor.r, this.hemiColor.g, this.hemiColor.b);
+    toward(tmp, 0.9, 0.66, 0.42, a * 0.5);
+    this.hemiColor.setRGB(tmp.x, tmp.y, tmp.z);
+    this.light.value
+      .multiply(tmp.set(1, 0.86, 0.66).lerp(new Vector3(1, 1, 1), 1 - a))
+      .multiplyScalar(1 - 0.4 * a);
+    this.sunDisc.value *= 1 - 0.8 * a;
+  }
+
   /** A short plain name for the current time of day. */
   get label(): string {
     const p = this.progress;
-    if (p < 0.45 || p >= 0.95) return 'day';
-    if (p < 0.56) return 'dusk';
-    if (p < 0.85) return 'night';
-    return 'dawn';
+    if (p < 0.45 || p >= 0.95) return "day";
+    if (p < 0.56) return "dusk";
+    if (p < 0.85) return "night";
+    return "dawn";
   }
 }
