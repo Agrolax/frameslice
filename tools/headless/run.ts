@@ -59,6 +59,8 @@ const run = await startScene(canvas as unknown as HTMLCanvasElement, {
     startZ: Number(arg('start-z', '0')),
     ...(arg('time') ? { time: isNaN(Number(arg('time'))) ? (arg('time') as 'day') : Number(arg('time')) } : {}),
     ...(has('still') ? { dayCycle: false } : {}),
+    ...(arg('weather') ? { weather: arg('weather') as 'rain' } : {}),
+    ...(arg('weather-start') ? { weatherStart: Number(arg('weather-start')) } : {}),
   },
 });
 // --load job=N[,job=N]: make jobs heavy on purpose.

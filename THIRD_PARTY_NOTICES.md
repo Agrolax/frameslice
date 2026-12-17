@@ -56,6 +56,20 @@ folio-2025, and include material taken from it:
   rim at the shore, and a floor that darkens with depth. Lake placement and
   the basins in the hills are ours.
 
+- `apps/demo/src/scene/weather.ts` ports his `Weather.js`: the weather
+  properties and his formulas for rain, snow and lightning from them, and the
+  eased override. The 5-minute script that drives them is ours.
+- `apps/demo/src/scene/weatherfx.ts` ports his `World/RainLines.js` (line
+  geometry, elevation, length, speed, incline, visible ratio),
+  `World/Lightnings.js` (anticipation sparks, arc, explosion, colours, timing)
+  and `Geometries/LineGeometry.js`. The ground lookup under each drop on our
+  hills, the wider snow, the strike pool placed ahead of the jeep and the sky
+  greying and flash are ours.
+
+The bench, bricks, crates, bowling set, cones, outhouse, lanterns and stand in
+`kit.ts` are our own simple shapes, inspired by the playful objects in his
+world; no geometry was copied.
+
 Placement in the endless world, the pooling per chunk, the camera-facing
 leaf balls, the fog hookup, the ground map that the grass reads on our hills
 and the fade at the edge of the grass field are ours. The rest of the scene

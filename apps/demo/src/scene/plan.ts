@@ -2,12 +2,12 @@
  * The world's job table with no Three.js import, so the benchmark (Node) and
  * the simulated mode (no GPU) schedule exactly the same jobs as the scene.
  *
- * Four jobs do CPU work that ends in a buffer upload (terrain chunks, props,
- * grass tiles, dust), four are GPU passes (wheel tracks, sky panorama,
+ * Five jobs do CPU work that ends in a buffer upload (terrain chunks, props,
+ * grass tiles, dust, weather), four are GPU passes (wheel tracks, sky panorama,
  * minimap, bloom),
  * and "draw" renders the frame and is mandatory.
  */
-export const JOB_NAMES = ['terrain', 'props', 'grass', 'tracks', 'dust', 'sky', 'minimap', 'bloom'] as const;
+export const JOB_NAMES = ['terrain', 'props', 'grass', 'tracks', 'dust', 'sky', 'minimap', 'bloom', 'weather'] as const;
 export type JobName = (typeof JOB_NAMES)[number];
 
 /** Display colours shared by the dashboard Gantt and the docs. */
@@ -20,6 +20,7 @@ export const JOB_COLORS: Readonly<Record<JobName | 'draw', string>> = {
   sky: '#6fa8dc',
   minimap: '#b07fc9',
   bloom: '#e5a63a',
+  weather: '#5b7fa6',
   draw: '#8a8378',
 };
 
@@ -33,6 +34,7 @@ export const JOB_COST_HINTS: Readonly<Record<JobName | 'draw', number>> = {
   sky: 1.5,
   minimap: 2,
   bloom: 1.5,
+  weather: 0.8,
   draw: 6,
 };
 
@@ -49,13 +51,14 @@ export const JOB_PRIORITIES: Readonly<Record<JobName, number>> = {
   sky: 2,
   minimap: 1,
   bloom: 1,
+  weather: 2,
 };
 
 /**
  * Jobs that only have work some of the time (a chunk or tile waiting, dust in
  * the air). In the simulated mode they get work in bursts, like driving.
  */
-export const BURSTY: ReadonlySet<JobName> = new Set(['terrain', 'props', 'grass', 'dust']);
+export const BURSTY: ReadonlySet<JobName> = new Set(['terrain', 'props', 'grass', 'dust', 'weather']);
 
 /** Plain names for the dashboard's lanes. */
 export const JOB_LABELS: Readonly<Record<JobName | 'draw', string>> = {
@@ -67,6 +70,7 @@ export const JOB_LABELS: Readonly<Record<JobName | 'draw', string>> = {
   sky: 'Sky',
   minimap: 'Minimap',
   bloom: 'Glow',
+  weather: 'Weather',
   draw: 'Draw the frame',
 };
 
@@ -80,6 +84,7 @@ export const JOB_KIND: Readonly<Record<JobName | 'draw', 'CPU' | 'GPU'>> = {
   sky: 'GPU',
   minimap: 'GPU',
   bloom: 'GPU',
+  weather: 'CPU',
   draw: 'GPU',
 };
 
@@ -93,6 +98,7 @@ export const JOB_EFFECTS: Readonly<Record<JobName, string>> = {
   sky: 'the clouds stop drifting and the sky stops changing with the time of day',
   minimap: 'the minimap freezes and turns grey',
   bloom: 'the glow around bright things freezes in place',
+  weather: 'rain and snow freeze in the air and no new lightning strikes begin',
 };
 
 /** Jobs the page can make heavy on purpose, and what N times heavier means for each. */
@@ -103,5 +109,6 @@ export const HEAVY_JOBS = {
   sky: 'repaints the sky panorama N times over',
   minimap: 'draws the top-down map N times over',
   bloom: 'runs the glow passes N times over',
+  weather: 'looks up the ground under every raindrop N times over (the real code; the extra results are thrown away)',
 } as const;
 export type HeavyJob = keyof typeof HEAVY_JOBS;

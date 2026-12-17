@@ -22,10 +22,10 @@ body { display: flex; flex-direction: column; }
 .app-head .status { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 14px; }
 .app-head .mode { margin: 0; font-size: 13.5px; white-space: nowrap; }
 #stats { font-variant-numeric: tabular-nums; }
-#daytime button, #quality a, #thread a { font: inherit; background: none; border: 0; padding: 1px 6px; cursor: pointer; color: var(--app-muted);
+#daytime button, #weather button, #quality a, #thread a { font: inherit; background: none; border: 0; padding: 1px 6px; cursor: pointer; color: var(--app-muted);
   margin-left: 2px; border-radius: 999px; text-decoration: none; }
-#daytime button:hover, #quality a:hover, #thread a:hover { color: var(--ink); background: var(--paper-2); }
-#daytime button[aria-pressed='true'], #quality a[aria-current], #thread a[aria-current] { color: var(--ink); background: #fde6bd; }
+#daytime button:hover, #weather button:hover, #quality a:hover, #thread a:hover { color: var(--ink); background: var(--paper-2); }
+#daytime button[aria-pressed='true'], #weather button[aria-pressed='true'], #quality a[aria-current], #thread a[aria-current] { color: var(--ink); background: #fde6bd; }
 .bench { border-collapse: collapse; margin: 12px 0; font-size: 14px; font-variant-numeric: tabular-nums; }
 .bench th, .bench td { text-align: right; padding: 4px 10px; border-bottom: 1px solid var(--line); }
 .bench th:first-child, .bench td:first-child { text-align: left; }
@@ -99,3 +99,4 @@ body.classic .panel { overflow: auto; border-left: 1px solid var(--line); }
 .stage.is-full .stage-full { bottom: 16px; right: 16px; }
 .stage.is-full .stage-board { bottom: 70px; right: 16px; }
 @media (prefers-reduced-motion: reduce) { .stage-full:hover svg { transform: none; } }
+#weather .weather-now { margin-left: 8px; color: var(--app-muted); }

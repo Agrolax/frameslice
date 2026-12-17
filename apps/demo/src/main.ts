@@ -36,6 +36,7 @@ import {
   type HeavyJob,
 } from './scene/plan';
 import { QUALITY_ORDER, isQualityName, type QualityName } from './scene/quality';
+import { WEATHER_NAMES, type WeatherName } from './scene/weather';
 import {
   SceneStartError,
   ADAPTER_TIMEOUT_MS,
@@ -64,6 +65,7 @@ const statsLine = document.querySelector<HTMLElement>('#stats')!;
 const qualityLine = document.querySelector<HTMLElement>('#quality')!;
 const threadLine = document.querySelector<HTMLElement>('#thread')!;
 const dayLine = document.querySelector<HTMLElement>('#daytime');
+const weatherLine = document.querySelector<HTMLElement>('#weather');
 const params = new URLSearchParams(location.search);
 
 const wantWorker = params.get('worker') === '1';
@@ -77,7 +79,12 @@ const startTime: string | number | undefined =
 /** ?at=metres starts the jeep that far along the road (Md's boards stand at 70, 300, 530, ...). */
 const atParam = Number(params.get('at'));
 const startZ = params.has('at') && Number.isFinite(atParam) ? atParam : undefined;
-const demoStart = { ...(startTime !== undefined ? { time: startTime as 'day' } : {}), ...(startZ !== undefined ? { startZ } : {}) };
+/** ?weather=clear|rain|storm|snow holds one weather from the start (auto otherwise). */
+const weatherParam = params.get('weather');
+const startWeather: WeatherName | undefined = (WEATHER_NAMES as readonly string[]).includes(weatherParam ?? '')
+  ? (weatherParam as WeatherName)
+  : undefined;
+const demoStart = { ...(startWeather ? { weather: startWeather } : {}), ...(startTime !== undefined ? { time: startTime as 'day' } : {}), ...(startZ !== undefined ? { startZ } : {}) };
 
 /** Folded note at the bottom of the panel: which jobs do real work and what is made up. */
 const ABOUT_REAL = {
@@ -87,6 +94,7 @@ const ABOUT_REAL = {
     'Trees and props: real. Places the trees, bushes, rocks, flowers, basalt, fences, lamps, camps and windmills on newly built ground.',
     'Grass: real. Measures the ground under the grass around the jeep so the blades sit on the hills.',
     'Dust and fireflies: real. Moves the wheel dust, and the fireflies at night.',
+    'Weather: real. Finds the ground under the falling rain or snow and runs the lightning strikes, while the weather is not clear.',
     'Sky: real GPU pass. Paints the sky panorama with the time of day, sun, moon, stars and clouds.',
     'Minimap: real GPU pass. Draws the top-down map in the corner.',
     'Glow: real GPU passes. The bloom on bright things.',
@@ -351,6 +359,37 @@ function showDayTime(jump: (t: string) => void): void {
   }
 }
 
+/**
+ * Buttons that set the weather. Auto runs its own 5-minute loop, apart from
+ * the time of day; the others hold one weather until Auto is pressed again.
+ * `now` reads the weather on screen so the row can say what Auto is showing.
+ */
+function showWeather(set: (w: string) => void, now: () => string | null): void {
+  if (!weatherLine) return;
+  weatherLine.hidden = false;
+  weatherLine.replaceChildren(document.createTextNode('Weather:'));
+  const buttons: HTMLButtonElement[] = [];
+  for (const name of ['auto', 'clear', 'rain', 'storm', 'snow']) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = name;
+    b.setAttribute('aria-pressed', String(name === (startWeather ?? 'auto')));
+    b.addEventListener('click', () => {
+      set(name);
+      for (const o of buttons) o.setAttribute('aria-pressed', String(o === b));
+    });
+    buttons.push(b);
+    weatherLine.append(b);
+  }
+  const label = document.createElement('span');
+  label.className = 'weather-now';
+  weatherLine.append(label);
+  setInterval(() => {
+    const w = now();
+    label.textContent = w ? `now ${w}` : '';
+  }, 500);
+}
+
 function showThread(inWorker: boolean): void {
   linkRow(threadLine, 'Scene runs on:', 'worker', [['0', 'main thread'], ['1', 'worker']], inWorker ? '1' : '0');
 }
@@ -488,6 +527,10 @@ async function tryMainThread(sim: Running, forceWebGL: boolean, onFault: OnFault
     if (f.frame % 6 === 0) showBoard(r.demo.info().nearBoard);
   });
   showDayTime(t => r.demo.setTimeOfDay(t as 'day'));
+  showWeather(
+    w => r.demo.setWeather(w as WeatherName),
+    () => r.demo.info().weather,
+  );
   if (dash)
     mountAgent(dash, {
       sched: r.sched,
@@ -622,6 +665,12 @@ async function tryWorker(sim: Running, forceWebGL: boolean, onFault: OnFault): P
       : null;
   if (dash) watchDeadlock(mirror);
   showDayTime(t => post({ type: 'time', t }));
+  let weatherNow: string | null = null;
+  if (startWeather) post({ type: 'weather', w: startWeather });
+  showWeather(
+    w => post({ type: 'weather', w }),
+    () => weatherNow,
+  );
   let timeNow: string | null = typeof startTime === 'string' ? startTime : null;
   if (dash)
     mountAgent(dash, {
@@ -691,6 +740,7 @@ async function tryWorker(sim: Running, forceWebGL: boolean, onFault: OnFault): P
       while (applied.length > 0 && applied[0]!.t < t1 - 2000) applied.shift();
       if (m.quality !== last.quality || m.qualityLowered !== last.qualityLowered) showQuality(m.quality, m.qualityLowered);
       showBoard(m.board);
+      weatherNow = m.weather;
       last = m;
     } else if (m.type === 'bench') {
       showBenchTable(m.rows, m.backend, m.quality, true);

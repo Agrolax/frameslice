@@ -10,6 +10,7 @@ import { SceneStartError, autoQuality, message, runBench, startScene, type Scene
 import type { FromWorker, PcbData, ToWorker } from './protocol';
 import { HEAVY_JOBS, type HeavyJob } from './scene/plan';
 import type { TimeName } from './scene/daycycle';
+import { WEATHER_NAMES, type WeatherName } from './scene/weather';
 import { applyDeadlockMode } from './deadlock';
 
 /** Rows of the trace sent with each snapshot: the timeline can show up to 480 frames. */
@@ -45,6 +46,7 @@ function snapshot(r: SceneRun): void {
     quality: r.demo.quality.name,
     qualityLowered,
     board: r.demo.info().nearBoard,
+    weather: r.demo.info().weather,
   });
 }
 
@@ -84,6 +86,9 @@ function handle(r: SceneRun, m: ToWorker): void {
       break;
     case 'time':
       r.demo.setTimeOfDay(m.t as TimeName | number);
+      break;
+    case 'weather':
+      if ((WEATHER_NAMES as readonly string[]).includes(m.w)) r.demo.setWeather(m.w as WeatherName);
       break;
     case 'deadlock':
       applyDeadlockMode(r.sched, m.mode);

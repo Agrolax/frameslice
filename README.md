@@ -8,19 +8,22 @@ budget, using FCFS, SJF, Round Robin or Priority with aging, and hands that batc
 the GPU.
 
 The demo is a jeep on a winding dirt road through sunny hills that never end.
-Eight jobs compete for each frame. Four are CPU work that streams the world in as
+Ten jobs compete for each frame. Five are CPU work: four stream the world in as
 the jeep drives (terrain chunks, props, grass, dust) and only have work when new
-ground comes into range; three are GPU passes (sky, minimap, bloom); "draw"
-renders the frame and always runs. A skipped job keeps its last result: the
+ground comes into range, and one runs the weather (rain, snow and lightning)
+while it is not clear. Four are GPU passes (sky, wheel tracks, minimap, bloom);
+"draw" renders the frame and always runs. A skipped job keeps its last result: the
 clouds stop, the minimap greys out, new ground and lakes stop appearing. Days
-turn to night, with Bruno Simon's day cycle, fireflies and water ported from
-folio-2025. The dashboard beside the scene says in plain sentences what is
+turn to night, with Bruno Simon's day cycle, fireflies, water and weather ported
+from folio-2025. The weather runs on its own 5-minute loop, apart from the
+4-minute day, so all of it shows up within 10 minutes. The dashboard beside the scene says in plain sentences what is
 happening, shows a labelled timeline of which job ran, waited or was skipped,
 and lets you pause, step one frame and inspect why each job did what it did.
 Make one job heavy on purpose (its real code runs N times), switch the policy,
 and watch the bottleneck in the scene and on the panel.
 
-Drive with the arrow keys or WASD (Space brakes, P toggles the autopilot). On a
+Drive with the arrow keys or WASD (Space brakes, Shift boosts, P toggles the autopilot, F or the corner button
+goes full screen). On a
 phone, hold the left or right half of the scene.
 
 > This is not an operating system and it does not preempt shaders. The GPU runs

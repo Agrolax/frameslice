@@ -38,7 +38,7 @@ import {
   WebGPURenderer,
   type Node,
 } from 'three/webgpu';
-import { attribute, color, distance, fog, mix, positionWorld, renderGroup, smoothstep, uniform } from 'three/tsl';
+import { attribute, color, distance, fog, mix, positionWorld, renderGroup, smoothstep, uniform, vec3 } from 'three/tsl';
 import { ChunkField, CHUNK_SIZE } from './chunks';
 import { createBloom } from './bloom';
 import { createComposite } from './composite';
@@ -60,6 +60,8 @@ import { decodePng } from './png';
 import { World } from './terrain';
 import { waterMaterial } from './water';
 import { Autopilot, Vehicle, WHEELS, type DriveInput } from './vehicle';
+import { WeatherClock, remapClamp, type WeatherName } from './weather';
+import { Lightnings, RainLines } from './weatherfx';
 
 export { JOB_COLORS, JOB_COST_HINTS, JOB_PRIORITIES, JOB_NAMES, JOB_LABELS, JOB_KIND, JOB_EFFECTS, BURSTY, type JobName } from './plan';
 export { QUALITY, QUALITY_ORDER, isQualityName, type Quality, type QualityName } from './quality';
@@ -69,6 +71,7 @@ export { TIMES, DAY_LENGTH, type TimeName } from './daycycle';
 
 export { HEAVY_JOBS, type HeavyJob } from './plan';
 export { BOARDS, type NearBoard } from './boards';
+export { WEATHER_NAMES, type WeatherName } from './weather';
 import { type HeavyJob } from './plan';
 
 /** Staleness (frames since a job last ran) at which the minimap starts to grey out, and is fully grey. */
@@ -98,6 +101,10 @@ export interface DemoOptions {
   time?: TimeName | number;
   /** False: the time of day stays where it starts. Default true. */
   dayCycle?: boolean;
+  /** Weather to start with ("auto" follows its own script). Default "auto". */
+  weather?: WeatherName;
+  /** Seconds into the weather script to start at. Default 0 (clear). */
+  weatherStart?: number;
 }
 
 export interface WorldInfo {
@@ -118,6 +125,16 @@ export interface WorldInfo {
   timeOfDay: string;
   /** 0..1 through the day. */
   dayProgress: number;
+  /** clear, cloudy, rain, storm or snow, and what picked it ("auto" or a weather). */
+  weather: string;
+  weatherMode: WeatherName;
+  /** Seconds into the weather's own script. */
+  weatherTime: number;
+  /** How much rain (0..1), his lightning odds per second, strikes so far, drops looked up last run. */
+  rain: number;
+  lightning: number;
+  strikes: number;
+  rainLookups: number;
   lakesInView: number;
   /** Md's board the jeep is driving past, if any (its link goes on the page). */
   nearBoard: NearBoard | null;
@@ -143,6 +160,8 @@ export interface Demo {
   readonly autopilot: boolean;
   /** Jumps to a time of day; with running false the clock stops there. */
   setTimeOfDay(t: TimeName | number, running?: boolean): void;
+  /** Picks a weather, or "auto" to follow its own script again. Eases over a few seconds. */
+  setWeather(w: WeatherName): void;
   /** Makes one job do its real work N times over (1 = normal). */
   setLoad(job: HeavyJob, times: number): void;
   readonly loads: Readonly<Record<HeavyJob, number>>;
@@ -287,8 +306,13 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
   const worldXZ = positionWorld.xz as unknown as Node<'vec2'>;
   // His terrainNode: grass amount x (1 - tracks), so the floor goes from grass to dirt where the wheels went.
   const floorGrass = attribute('grass', 'float').mul(tracks.node(worldXZ).oneMinus());
+  // Ours: rain darkens the ground, the dirt road more than the grass (wet earth).
+  const wet = uniform(0).setGroup(renderGroup);
+  const floorMix = floorGrass.add(attribute('grass', 'float').oneMinus());
   const terrainMat = defaultMaterial(shading, {
-    colorNode: mix(color(0xffa94e), attribute('color', 'vec3'), floorGrass.add(attribute('grass', 'float').oneMinus())) as unknown as Node<'vec3'>,
+    colorNode: mix(color(0xffa94e), attribute('color', 'vec3'), floorMix).mul(
+      wet.mul(mix(0.42, 0.18, floorMix.clamp(0, 1))).oneMinus(),
+    ) as unknown as Node<'vec3'>,
     lightBounce: false,
     shadowNode: floorGrass.mul(grassFieldFade(worldXZ, grassCenter, quality.grassSize)) as unknown as Node<'float'>,
   });
@@ -329,6 +353,12 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
   const sky = createSky(cycle);
   scene.add(sky.dome);
 
+  // The weather, on its own clock (see weather.ts and weatherfx.ts).
+  const weather = new WeatherClock(opts.weatherStart ?? 0);
+  if (opts.weather && opts.weather !== 'auto') weather.set(opts.weather, true);
+  const rain = new RainLines(world, scene as unknown as Group, mix(cycle.horizon, vec3(0.85, 0.9, 1), 0.4) as unknown as Node<'vec3'>);
+  const lightnings = new Lightnings(world, scene as unknown as Group);
+
   // --- Cameras -------------------------------------------------------------
   const camera = new PerspectiveCamera(FOV, 1, 0.3, 1000);
   camera.layers.enable(1);
@@ -364,6 +394,16 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
     const dt = held ? 1 / 60 : Number.isNaN(lastT) ? 0 : Math.min(0.1, Math.max(0, t - lastT));
     lastT = t;
     vehicle.update(dt, autopilot ? pilot.input(vehicle, !!manual.boost) : manual);
+    // The weather's state moves every frame (cheap); its drops and strikes are the weather job.
+    const w = weather.advance(dt);
+    // Ours: clouds grey the sky, a charged storm sky a little more.
+    cycle.overcast = remapClamp(w.clouds, 0.1, 1, 0, 0.8) + 0.2 * remapClamp(w.lightning, 0, 0.9, 0, 1);
+    cycle.flash = lightnings.flash;
+    // His Wind.js: the wind's strength follows the weather.
+    props.foliage.wind.strength.value = remapClamp(w.wind, 0, 1, 0.25, 1.1);
+    // Ours: the ground gets wet in the rain and dries more slowly.
+    const wetGoal = Math.min(1, w.rain * 1.4) * (w.snow > 0.3 ? 0.4 : 1);
+    wet.value += (wetGoal - wet.value) * Math.min(1, dt / (wetGoal > wet.value ? 12 : 35));
     cycle.advance(dt);
     sun.color.copy(cycle.lightColor);
     sun.intensity = 3.6 * Math.min(1.5, cycle.state.intensity / 1.2) * (1 - 0.35 * cycle.state.night);
@@ -430,7 +470,8 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
 
   // --- Jobs ------------------------------------------------------------------
   let lastDust = Number.NaN;
-  const loads: Record<HeavyJob, number> = { terrain: 1, grass: 1, dust: 1, sky: 1, minimap: 1, bloom: 1 };
+  let lastWeather = Number.NaN;
+  const loads: Record<HeavyJob, number> = { terrain: 1, grass: 1, dust: 1, sky: 1, minimap: 1, bloom: 1, weather: 1 };
   const wheelDust: [number, number, number][] = [
     [0, 0, 0],
     [0, 0, 0],
@@ -468,6 +509,15 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
         dust.step(dt / n);
         if (cycle.night.value > 0.3) fireflies.step(dt / n, vehicle.x + vehicle.forwardX * 18, vehicle.z + vehicle.forwardZ * 18);
       }
+    }),
+    weather: new CpuLayer(t => {
+      const dt = held || Number.isNaN(lastWeather) ? 1 / 60 : Math.min(0.1, Math.max(0, t - lastWeather));
+      lastWeather = t;
+      const w = weather.state;
+      rain.apply(w, dt);
+      // The drops loop in a square a little ahead of the jeep, where the camera looks.
+      if (rain.active) rain.place(vehicle.x + vehicle.forwardX * 20, vehicle.z + vehicle.forwardZ * 20, loads.weather);
+      lightnings.step(dt, w.lightning, vehicle.x, vehicle.z, vehicle.forwardX, vehicle.forwardZ, vehicle.speed);
     }),
     tracks: new GpuLayer(
       (r, _t, repeats) => {
@@ -521,8 +571,10 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
     dust: () => dust.busy || Math.abs(vehicle.speed) > 2.5 || cycle.night.value > 0.3,
     // Waits like a process on I/O while the jeep stands still: nothing new to draw.
     tracks: () => tracks.draws === 0 || Math.abs(vehicle.speed) > 0.05,
+    // Waits while the sky is clear: no drops to move, no strikes to start.
+    weather: () => weather.state.rain > 0.001 || rain.active || lightnings.active || weather.state.lightning > 0,
   };
-  const optional: JobName[] = ['terrain', 'props', 'grass', 'tracks', 'dust', 'sky', 'minimap', 'bloom'];
+  const optional: JobName[] = ['terrain', 'props', 'grass', 'tracks', 'dust', 'sky', 'minimap', 'bloom', 'weather'];
   const jobs: JobSpec<ThreeLayer>[] = optional.map(name => ({
     name,
     priority: JOB_PRIORITIES[name],
@@ -567,7 +619,12 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
   props.flush();
   grass.layout(Infinity);
   grass.flush();
+  // Compile the rain and the lightning now, so the first storm does not stall a frame.
+  const weatherMeshes = [rain.mesh, ...lightnings.meshes];
+  const shown = weatherMeshes.map(m => m.visible);
+  for (const m of weatherMeshes) m.visible = true;
   await adapter.compileLayers(all);
+  weatherMeshes.forEach((m, i) => (m.visible = shown[i]!));
   adapter.renderLayers(all);
   await adapter.gpuIdle();
   lastT = Number.NaN;
@@ -608,6 +665,9 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
       cycle.setTime(t);
       if (running !== undefined) cycle.running = running;
     },
+    setWeather(w) {
+      weather.set(w);
+    },
     setLoad(job, times) {
       const n = Math.max(1, Math.min(64, Math.round(times)));
       loads[job] = n;
@@ -638,6 +698,13 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
         jeepModel: jeep.fromFile,
         timeOfDay: cycle.label,
         dayProgress: cycle.progress,
+        weather: weather.label,
+        weatherMode: weather.mode,
+        weatherTime: weather.time,
+        rain: weather.state.rain,
+        lightning: weather.state.lightning,
+        strikes: lightnings.strikes,
+        rainLookups: rain.lookups,
         lakesInView: field.lakesInView,
         nearBoard: boards.nearest(),
       };
@@ -650,6 +717,8 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
       tracks.dispose();
       dust.dispose();
       fireflies.dispose();
+      rain.dispose();
+      lightnings.dispose();
       water.dispose();
       jeep.dispose();
       boost.dispose();

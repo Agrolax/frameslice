@@ -34,6 +34,7 @@ export type ToWorker =
   | { type: 'step' }
   | { type: 'load'; job: string; times: number }
   | { type: 'time'; t: number | string }
+  | { type: 'weather'; w: string }
   | { type: 'deadlock'; mode: DeadlockMode }
   | { type: 'breakDeadlock' };
 
@@ -54,6 +55,8 @@ export interface Snapshot {
   qualityLowered: boolean;
   /** Md's board the jeep is passing, for the link over the scene. */
   board: NearBoard | null;
+  /** The weather on screen (clear, cloudy, rain, storm or snow). */
+  weather: string;
 }
 
 export type FromWorker =

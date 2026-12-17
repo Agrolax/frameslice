@@ -148,6 +148,13 @@ export class DayCycle {
   readonly hemiColor = new Color();
   readonly fogColor = new Color();
   readonly state: CycleState = { progress: 0, night: 0, sunDisc: 1, intensity: 1.2, elevation: 32, azimuth: 215 };
+  /**
+   * Ours, set by the weather each frame: how grey the sky is (0..1) and a
+   * lightning flash (0..1). Clouds dim the light and wash the sky, fog and
+   * shadow colours towards grey; a flash lifts them for a moment.
+   */
+  overcast = 0;
+  flash = 0;
 
   constructor() {
     this.apply();
@@ -195,13 +202,37 @@ export class DayCycle {
 
     this.night.value = mixN(A.night, B.night);
     this.sunDisc.value = mixN(A.sunDisc, B.sunDisc);
+    if (this.overcast > 0 || this.flash > 0) this.weather(k);
     const s = this.state;
     s.progress = p;
     s.night = this.night.value;
     s.sunDisc = this.sunDisc.value;
-    s.intensity = k;
+    s.intensity = k * (1 - 0.68 * Math.min(1, Math.max(0, this.overcast)));
     s.elevation = (el * 180) / Math.PI;
     s.azimuth = (az * 180) / Math.PI;
+  }
+
+  /** Ours: clouds and lightning on top of the time of day. */
+  private weather(k: number): void {
+    const o = Math.min(1, Math.max(0, this.overcast));
+    const f = Math.min(1, Math.max(0, this.flash));
+    const grey = (v: Vector3, keep: number, lift: number) => {
+      const l = (v.x * 0.2126 + v.y * 0.7152 + v.z * 0.0722) * keep;
+      v.set(v.x + (l - v.x) * o * 0.8, v.y + (l - v.y) * o * 0.8, v.z + (l - v.z) * o * 0.8);
+      v.multiplyScalar(1 - o * (1 - keep));
+      v.set(v.x + (0.85 - v.x) * f * lift, v.y + (0.88 - v.y) * f * lift, v.z + (1 - v.z) * f * lift);
+    };
+    grey(this.fog.value, 0.72, 0.35);
+    grey(this.skyTop.value, 0.58, 0.5);
+    grey(this.horizon.value, 0.8, 0.45);
+    grey(this.shadow.value, 0.9, 0);
+    this.fogColor.setRGB(this.fog.value.x, this.fog.value.y, this.fog.value.z);
+    tmp.set(this.hemiColor.r, this.hemiColor.g, this.hemiColor.b);
+    grey(tmp, 0.85, 0.3);
+    this.hemiColor.setRGB(tmp.x, tmp.y, tmp.z);
+    // Clouds dim the sun and hide its disc; a flash brightens the light for a moment.
+    this.light.value.multiplyScalar(1 - 0.68 * o).addScalar(f * 1.2);
+    this.sunDisc.value *= 1 - o;
   }
 
   /** A short plain name for the current time of day. */

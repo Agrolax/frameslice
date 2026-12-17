@@ -93,13 +93,15 @@ the streaming that a real open-world game does. All files are in
 | props | CPU, bursty | `props.ts`, `foliage.ts`, `kit.ts` | scatters trees, bushes, rocks, flowers and the prop kit (basalt, fences, lamps, camps, windmills, standing stones, logs, hay, mushrooms) on up to two new chunks | new chunks are bare for a moment |
 | grass | CPU, bursty | `grass.ts` | bakes the ground map (height and grass amount, 0.5 m cells) for the strip of ground that came into the grass field | no blades on the cells not baked yet, at the front edge |
 | dust | CPU, bursty | `dust.ts`, `fireflies.ts` | moves the dust puffs behind the rear wheels, and the fireflies at night | puffs hang in the air, fireflies freeze |
+| weather | CPU, bursty | `weather.ts`, `weatherfx.ts` | moves the weather clock, finds the ground under each raindrop or snowflake that changed cell (plus a rolling eighth of them), and starts and ages lightning strikes | rain and snow freeze in the air and no new strikes begin |
 | sky | GPU | `sky.ts`, `daycycle.ts` | paints the sky panorama (gradient, sun or moon, stars, clouds) for the time of day | clouds stop drifting, the sky stops following the time of day |
 | minimap | GPU | `index.ts` | renders the top-down map | the map greys out and lags |
 | bloom | GPU | `bloom.ts` | quarter-size glow from the brightest pixels | the glow lags behind the camera |
 | draw | GPU, mandatory | `composite.ts`, `index.ts` | renders the 3D scene and composes the frame | never skipped |
 
-The four CPU jobs are **bursty**: they only have work while the jeep moves into
-new ground. `JobSpec.hasWork` tells the scheduler that. A job with no work sits
+The four world CPU jobs are **bursty**: they only have work while the jeep moves into
+new ground. The weather job is bursty too: it has work only while it rains,
+snows or a strike is running. `JobSpec.hasWork` tells the scheduler that. A job with no work sits
 in BLOCKED (`waitingFor: 'work'`, the same state an I/O wait would use), does not
 age, and is not counted as starved. When the jeep crosses into a new chunk, all
 four wake up at once, which is exactly when a good policy matters.
@@ -218,13 +220,39 @@ never bends it. The terrain job builds each chunk's water mesh with its ground,
 so a starved terrain job also means no new lakes. The header has a "Time of day"
 switch, and `?time=night` starts at night.
 
+### Weather
+
+`weather.ts` ports Bruno Simon's `Weather.js` model: temperature, humidity,
+electric field, clouds and wind, and his formulas that turn them into rain,
+snow and lightning. Where his values drift on slow noise, ours follow a script
+of 300 seconds (`WEATHER_LENGTH`): clear, cloudy, rain, storm, cloudy, snow and
+clear again. It has its own clock, apart from the 240-second day, so a viewer
+sees a whole day and every weather within 10 minutes. The header's Weather row
+holds one weather (clear, rain, storm, snow) or goes back to Auto; a change
+eases over 5 seconds. `?weather=storm` starts in a storm.
+
+`weatherfx.ts` draws it. `RainLines` ports his `RainLines.js`: 4096 thin lines
+in a square that wraps around the jeep, with his length, speed, wind incline
+and "visible ratio" (rain squared). Snow is the same lines, short, wide and
+white. On his flat island the drops stop at y = 0; on our hills the weather job
+looks up the ground under each drop on the CPU and writes it to the instance
+buffer, only for drops that moved to a new cell plus a rolling eighth, so a
+starved weather job leaves the rain hanging. `Lightnings` ports his
+`Lightnings.js` (purple sparks rising, then the jagged arc from his
+`LineGeometry.js`, then an explosion of sparks) with a pool of three strikes
+placed ahead of the jeep. Clouds grey and dim the light (`daycycle.ts`), a
+strike flashes it, wind shakes the trees harder, and the road darkens while it
+is wet. No sound, and no snow on the ground.
+
 ### Props and Md's boards
 
 Besides Bruno's trees, bushes and white flowers, the "props" job places a kit of
 our own (`kit.ts`): basalt column clusters, rail fences and lamp posts along the
 road, logs and stumps at the forest edge, hay bales, an empty campsite with
-glowing embers, standing stones, a windmill whose sails turn with the wind, mushrooms and
-coloured flower patches. No animals and no people. Each kind is one instanced
+glowing embers, standing stones, a windmill whose sails turn with the wind, mushrooms,
+flower patches in random colours (some glow at night), and small "fun spots":
+a bench, a brick pile, crates, a bowling set, cones, an outhouse, a lantern
+string and a roadside stand. No animals and no people. Each kind is one instanced
 mesh with its colours in the vertices, drawn through the same port of Bruno's
 MeshDefaultMaterial, so it gets his light and coloured shadows. `planKit()` is a
 pure function of the chunk, so a chunk that is dropped and built again gets the
