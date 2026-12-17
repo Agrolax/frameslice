@@ -6,7 +6,7 @@
  */
 import type { TransitionEvent } from '@frameslice/core';
 import { defaultPolicies } from '@frameslice/dashboard';
-import { SceneStartError, autoQuality, message, runBench, startScene, type SceneRun } from './live';
+import { SceneStartError, autoQuality, message, runBench, startScene, type BenchOptions, type SceneRun } from './live';
 import type { FromWorker, PcbData, ToWorker } from './protocol';
 import { HEAVY_JOBS, type HeavyJob } from './scene/plan';
 import type { TimeName } from './scene/daycycle';
@@ -97,7 +97,7 @@ function handle(r: SceneRun, m: ToWorker): void {
       r.sched.breakDeadlock();
       break;
     case 'bench':
-      void bench(r);
+      void bench(r, m.opts);
       break;
     case 'init':
       break;
@@ -143,11 +143,11 @@ async function start(m: Extract<ToWorker, { type: 'init' }>): Promise<void> {
   if (m.autoQuality) autoQuality(r, () => benching, () => (qualityLowered = true));
 }
 
-async function bench(r: SceneRun): Promise<void> {
+async function bench(r: SceneRun, opts: BenchOptions): Promise<void> {
   if (benching) return;
   benching = true;
   try {
-    const rows = await runBench(r, (done, label) => post({ type: 'benchStep', done, label }));
+    const rows = await runBench(r, opts, (done, total, label) => post({ type: 'benchStep', done, total, label }));
     post({ type: 'bench', rows, backend: r.demo.adapter.backendName, quality: r.demo.quality.name });
   } catch (err) {
     post({ type: 'benchError', message: message(err) });

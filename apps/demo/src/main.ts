@@ -477,15 +477,15 @@ function showBenchTable(rows: BenchRow[], backend: string, quality: string, inWo
   const cells = rows
     .map(
       r => `<tr><td>${r.mode === 'baseline' ? 'No scheduler' : 'Scheduler'}</td><td>×${r.pressure}</td>
-        <td>${r.fps.toFixed(0)}</td><td>${r.p95Ms.toFixed(1)}</td><td>${r.cpuMs.toFixed(1)}</td>
-        <td>${r.skipped === null ? '–' : `${Math.round(r.skipped * 100)}%`}</td></tr>`,
+        <td>${r.drawnFps.toFixed(0)}</td><td>${r.p95Ms.toFixed(1)}</td><td>${r.cpuMs.toFixed(1)}</td>
+        <td>${r.heldBack === null ? '–' : `${Math.round(r.heldBack * 100)}%`}</td></tr>`,
     )
     .join('');
   showNote(
     'Benchmark',
     `<p>${backend}, ${quality} quality, 16 ms budget, scene on the ${inWorker ? 'worker thread' : 'main thread'}.</p>
-     <table class="bench"><thead><tr><th>Run</th><th>Pressure</th><th>fps</th><th>Slowest frames, ms</th>
-     <th>Scene thread, ms</th><th>Work left out</th></tr></thead><tbody>${cells}</tbody></table>
+     <table class="bench"><thead><tr><th>Run</th><th>Pressure</th><th>New frames a second</th><th>Slowest frames, ms</th>
+     <th>Scene thread, ms</th><th>Frames held back</th></tr></thead><tbody>${cells}</tbody></table>
      <p>Reload the page to go back to the scene.</p>`,
   );
 }
@@ -554,9 +554,9 @@ async function tryMainThread(sim: Running, forceWebGL: boolean, onFault: OnFault
   sim.stop();
   note.hidden = true;
   const bench = benchInTab
-    ? new BenchControl(() => {
+    ? new BenchControl(opts => {
         benchBusy = true;
-        runBench(r, (done, label) => bench!.progress(done, label))
+        runBench(r, opts, (done, total, label) => bench!.progress(done, label, total))
           .then(
             rows => bench!.finish(rows, { quality: r.demo.quality.name }),
             (err: unknown) => bench!.fail(err instanceof Error ? err.message : String(err)),
@@ -622,7 +622,7 @@ async function tryMainThread(sim: Running, forceWebGL: boolean, onFault: OnFault
   else if (benchParam) {
     benchBusy = true;
     showBenchRunning();
-    void runBench(r)
+    void runBench(r, { kind: 'quick' })
       .then(rows => showBenchTable(rows, r.demo.adapter.backendName, r.demo.quality.name, false))
       .finally(() => (benchBusy = false));
   }
@@ -713,7 +713,7 @@ async function tryWorker(sim: Running, forceWebGL: boolean, onFault: OnFault): P
   note.hidden = true;
   const mirror = new SchedulerMirror(post, first.budgetMs, first.policyName);
   mirror.apply(first);
-  const bench = benchInTab ? new BenchControl(() => post({ type: 'bench' })) : undefined;
+  const bench = benchInTab ? new BenchControl(opts => post({ type: 'bench', opts })) : undefined;
   bench?.setDevice(benchDevice(backend, timestamps, first.quality, 'worker'));
   const dash =
     loopMode === 'scheduled'
@@ -775,7 +775,7 @@ async function tryWorker(sim: Running, forceWebGL: boolean, onFault: OnFault): P
   if (benchParam && bench) bench.start();
   else if (benchParam) {
     showBenchRunning();
-    post({ type: 'bench' });
+    post({ type: 'bench', opts: { kind: 'quick' } });
   }
 
   // Main-thread time spent taking in snapshots, per second (snapshots arrive ~10 times a second).
@@ -822,7 +822,7 @@ async function tryWorker(sim: Running, forceWebGL: boolean, onFault: OnFault): P
       weatherNow = m.weather;
       last = m;
     } else if (m.type === 'benchStep') {
-      bench?.progress(m.done, m.label);
+      bench?.progress(m.done, m.label, m.total);
     } else if (m.type === 'bench') {
       if (bench) bench.finish(m.rows, { quality: m.quality });
       else showBenchTable(m.rows, m.backend, m.quality, true);

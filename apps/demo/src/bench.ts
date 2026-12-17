@@ -6,18 +6,43 @@
  * is on the main thread or in the worker.
  *
  * It is a benchmark in the Cinebench sense: it measures this device. The same
- * scene runs with and without the scheduler at three GPU pressures, so the
- * numbers say what the scheduler buys on this phone or computer.
+ * scene runs with and without the scheduler while the GPU load climbs, so the
+ * numbers say where this phone or computer runs out of time per frame and what
+ * the scheduler does about it.
  */
+import type { BenchKind, BenchOptions } from './live';
+
+/** One display refresh at 60 Hz (ms): the time a frame has. */
+export const FRAME_MS = 1000 / 60;
 
 /** One measured run: one mode at one pressure (same shape as live.ts's BenchRow). */
 export interface BenchRowData {
   mode: 'baseline' | 'scheduled';
   pressure: number;
+  /** Display frames per second, capped by the screen. */
   fps: number;
   p95Ms: number;
   cpuMs: number;
-  skipped: number | null;
+  /** The rest is missing in runs saved before Dec 17, 2026. */
+  quality?: string;
+  budgetMs?: number;
+  /** New pictures per second. */
+  drawnFps?: number;
+  gpuMs?: number | null;
+  /** Scheduler only: share of display frames that showed the old picture again. */
+  heldBack?: number | null;
+  /** Scheduler only: share of the steady optional GPU jobs the budget left out, in frames that drew. */
+  leftOut?: number | null;
+  /** Old runs only: held-back frames and left-out jobs counted together. */
+  skipped?: number | null;
+}
+
+/** New pictures per second, or the display rate for old runs that did not count them. */
+export const drawn = (x: BenchRowData): number => x.drawnFps ?? x.fps;
+
+/** Time left in a 60 Hz frame after the busier of the CPU and the GPU (ms); negative means over. */
+export function headroom(x: BenchRowData): number {
+  return FRAME_MS - Math.max(x.cpuMs, x.gpuMs ?? 0);
 }
 
 export interface BenchDevice {
@@ -38,6 +63,8 @@ export interface BenchResult {
   /** ISO time it finished. */
   at: string;
   device: BenchDevice;
+  /** Quick or full; missing in old runs (they were quick). */
+  kind?: BenchKind;
   rows: BenchRowData[];
 }
 
@@ -83,10 +110,10 @@ export function browserName(ua: string): string {
   return `${b} on ${os}`;
 }
 
-/** The parts of a run a person compares: average fps with and without the scheduler. */
+/** The parts of a run a person compares: average new frames a second with and without the scheduler. */
 export function summary(r: BenchResult): { base: number; sched: number; gain: number } {
   const avg = (mode: BenchRowData['mode']) => {
-    const xs = r.rows.filter(x => x.mode === mode).map(x => x.fps);
+    const xs = r.rows.filter(x => x.mode === mode).map(drawn);
     return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0;
   };
   const base = avg('baseline');
@@ -94,25 +121,89 @@ export function summary(r: BenchResult): { base: number; sched: number; gain: nu
   return { base, sched, gain: base > 0 ? sched / base - 1 : 0 };
 }
 
+export interface Pair {
+  quality: string;
+  pressure: number;
+  base: BenchRowData;
+  sched: BenchRowData;
+}
+
+/** Baseline and scheduler rows side by side, per quality and pressure, in run order. */
+export function pairs(r: BenchResult): Pair[] {
+  const out: Pair[] = [];
+  const fallback = r.device.quality;
+  for (const b of r.rows) {
+    if (b.mode !== 'baseline') continue;
+    const q = b.quality ?? fallback;
+    const s = r.rows.find(x => x.mode === 'scheduled' && x.pressure === b.pressure && (x.quality ?? fallback) === q);
+    if (s) out.push({ quality: q, pressure: b.pressure, base: b, sched: s });
+  }
+  return out;
+}
+
+/** A difference in new frames a second smaller than this is noise. */
+const NOISE_FPS = 3;
+
+/**
+ * Plain sentences on what a run shows, one per quality: where the baseline
+ * runs out of time, and whether the scheduler helps there.
+ */
+export function findings(r: BenchResult): string[] {
+  const byQuality = new Map<string, Pair[]>();
+  for (const p of pairs(r)) byQuality.set(p.quality, [...(byQuality.get(p.quality) ?? []), p]);
+  const out: string[] = [];
+  for (const [q, ps] of byQuality) {
+    const Q = q[0]!.toUpperCase() + q.slice(1);
+    const strained = ps.find(p => drawn(p.base) < 57);
+    const helps = ps.find(p => drawn(p.sched) - drawn(p.base) >= NOISE_FPS);
+    const hurts = ps.find(p => drawn(p.base) - drawn(p.sched) >= NOISE_FPS);
+    const last = ps.at(-1)!;
+    if (!strained) {
+      const room = headroom(last.base);
+      out.push(
+        `${Q}: the baseline kept 60 fps up to pressure ×${last.pressure}` +
+          (last.base.gpuMs != null || last.base.cpuMs > 0 ? `, with ${room.toFixed(1)} ms of the frame to spare` : '') +
+          '. Nothing to schedule away here.',
+      );
+      continue;
+    }
+    let s = `${Q}: the baseline fell to ${drawn(strained.base).toFixed(0)} fps at pressure ×${strained.pressure}`;
+    if (helps) s += `; from ×${helps.pressure} the scheduler kept ${drawn(helps.sched).toFixed(0)} fps against ${drawn(helps.base).toFixed(0)}`;
+    else if (hurts) s += `; the scheduler was slower there (${drawn(hurts.sched).toFixed(0)} against ${drawn(hurts.base).toFixed(0)} fps at ×${hurts.pressure})`;
+    else s += '; the scheduler did no better';
+    out.push(s + '.');
+  }
+  return out;
+}
+
+const pct = (x: number | null | undefined) => (x == null ? '' : (x * 100).toFixed(0) + '%');
+
 export function toCsv(results: readonly BenchResult[]): string {
-  const head = 'finished,backend,timed,quality,thread,browser,screen,cores,run,pressure,fps,slowest_frames_ms,scene_thread_ms,work_left_out';
+  const head =
+    'finished,backend,timed,quality,thread,browser,screen,cores,run,pressure,budget_ms,display_fps,new_frames_per_s,slowest_frames_ms,scene_thread_ms,gpu_ms,headroom_ms,frames_held_back,optional_work_left_out,old_work_left_out';
   const lines = results.flatMap(r =>
     r.rows.map(x =>
       [
         r.at,
         r.device.backend,
         r.device.timed,
-        r.device.quality,
+        x.quality ?? r.device.quality,
         r.device.thread,
         r.device.browser,
         r.device.screen,
         r.device.cores ?? '',
         x.mode === 'baseline' ? 'no scheduler' : 'scheduler',
         x.pressure,
+        x.budgetMs ?? '',
         x.fps.toFixed(1),
+        x.drawnFps === undefined ? '' : x.drawnFps.toFixed(1),
         x.p95Ms.toFixed(1),
         x.cpuMs.toFixed(2),
-        x.skipped === null ? '' : (x.skipped * 100).toFixed(0) + '%',
+        x.gpuMs == null ? '' : x.gpuMs.toFixed(2),
+        headroom(x).toFixed(1),
+        pct(x.heldBack),
+        pct(x.leftOut),
+        pct(x.skipped),
       ]
         .map(v => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v)))
         .join(','),
@@ -126,13 +217,16 @@ export function helperQuestion(r: BenchResult): string {
   const d = r.device;
   const lines = r.rows.map(
     x =>
-      `${x.mode === 'baseline' ? 'No scheduler' : 'Scheduler'} at pressure x${x.pressure}: ${x.fps.toFixed(0)} fps, slowest frames ${x.p95Ms.toFixed(0)} ms, scene thread ${x.cpuMs.toFixed(1)} ms per frame` +
-      (x.skipped === null ? '' : `, ${Math.round(x.skipped * 100)}% of the optional GPU work left out`),
+      `${x.quality ?? d.quality}, ${x.mode === 'baseline' ? 'no scheduler' : 'scheduler'}, x${x.pressure}: ${drawn(x).toFixed(0)} new fps, slowest ${x.p95Ms.toFixed(0)} ms, CPU ${x.cpuMs.toFixed(1)} ms` +
+      (x.gpuMs != null ? `, GPU ${x.gpuMs.toFixed(1)} ms` : '') +
+      (x.heldBack != null ? `, ${Math.round(x.heldBack * 100)}% frames held back` : '') +
+      (x.leftOut != null ? `, ${Math.round(x.leftOut * 100)}% optional work left out` : '') +
+      (x.skipped != null ? `, ${Math.round(x.skipped * 100)}% work left out (old count)` : ''),
   );
   return [
     'Here are my benchmark results from this page. Explain in plain words what they show about the scheduler on my device, point out anything odd, and suggest one or two things to try next.',
-    `Device: ${d.browser}, ${d.backend} (${d.timed}), ${d.quality} quality, scene on the ${d.thread}, screen ${d.screen}${d.cores ? `, ${d.cores} CPU threads` : ''}${d.touch ? ', touch screen' : ''}.`,
-    'Each run is 4 seconds after 1.5 seconds to settle, with a 16 ms budget.',
+    `Device: ${d.browser}, ${d.backend} (${d.timed}), scene on the ${d.thread}, screen ${d.screen}${d.cores ? `, ${d.cores} CPU threads` : ''}${d.touch ? ', touch screen' : ''}.`,
+    `Each step settles, then measures for a few seconds; the scheduler's budget is ${r.rows.find(x => x.mode === 'scheduled')?.budgetMs ?? 16} ms. Pressure makes every GPU layer draw that many times over.`,
     ...lines,
   ]
     .join('\n')
@@ -141,11 +235,12 @@ export function helperQuestion(r: BenchResult): string {
 
 export class BenchControl {
   state: BenchState = { status: 'idle', done: 0, total: 6, label: '', error: null, current: null, history: [] };
+  private kind: BenchKind = 'quick';
   private listeners = new Set<() => void>();
   private device: BenchDevice | null = null;
 
   constructor(
-    private readonly runner: () => void,
+    private readonly runner: (opts: BenchOptions) => void,
     private readonly store: Pick<Storage, 'getItem' | 'setItem'> | null = typeof localStorage === 'undefined' ? null : localStorage,
   ) {
     this.state.history = this.load();
@@ -171,16 +266,17 @@ export class BenchControl {
     return this.device !== null && this.state.status !== 'running';
   }
 
-  start(): boolean {
+  start(opts: BenchOptions = { kind: 'quick' }): boolean {
     if (!this.canRun) return false;
+    this.kind = opts.kind;
     this.emit({ status: 'running', done: 0, label: 'Starting', error: null });
-    this.runner();
+    this.runner(opts);
     return true;
   }
 
-  progress(done: number, label: string): void {
+  progress(done: number, label: string, total?: number): void {
     if (this.state.status !== 'running') return;
-    this.emit({ done, label });
+    this.emit(total === undefined ? { done, label } : { done, label, total });
   }
 
   finish(rows: BenchRowData[], device?: Partial<BenchDevice>): BenchResult | null {
@@ -189,6 +285,7 @@ export class BenchControl {
       id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
       at: new Date().toISOString(),
       device: { ...this.device, ...device },
+      kind: this.kind,
       rows,
     };
     const history = [result, ...this.state.history].slice(0, KEEP);

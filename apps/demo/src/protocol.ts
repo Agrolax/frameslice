@@ -1,6 +1,6 @@
 /** Messages between the page (main.ts) and the scene worker (worker.ts). */
 import type { FrameRecord, Metrics, PCB, TransitionEvent } from '@frameslice/core';
-import type { BenchRow, LoopMode, Stats } from './live';
+import type { BenchOptions, BenchRow, LoopMode, Stats } from './live';
 import type { QualityName } from './scene/quality';
 import type { DriveInput } from './scene/vehicle';
 import type { DeadlockMode } from './deadlock';
@@ -37,7 +37,7 @@ export type ToWorker =
   | { type: 'deadlock'; mode: DeadlockMode }
   | { type: 'breakDeadlock' }
   /** Run the benchmark (Bench tab); progress comes back as benchStep, the result as bench. */
-  | { type: 'bench' };
+  | { type: 'bench'; opts: BenchOptions };
 
 /** A PCB without its handle (the handle holds GPU objects and cannot be copied). */
 export type PcbData = Omit<PCB, 'handle' | 'hasWork'> & { handle: null };
@@ -63,7 +63,7 @@ export interface Snapshot {
 export type FromWorker =
   | { type: 'ready'; backend: string; hasTimestamps: boolean }
   | Snapshot
-  | { type: 'benchStep'; done: number; label: string }
+  | { type: 'benchStep'; done: number; total: number; label: string }
   | { type: 'bench'; rows: BenchRow[]; backend: string; quality: QualityName }
   | { type: 'benchError'; message: string }
   | { type: 'error'; message: string; stage: 'start' | 'running'; webgpu: boolean };

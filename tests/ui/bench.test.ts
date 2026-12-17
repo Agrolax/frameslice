@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { BenchControl, helperQuestion, summary, toCsv, type BenchDevice, type BenchRowData } from '../../apps/demo/src/bench';
+import {
+  BenchControl,
+  drawn,
+  findings,
+  headroom,
+  helperQuestion,
+  pairs,
+  summary,
+  toCsv,
+  type BenchDevice,
+  type BenchRowData,
+} from '../../apps/demo/src/bench';
 import { stickToDrive } from '../../apps/demo/src/touchpad';
 
 const device: BenchDevice = {
@@ -59,7 +70,40 @@ describe('bench', () => {
     expect(csv[0]).toMatch(/^finished,backend/);
     const q = helperQuestion(r);
     expect(q.length).toBeLessThanOrEqual(2000);
-    expect(q).toContain('Scheduler at pressure x3: 51 fps');
+    expect(q).toContain('low, scheduler, x3: 51 new fps');
+    expect(q).toContain('45% work left out (old count)');
+  });
+});
+
+// A new-style run: the iPhone keeps 60 fps until ×8, where the baseline breaks.
+const sweep: BenchRowData[] = [
+  { mode: 'baseline', quality: 'low', pressure: 1, budgetMs: 16, fps: 60, drawnFps: 60, p95Ms: 17, cpuMs: 3.3, gpuMs: 1.1, heldBack: null, leftOut: null },
+  { mode: 'scheduled', quality: 'low', pressure: 1, budgetMs: 16, fps: 60, drawnFps: 60, p95Ms: 17, cpuMs: 3.2, gpuMs: 1.0, heldBack: 0, leftOut: 0 },
+  { mode: 'baseline', quality: 'low', pressure: 8, budgetMs: 16, fps: 41, drawnFps: 41, p95Ms: 30, cpuMs: 4, gpuMs: 22, heldBack: null, leftOut: null },
+  { mode: 'scheduled', quality: 'low', pressure: 8, budgetMs: 16, fps: 60, drawnFps: 58, p95Ms: 18, cpuMs: 3.5, gpuMs: 14, heldBack: 0.03, leftOut: 0.4 },
+  { mode: 'baseline', quality: 'high', pressure: 1, budgetMs: 16, fps: 60, drawnFps: 60, p95Ms: 17, cpuMs: 5, gpuMs: 4, heldBack: null, leftOut: null },
+  { mode: 'scheduled', quality: 'high', pressure: 1, budgetMs: 16, fps: 60, drawnFps: 60, p95Ms: 17, cpuMs: 5, gpuMs: 4, heldBack: 0, leftOut: 0 },
+];
+
+describe('bench sweep', () => {
+  const r = { id: 'y', at: '2026-12-17T09:00:00.000Z', device, rows: sweep, kind: 'full' as const };
+
+  it('counts new frames, not display refreshes, and finds the time to spare', () => {
+    expect(drawn(sweep[3]!)).toBe(58);
+    expect(drawn(rows[3]!)).toBe(58); // old rows fall back to fps
+    expect(headroom(sweep[0]!)).toBeCloseTo(1000 / 60 - 3.3, 5);
+    expect(headroom(sweep[2]!)).toBeLessThan(0); // GPU over the frame
+  });
+
+  it('pairs runs by quality and pressure and says where the scheduler helps', () => {
+    const ps = pairs(r);
+    expect(ps.map(p => `${p.quality}${p.pressure}`)).toEqual(['low1', 'low8', 'high1']);
+    const f = findings(r);
+    expect(f).toHaveLength(2);
+    expect(f[0]).toContain('Low: the baseline fell to 41 fps at pressure ×8');
+    expect(f[0]).toContain('the scheduler kept 58 fps against 41');
+    expect(f[1]).toMatch(/^High: the baseline kept 60 fps up to pressure ×1/);
+    expect(toCsv([r]).trim().split('\n')).toHaveLength(7);
   });
 });
 

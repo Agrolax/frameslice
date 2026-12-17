@@ -39,20 +39,39 @@ const raf: (cb: (now: number) => void) => void =
 export class Meter {
   private intervals: number[] = [];
   private cpu: number[] = [];
+  private drew: boolean[] = [];
   private last = -1;
 
-  frame(now: number, cpuMs: number): void {
+  /**
+   * One display frame. `drew` is false when the loop ran but put no new
+   * picture on screen (the scheduler held the frame back, or its batch had no
+   * draw job), so the screen showed the previous picture again.
+   */
+  frame(now: number, cpuMs: number, drew = true): void {
     if (this.last >= 0) this.intervals.push(now - this.last);
     this.last = now;
     this.cpu.push(cpuMs);
+    this.drew.push(drew);
     if (this.intervals.length > 120) this.intervals.shift();
     if (this.cpu.length > 120) this.cpu.shift();
+    if (this.drew.length > 120) this.drew.shift();
   }
 
   reset(): void {
     this.intervals = [];
     this.cpu = [];
+    this.drew = [];
     this.last = -1;
+  }
+
+  /** Share of display frames that showed a new picture (1 when every frame drew). */
+  get drawnShare(): number {
+    return this.drew.length ? this.drew.filter(Boolean).length / this.drew.length : 1;
+  }
+
+  /** New pictures per second: the display rate times the share of frames that drew. */
+  get drawnFps(): number {
+    return this.fps * this.drawnShare;
   }
 
   get samples(): number {
@@ -273,6 +292,8 @@ export async function startScene(canvas: HTMLCanvasElement | OffscreenCanvas, op
   const d = demo;
   const s = sched;
   const meter = new Meter();
+  /** The mandatory job that renders the frame to the screen. */
+  const drawId = s.getJobs().find(j => j.mandatory)?.id ?? -1;
   let stopped = false;
   let loopFailures = 0;
   let paused = false;
@@ -329,20 +350,27 @@ export async function startScene(canvas: HTMLCanvasElement | OffscreenCanvas, op
     if (stopped) return;
     raf(loop);
     const t0 = performance.now();
+    let drew = true;
     try {
       if (paused) {
+        drew = false;
         if (stepsWanted > 0) {
           stepsWanted--;
-          frame = s.tick().frame;
+          const rec = s.tick();
+          frame = rec.frame;
+          drew = rec.batch.includes(drawId);
         }
-      } else if (mode === 'scheduled') frame = s.tick().frame;
-      else d.renderAll();
+      } else if (mode === 'scheduled') {
+        const rec = s.tick();
+        frame = rec.frame;
+        drew = rec.batch.includes(drawId);
+      } else d.renderAll();
       loopFailures = 0;
     } catch (err) {
       warn(`Frame failed: ${message(err)}`);
       if (++loopFailures >= MAX_LOOP_FAILURES) fault ??= `Every frame fails: ${message(err)}`;
     }
-    meter.frame(now, performance.now() - t0);
+    meter.frame(now, performance.now() - t0, drew);
     opts.onFrame?.();
   };
   raf(loop);
@@ -370,49 +398,142 @@ export function autoQuality(run: SceneRun, busy: () => boolean, onChange: (q: Qu
 export interface BenchRow {
   mode: LoopMode;
   pressure: number;
+  quality: QualityName;
+  /** The scheduler's frame budget for this run (ms). */
+  budgetMs: number;
+  /** Display frames per second (the loop's rate, capped by the screen). */
   fps: number;
+  /** New pictures per second: fps minus the frames that showed the old picture again. */
+  drawnFps: number;
   p95Ms: number;
+  /** Loop time per frame on the scene's thread: scheduling, CPU jobs and encoding GPU work. */
   cpuMs: number;
+  /** GPU time per drawn frame from timestamp queries; null when the device cannot time it. */
+  gpuMs: number | null;
+  /** Scheduler only: share of display frames with no new picture (frame held back, or the draw job still busy). */
+  heldBack: number | null;
   /**
-   * Share of the steady GPU jobs (sky, minimap, bloom) left out per frame,
-   * deferred frames counted as all left out. The bursty CPU jobs are not
-   * counted: they often have no work, and waiting for work is not a skip.
+   * Scheduler only: share of the steady optional GPU jobs (wheel tracks, sky,
+   * minimap, glow) that the budget left out, in frames that drew. Bursty CPU
+   * jobs are not counted: they often have no work, and that is not a skip.
    */
-  skipped: number | null;
+  leftOut: number | null;
 }
+
+export type BenchKind = 'quick' | 'full';
+
+export interface BenchOptions {
+  kind: BenchKind;
+  /** Scheduler budget for the run; 8 imitates a device with half the time per frame. */
+  budgetMs?: number;
+}
+
+/** GPU load steps. Each makes every GPU layer draw ceil(weight * x) times. */
+export const BENCH_PRESSURES: Readonly<Record<BenchKind, readonly number[]>> = {
+  quick: [1, 4, 8],
+  full: [1, 3, 5, 8, 12],
+};
+/** A quality's ladder stops after the first step where the baseline draws fewer than this many pictures a second. */
+const BENCH_STOP_FPS = 40;
+const SETTLE_MS = 1200;
+const MEASURE_MS = 3000;
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
-/**
- * Runs the baseline and the scheduler at pressure ×1, ×2 and ×3, 4 seconds
- * each after 1.5 seconds to settle. About 33 seconds in all.
- */
-export const BENCH_STEPS = 6;
+/** Upper bound on the steps a run takes, for the progress bar. */
+export function benchSteps(o: BenchOptions): number {
+  return (o.kind === 'full' ? QUALITY_ORDER.length : 1) * BENCH_PRESSURES[o.kind].length * 2;
+}
 
-export async function runBench(run: SceneRun, onStep?: (done: number, label: string) => void): Promise<BenchRow[]> {
+/**
+ * Measures the scene with and without the scheduler. Quick: the current
+ * quality at pressure x1, x4 and x8, about 25 seconds. Full: low, medium and
+ * high, each up a ladder of pressures until the baseline breaks down, about two
+ * minutes. Each step settles for 1.2 s, then measures for 3 s.
+ */
+export async function runBench(
+  run: SceneRun,
+  opts: BenchOptions = { kind: 'quick' },
+  onStep?: (done: number, total: number, label: string) => void,
+): Promise<BenchRow[]> {
   const rows: BenchRow[] = [];
-  for (const pressure of [1, 2, 3]) {
-    for (const mode of ['baseline', 'scheduled'] as const) {
-      onStep?.(rows.length, `${mode === 'baseline' ? 'No scheduler' : 'Scheduler'}, pressure ×${pressure}`);
-      run.mode = mode;
-      run.demo.setPressure(pressure);
-      await sleep(1500);
-      run.meter.reset();
-      const f0 = run.sched.getTrace().at(-1)?.frame ?? 0;
-      await sleep(4000);
-      let skipped: number | null = null;
-      if (mode === 'scheduled') {
-        const recs = run.sched.getTrace().filter(r => r.frame > f0);
-        const steady = new Set(run.sched.getJobs().filter(j => !j.mandatory && !(BURSTY as ReadonlySet<string>).has(j.name)).map(j => j.id));
-        const skippable = Math.max(1, steady.size);
-        const left = recs.map(r => (r.deferred ? skippable : skippable - r.batch.filter(id => steady.has(id)).length));
-        skipped = recs.length ? left.reduce((a, b) => a + b, 0) / (recs.length * skippable) : null;
+  const startQuality = run.demo.quality.name;
+  const startBudget = run.sched.frameBudgetMs;
+  const budgetMs = opts.budgetMs ?? startBudget;
+  const qualities: QualityName[] = opts.kind === 'full' ? [...QUALITY_ORDER] : [startQuality];
+  const pressures = BENCH_PRESSURES[opts.kind];
+  let total = benchSteps(opts);
+  let done = 0;
+  const steady = new Set(
+    run.sched
+      .getJobs()
+      .filter(j => !j.mandatory && !(BURSTY as ReadonlySet<string>).has(j.name))
+      .map(j => j.id),
+  );
+  const drawId = run.sched.getJobs().find(j => j.mandatory)?.id ?? -1;
+  const LEFT_OUT = new Set(['too-big', 'behind-miss', 'not-picked']);
+
+  try {
+    for (const quality of qualities) {
+      if (run.demo.quality.name !== quality) run.demo.setQuality(QUALITY[quality]);
+      for (let pi = 0; pi < pressures.length; pi++) {
+        const pressure = pressures[pi]!;
+        let broke = false;
+        for (const mode of ['baseline', 'scheduled'] as const) {
+          const name = `${quality}, ${mode === 'baseline' ? 'no scheduler' : 'scheduler'}, pressure ×${pressure}`;
+          onStep?.(done, total, name[0]!.toUpperCase() + name.slice(1));
+          run.mode = mode;
+          run.sched.frameBudgetMs = mode === 'scheduled' ? budgetMs : startBudget;
+          run.demo.setPressure(pressure);
+          await sleep(SETTLE_MS);
+          run.meter.reset();
+          const f0 = run.sched.getTrace().at(-1)?.frame ?? 0;
+          const gpu: number[] = [];
+          const sampler = setInterval(() => {
+            const g = mode === 'baseline' ? run.demo.adapter.baselineGpuMs : run.demo.adapter.lastGpuMs;
+            if (g !== null && Number.isFinite(g)) gpu.push(g);
+          }, 100);
+          await sleep(MEASURE_MS);
+          clearInterval(sampler);
+          let leftOut: number | null = null;
+          let heldBack: number | null = null;
+          if (mode === 'scheduled') {
+            heldBack = 1 - run.meter.drawnShare;
+            const drew = run.sched.getTrace().filter(r => r.frame > f0 && r.batch.includes(drawId));
+            let out = 0;
+            for (const r of drew) for (const d of r.decisions ?? []) if (steady.has(d.id) && LEFT_OUT.has(d.outcome)) out++;
+            leftOut = drew.length ? out / (drew.length * Math.max(1, steady.size)) : null;
+          }
+          const row: BenchRow = {
+            mode,
+            pressure,
+            quality,
+            budgetMs: mode === 'scheduled' ? budgetMs : startBudget,
+            fps: run.meter.fps,
+            drawnFps: run.meter.drawnFps,
+            p95Ms: run.meter.p95Ms,
+            cpuMs: run.meter.cpuMs,
+            gpuMs: gpu.length ? gpu.reduce((a, b) => a + b, 0) / gpu.length : null,
+            heldBack,
+            leftOut,
+          };
+          rows.push(row);
+          done++;
+          if (mode === 'baseline' && row.drawnFps < BENCH_STOP_FPS) broke = true;
+        }
+        if (broke && pi < pressures.length - 1) {
+          // Skip the heavier steps of this quality: the baseline has already broken down.
+          total -= (pressures.length - 1 - pi) * 2;
+          break;
+        }
       }
-      rows.push({ mode, pressure, fps: run.meter.fps, p95Ms: run.meter.p95Ms, cpuMs: run.meter.cpuMs, skipped });
     }
+  } finally {
+    run.mode = 'scheduled';
+    run.sched.frameBudgetMs = startBudget;
+    run.demo.setPressure(1);
+    if (run.demo.quality.name !== startQuality) run.demo.setQuality(QUALITY[startQuality]);
   }
-  run.mode = 'scheduled';
-  run.demo.setPressure(1);
-  onStep?.(rows.length, 'Done');
+  onStep?.(total, total, 'Done');
   return rows;
 }

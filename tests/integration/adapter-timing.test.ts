@@ -49,3 +49,47 @@ describe('ThreeAdapter per-job timing', () => {
     expect(a.lastTiming).toBe('wallclock');
   });
 });
+
+describe('ThreeAdapter with GPU timestamps', () => {
+  // Each submission gets a "work done" promise that the test resolves by hand,
+  // like Safari calling back a display refresh late.
+  function timedRenderer() {
+    const pending: Array<() => void> = [];
+    const queue = {
+      onSubmittedWorkDone: () => new Promise<void>(res => pending.push(res)),
+    };
+    const r = {
+      backend: { trackTimestamp: true, hasTimestamp: true, device: { queue }, timestampQueryPool: {} },
+      inspector: null,
+    } as unknown as WebGPURenderer;
+    return { r, pending };
+  }
+  const settled = async (p: Promise<unknown>) => {
+    let done = false;
+    void p.then(() => (done = true));
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    return done;
+  };
+
+  it('releases a batch once the batch before it is done, not its own', async () => {
+    const { r, pending } = timedRenderer();
+    const a = new ThreeAdapter(r);
+    // First batch: nothing before it, so it is released at once.
+    expect(await settled(a.runBatch([pcb(1, cpuLayer(0))], 1))).toBe(true);
+    // Second batch waits for the first one's GPU work.
+    const second = a.runBatch([pcb(1, cpuLayer(0))], 2);
+    expect(await settled(second)).toBe(false);
+    pending[0]!();
+    expect(await settled(second)).toBe(true);
+  });
+
+  it('still waits for its own work without timestamps', async () => {
+    const { r, pending } = timedRenderer();
+    (r as unknown as { backend: { trackTimestamp: boolean } }).backend.trackTimestamp = false;
+    const a = new ThreeAdapter(r);
+    const first = a.runBatch([pcb(1, cpuLayer(0))], 1);
+    expect(await settled(first)).toBe(false);
+    pending[0]!();
+    expect(await settled(first)).toBe(true);
+  });
+});

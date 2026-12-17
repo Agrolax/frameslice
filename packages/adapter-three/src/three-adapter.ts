@@ -88,6 +88,9 @@ class PassRecorder extends InspectorBase {
   }
 }
 
+/** Timestamp key for the whole unscheduled (baseline) frame; real job ids start at 1. */
+const BASELINE_ID = -1 as JobId;
+
 /** Encode order of a layer, see ThreeLayer.order and ThreeLayer.last. */
 export function layerOrder(layer: ThreeLayer): number {
   if (layer.last === true) return Number.POSITIVE_INFINITY;
@@ -153,6 +156,8 @@ export class ThreeAdapter implements Adapter {
   private readonly recorder = new PassRecorder();
   /** Last batch, for debugging and the dashboard. */
   lastResult: BatchResult | null = null;
+  /** GPU time of the passes in the last batch (timestamp queries, often a frame or two old); null when not timed. */
+  lastGpuMs: number | null = null;
   /** 'timestamp' when the last batch was timed with GPU queries, else 'wallclock'. */
   lastTiming: 'timestamp' | 'wallclock' = 'wallclock';
 
@@ -212,7 +217,26 @@ export class ThreeAdapter implements Adapter {
   renderUnscheduled(layers: readonly ThreeLayer[], timeSec = this.clock()): void {
     this.beforeBatch?.(timeSec, -1);
     const sorted = [...layers].sort((a, b) => layerOrder(a) - layerOrder(b) || 0);
-    for (const layer of sorted) layer.render(this.renderer, layer.target, timeSec, this.repeatsFor(layer), this.pressureValue);
+    const passes = new Map<string, JobId>();
+    const timed = this.hasTimestamps;
+    if (timed) {
+      this.recorder.sink = passes;
+      this.recorder.currentJob = BASELINE_ID;
+    }
+    try {
+      for (const layer of sorted) layer.render(this.renderer, layer.target, timeSec, this.repeatsFor(layer), this.pressureValue);
+    } finally {
+      this.recorder.currentJob = null;
+      this.recorder.sink = null;
+    }
+    if (timed && passes.size > 0) this.collectTimestamps(passes, ++this.baselineFrame);
+  }
+
+  private baselineFrame = 0;
+
+  /** GPU time of a recent whole baseline frame, from timestamp queries; null when not timed. */
+  get baselineGpuMs(): number | null {
+    return this.hasTimestamps ? (this.latestMs.get(BASELINE_ID) ?? null) : null;
   }
 
   /** Precompiles every layer that supports it; errors are ignored (render compiles too). */
@@ -266,7 +290,21 @@ export class ThreeAdapter implements Adapter {
     // times come from the newest readback, usually a frame or two old, which
     // is fine for the scheduler's moving-average cost estimates.
     if (this.hasTimestamps && passes.size > 0) this.collectTimestamps(passes, frame);
-    await this.gpuIdle();
+    // With GPU timestamps the costs do not depend on when this promise
+    // resolves, so the batch is released once the GPU has finished the batch
+    // before it (two frames of work queued at most, like double buffering).
+    // Waiting for this batch's own completion made each job sit out every
+    // other frame on Safari, where the "work done" callback lands after the
+    // next display refresh even when the GPU took 1 ms. Without timestamps the
+    // wall clock is the cost, so the batch still waits for its own work.
+    if (this.hasTimestamps) {
+      const done = this.gpuIdle();
+      done.catch(() => {});
+      await this.previousDone;
+      this.previousDone = done;
+    } else {
+      await this.gpuIdle();
+    }
     const wallMs = globalThis.performance.now() - start;
 
     // A job that drew passes costs its GPU time; a job that drew nothing (CPU
@@ -284,11 +322,24 @@ export class ThreeAdapter implements Adapter {
       perJobMs.set(j.id, ms);
       total += ms;
     }
+    let gpu: number | null = this.hasTimestamps ? 0 : null;
+    for (const id of drew) {
+      const ms = this.latestMs.get(id);
+      if (gpu === null || ms === undefined) {
+        gpu = null;
+        break;
+      }
+      gpu += ms;
+    }
+    this.lastGpuMs = gpu;
     const result: BatchResult = perJobMs ? { frame, perJobMs, totalMs: total } : { frame, perJobMs: null, totalMs: wallMs };
     this.lastTiming = perJobMs ? 'timestamp' : 'wallclock';
     this.lastResult = result;
     return result;
   }
+
+  /** GPU completion of the newest batch, awaited by the next one (timestamp path only). */
+  private previousDone: Promise<void> = Promise.resolve();
 
   /** Newest GPU time per job, from the last timestamp readback that covered it. */
   private readonly latestMs = new Map<JobId, number>();

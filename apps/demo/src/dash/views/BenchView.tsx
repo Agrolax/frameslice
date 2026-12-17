@@ -1,10 +1,26 @@
 import { useState, useSyncExternalStore } from 'react';
 import { Bot, ClipboardCopy, Download, Gauge, History, Play, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 import { H, useDash } from '../bits';
-import { helperQuestion, summary, toCsv, type BenchControl, type BenchResult, type BenchRowData } from '../../bench';
+import {
+  FRAME_MS,
+  drawn,
+  findings,
+  headroom,
+  helperQuestion,
+  pairs,
+  summary,
+  toCsv,
+  type BenchControl,
+  type BenchResult,
+  type BenchRowData,
+} from '../../bench';
+import type { BenchKind } from '../../live';
 
 /** Checked with the dataviz validator on white: blue for no scheduler, marigold for the scheduler. */
 const SERIES = {
@@ -43,7 +59,7 @@ export function BenchView() {
     return (
       <div className="grid max-w-[780px] gap-4">
         <H icon={Gauge}>Benchmark</H>
-        <p className="text-[15px] text-muted-foreground">The benchmark needs the 3D scene, which is not running on this device.</p>
+        <p className="text-[15px] text-muted-foreground">The benchmark needs the 3D scene. It appears here once the scene has loaded.</p>
       </div>
     );
   }
@@ -54,6 +70,8 @@ function Bench({ bench }: { bench: BenchControl }) {
   const store = useDash();
   const s = useBench(bench);
   const [copied, setCopied] = useState(false);
+  const [kind, setKind] = useState<BenchKind>('quick');
+  const [tight, setTight] = useState(false);
   const running = s.status === 'running';
   const r = s.current;
   const pct = Math.round((100 * s.done) / s.total);
@@ -78,14 +96,41 @@ function Bench({ bench }: { bench: BenchControl }) {
   return (
     <div className="grid max-w-[1100px] gap-6">
       <section aria-labelledby="bench-h" className="rounded-2xl border bg-card p-4 shadow-xs">
-        <H icon={Gauge} aside="About 35 seconds">
+        <H icon={Gauge} aside={kind === 'quick' ? 'About 25 seconds' : 'Up to 2 minutes'}>
           <span id="bench-h">Benchmark this device</span>
         </H>
-        <p className="max-w-[60ch] text-[15px] leading-6 text-muted-foreground">
-          Runs the scene with and without the scheduler at three GPU loads, then compares frame rates on this device. Keep this tab in front.
+        <p className="max-w-[62ch] text-[15px] leading-6 text-muted-foreground">
+          Runs the scene with and without the scheduler while the GPU load climbs, until this device runs out of time per frame. Keep this tab in front.
         </p>
+        <div className="mt-4 grid gap-4 sm:grid-cols-[auto_1fr] sm:items-center">
+          <ToggleGroup
+            type="single"
+            value={kind}
+            onValueChange={v => v && setKind(v as BenchKind)}
+            disabled={running}
+            aria-label="How much to measure"
+          >
+            <ToggleGroupItem value="quick" className="h-10 px-4">
+              Quick: this quality
+            </ToggleGroupItem>
+            <ToggleGroupItem value="full" className="h-10 px-4">
+              Full: low, medium, high
+            </ToggleGroupItem>
+          </ToggleGroup>
+          <div className="flex items-center gap-2">
+            <Switch id="bench-tight" checked={tight} onCheckedChange={setTight} disabled={running} />
+            <Label htmlFor="bench-tight" className="text-[14px] font-normal">
+              Half the frame budget (8 ms), like a slower device
+            </Label>
+          </div>
+        </div>
+        {kind === 'full' && (
+          <p className="mt-2 max-w-[62ch] text-[14px] leading-6 text-muted-foreground">
+            Medium and high keep the view distance this page started with. Open the page with ?quality=high to measure high in full.
+          </p>
+        )}
         <div className="mt-4 flex flex-wrap items-center gap-4">
-          <Button onClick={() => bench.start()} disabled={!bench.canRun}>
+          <Button onClick={() => bench.start({ kind, ...(tight ? { budgetMs: 8 } : {}) })} disabled={!bench.canRun}>
             <Play />
             {running ? 'Running…' : r ? 'Run again' : 'Run benchmark'}
           </Button>
@@ -126,11 +171,12 @@ function Bench({ bench }: { bench: BenchControl }) {
           >
             <span id="bench-result-h">Result</span>
           </H>
-          <Headline r={r} />
+          <Findings r={r} />
           <dl className="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-2 text-[13.5px]">
             {[
               ['Drawing with', `${r.device.backend}, ${r.device.timed}`],
-              ['Quality', r.device.quality],
+              ['Started at', `${r.device.quality} quality`],
+              ['Scheduler budget', `${r.rows.find(x => x.mode === 'scheduled')?.budgetMs ?? 16} ms`],
               ['Scene runs on', r.device.thread],
               ['Browser', r.device.browser],
               ['Screen', r.device.screen],
@@ -142,10 +188,29 @@ function Bench({ bench }: { bench: BenchControl }) {
               </div>
             ))}
           </dl>
-          <div className="grid gap-4 md:grid-cols-2">
-            <Bars r={r} pick={x => x.fps} title="Frames per second" unit="fps" better="higher is better" digits={0} />
-            <Bars r={r} pick={x => x.p95Ms} title="Slowest frames" unit="ms" better="lower is better; the line is 16.7 ms (60 fps)" digits={0} line={16.7} />
-          </div>
+          {qualities(r).map(q => (
+            <div key={q} className="grid gap-4 md:grid-cols-2">
+              <Bars
+                r={r}
+                quality={q}
+                pick={drawn}
+                title={`New frames a second, ${q}`}
+                unit="fps"
+                better="higher is better"
+                digits={0}
+              />
+              <Bars
+                r={r}
+                quality={q}
+                pick={x => Math.max(x.cpuMs, x.gpuMs ?? 0)}
+                title={`Busier of CPU and GPU, ${q}`}
+                unit="ms"
+                better="the line is a 60 fps frame; under it is time to spare"
+                digits={1}
+                line={FRAME_MS}
+              />
+            </div>
+          ))}
           <ResultTable r={r} />
           <div className="flex flex-wrap gap-2">
             <Button variant="default" onClick={ask}>
@@ -197,10 +262,10 @@ function Bench({ bench }: { bench: BenchControl }) {
                   >
                     <span className="font-medium">{when(h.at)}</span>
                     <span className="text-muted-foreground">
-                      {h.device.backend}, {h.device.quality}, {h.device.thread}
+                      {h.device.backend}, {h.kind === 'full' ? 'all qualities' : h.device.quality}, {h.device.thread}
                     </span>
                     <span className="ml-auto">
-                      {m.base.toFixed(0)} to <b className="font-semibold">{m.sched.toFixed(0)} fps</b>
+                      {m.base.toFixed(0)} without, <b className="font-semibold">{m.sched.toFixed(0)} fps</b> with
                     </span>
                   </button>
                   <Button variant="ghost" size="icon" aria-label={`Forget the run from ${when(h.at)}`} onClick={() => bench.forget(h.id)}>
@@ -216,38 +281,41 @@ function Bench({ bench }: { bench: BenchControl }) {
   );
 }
 
-function Headline({ r }: { r: BenchResult }) {
-  const m = summary(r);
-  const up = m.gain >= 0;
+/** Qualities in the order the run measured them. */
+function qualities(r: BenchResult): string[] {
+  return [...new Set(r.rows.map(x => x.quality ?? r.device.quality))];
+}
+
+function Findings({ r }: { r: BenchResult }) {
+  const lines = findings(r);
+  const old = r.rows.every(x => x.drawnFps === undefined);
+  const held = r.rows.filter(x => x.heldBack != null).map(x => x.heldBack!);
+  const maxHeld = held.length ? Math.max(...held) : 0;
   return (
-    <div className="flex flex-wrap items-end gap-x-8 gap-y-2 rounded-2xl border bg-card px-4 py-4">
-      <div>
-        <div className="text-[13px] text-muted-foreground">Average with the scheduler</div>
-        <div className="num font-display text-[34px] leading-none font-semibold">
-          {m.sched.toFixed(0)}
-          <span className="ml-1 text-[15px] font-normal text-muted-foreground">fps</span>
-        </div>
-      </div>
-      <div>
-        <div className="text-[13px] text-muted-foreground">Without it</div>
-        <div className="num font-display text-[24px] leading-none font-semibold text-muted-foreground">
-          {m.base.toFixed(0)}
-          <span className="ml-1 text-[14px] font-normal">fps</span>
-        </div>
-      </div>
-      <p className="m-0 max-w-[44ch] text-[14px]">
-        {Math.abs(m.gain) < 0.03
-          ? 'About the same either way: this device keeps up without help.'
-          : up
-            ? `${Math.round(m.gain * 100)}% more frames per second with the scheduler, because it leaves some optional GPU work out of each frame.`
-            : `${Math.round(-m.gain * 100)}% fewer frames per second with the scheduler: its bookkeeping cost more than the work it left out.`}
-      </p>
+    <div className="grid gap-2 rounded-2xl border bg-card px-4 py-4">
+      {lines.map(l => (
+        <p key={l} className="m-0 max-w-[70ch] text-[15px] leading-6">
+          {l}
+        </p>
+      ))}
+      {maxHeld >= 0.05 && (
+        <p className="m-0 max-w-[70ch] text-[14px] leading-6 text-held">
+          With the scheduler, up to {Math.round(maxHeld * 100)}% of display frames repeated the old picture because the GPU had not
+          confirmed the earlier work yet.
+        </p>
+      )}
+      {old && (
+        <p className="m-0 max-w-[70ch] text-[14px] leading-6 text-muted-foreground">
+          Saved before repeated frames were counted, so its scheduler frame rates include frames that showed the old picture again.
+        </p>
+      )}
     </div>
   );
 }
 
 function Bars({
   r,
+  quality,
   pick,
   title,
   unit,
@@ -256,6 +324,7 @@ function Bars({
   line,
 }: {
   r: BenchResult;
+  quality: string;
   pick: (x: BenchRowData) => number;
   title: string;
   unit: string;
@@ -263,14 +332,15 @@ function Bars({
   digits: number;
   line?: number;
 }) {
-  const pressures = [...new Set(r.rows.map(x => x.pressure))];
-  const max = Math.max(line ?? 0, ...r.rows.map(pick)) * 1.15 || 1;
+  const rows = r.rows.filter(x => (x.quality ?? r.device.quality) === quality);
+  const pressures = [...new Set(rows.map(x => x.pressure))];
+  const max = Math.max(line ?? 0, ...rows.map(pick)) * 1.15 || 1;
   const W = 360;
   const H = 180;
   const top = 18;
   const base = H - 26;
   const groupW = W / pressures.length;
-  const barW = 34;
+  const barW = Math.min(34, groupW / 2 - 6);
   const y = (v: number) => base - ((base - top) * v) / max;
   return (
     <figure className="m-0 rounded-2xl border bg-card p-4">
@@ -296,7 +366,7 @@ function Bars({
           return (
             <g key={p}>
               {(['baseline', 'scheduled'] as const).map((mode, i) => {
-                const row = r.rows.find(x => x.pressure === p && x.mode === mode);
+                const row = rows.find(x => x.pressure === p && x.mode === mode);
                 if (!row) return null;
                 const v = pick(row);
                 const x = cx + (i === 0 ? -barW - 1 : 1);
@@ -326,36 +396,50 @@ function Bars({
   );
 }
 
+const pctCell = (x: number | null | undefined) => (x == null ? '–' : `${Math.round(x * 100)}%`);
+
 function ResultTable({ r }: { r: BenchResult }) {
+  const many = qualities(r).length > 1;
   return (
     <div className="overflow-x-auto rounded-2xl border bg-card shadow-xs">
       <Table className="num text-[14px]">
         <TableHeader className="bg-muted/60">
           <TableRow className="hover:bg-transparent">
             <TableHead className="px-4">Run</TableHead>
+            {many && <TableHead className="px-4">Quality</TableHead>}
             <TableHead className="px-4 text-right">Pressure</TableHead>
-            <TableHead className="px-4 text-right">fps</TableHead>
+            <TableHead className="px-4 text-right">New frames a second</TableHead>
             <TableHead className="px-4 text-right">Slowest frames</TableHead>
-            <TableHead className="px-4 text-right">Scene thread</TableHead>
-            <TableHead className="px-4 text-right">Work left out</TableHead>
+            <TableHead className="px-4 text-right">CPU</TableHead>
+            <TableHead className="px-4 text-right">GPU</TableHead>
+            <TableHead className="px-4 text-right">Time to spare</TableHead>
+            <TableHead className="px-4 text-right">Frames held back</TableHead>
+            <TableHead className="px-4 text-right">Optional work left out</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          {r.rows.map((x, i) => (
-            <TableRow key={i}>
-              <TableCell className="px-4">
-                <span className="inline-flex items-center gap-2">
-                  <span aria-hidden className="size-2.5 rounded-sm" style={{ background: SERIES[x.mode].color }} />
-                  {SERIES[x.mode].word}
-                </span>
-              </TableCell>
-              <TableCell className="px-4 text-right">×{x.pressure}</TableCell>
-              <TableCell className="px-4 text-right font-medium">{x.fps.toFixed(0)}</TableCell>
-              <TableCell className="px-4 text-right">{x.p95Ms.toFixed(1)} ms</TableCell>
-              <TableCell className="px-4 text-right">{x.cpuMs.toFixed(1)} ms</TableCell>
-              <TableCell className="px-4 text-right">{x.skipped === null ? '–' : `${Math.round(x.skipped * 100)}%`}</TableCell>
-            </TableRow>
-          ))}
+          {r.rows.map((x, i) => {
+            const spare = headroom(x);
+            return (
+              <TableRow key={i}>
+                <TableCell className="px-4">
+                  <span className="inline-flex items-center gap-2">
+                    <span aria-hidden className="size-2.5 rounded-sm" style={{ background: SERIES[x.mode].color }} />
+                    {SERIES[x.mode].word}
+                  </span>
+                </TableCell>
+                {many && <TableCell className="px-4">{x.quality ?? r.device.quality}</TableCell>}
+                <TableCell className="px-4 text-right">×{x.pressure}</TableCell>
+                <TableCell className="px-4 text-right font-medium">{drawn(x).toFixed(0)}</TableCell>
+                <TableCell className="px-4 text-right">{x.p95Ms.toFixed(1)} ms</TableCell>
+                <TableCell className="px-4 text-right">{x.cpuMs.toFixed(1)} ms</TableCell>
+                <TableCell className="px-4 text-right">{x.gpuMs == null ? '–' : `${x.gpuMs.toFixed(1)} ms`}</TableCell>
+                <TableCell className={cn('px-4 text-right', spare < 0 && 'text-starve')}>{spare.toFixed(1)} ms</TableCell>
+                <TableCell className="px-4 text-right">{pctCell(x.heldBack ?? x.skipped)}</TableCell>
+                <TableCell className="px-4 text-right">{pctCell(x.leftOut)}</TableCell>
+              </TableRow>
+            );
+          })}
         </TableBody>
       </Table>
     </div>
