@@ -25,6 +25,9 @@ import { attachControls } from './controls';
 import { BenchControl, browserName, type BenchDevice } from './bench';
 import { isTouchScreen } from './touchpad';
 import { Room } from './room';
+import { LabStore } from './lab';
+import { createLab, runLabBench } from './tuner';
+import type { Tab } from './dash/store';
 import { mountFullscreen } from './fullscreen';
 import {
   BURSTY,
@@ -72,6 +75,11 @@ const weatherLine = document.querySelector<HTMLElement>('#weather');
 const params = new URLSearchParams(location.search);
 /** Scene settings and live numbers for the dashboard's Control room. */
 const room = new Room();
+/** The Simulation tab's state (governor, dynamic resolution, artificial load). */
+const lab = new LabStore();
+/** ?tab=sim (or another tab's id) opens that dashboard tab first. */
+const TAB_IDS: readonly Tab[] = ['control', 'sim', 'monitor', 'timeline', 'graph', 'deadlock', 'bench', 'helper', 'about'];
+const tabParam = (TAB_IDS as readonly string[]).includes(params.get('tab') ?? '') ? (params.get('tab') as Tab) : undefined;
 
 const wantWorker = params.get('worker') === '1';
 const canWorker = typeof canvas.transferControlToOffscreen === 'function' && typeof Worker === 'function';
@@ -196,11 +204,11 @@ function showBoard(b: NearBoard | null | undefined): void {
 function mountPanel(
   el: HTMLElement,
   sched: SchedulerView,
-  opts: MountOptions & { bench?: BenchControl | undefined; startTab?: 'bench' | undefined },
+  opts: MountOptions & { bench?: BenchControl | undefined; startTab?: Tab | undefined },
 ): DashboardHandle {
   document.body.classList.toggle('classic', CLASSIC);
   document.body.classList.toggle('has-room', !CLASSIC);
-  return CLASSIC ? mount(el, sched, opts) : mountDashboard(el, sched, { ...opts, kinds: JOB_KIND, slots: 2, room });
+  return CLASSIC ? mount(el, sched, opts) : mountDashboard(el, sched, { ...opts, kinds: JOB_KIND, slots: 2, room, lab });
 }
 
 // ---------------------------------------------------------------- simulation
@@ -553,10 +561,13 @@ async function tryMainThread(sim: Running, forceWebGL: boolean, onFault: OnFault
 
   sim.stop();
   note.hidden = true;
+  const tuner = createLab(r);
+  lab.connect(p => tuner.set(p));
+  const labTimer = setInterval(() => lab.update(tuner.report()), 500);
   const bench = benchInTab
     ? new BenchControl(opts => {
         benchBusy = true;
-        runBench(r, opts, (done, total, label) => bench!.progress(done, label, total))
+        runLabBench(r, tuner, opts, (done, total, label) => bench!.progress(done, label, total))
           .then(
             rows => bench!.finish(rows, { quality: r.demo.quality.name }),
             (err: unknown) => bench!.fail(err instanceof Error ? err.message : String(err)),
@@ -571,7 +582,7 @@ async function tryMainThread(sim: Running, forceWebGL: boolean, onFault: OnFault
     loopMode === 'scheduled'
       ? mountPanel(panel, r.sched, {
           bench,
-          startTab: benchParam && bench ? 'bench' : undefined,
+          startTab: benchParam && bench ? 'bench' : tabParam,
           pressure: 1,
           onPressure: x => r.demo.setPressure(x),
           labels: JOB_LABELS,
@@ -617,7 +628,7 @@ async function tryMainThread(sim: Running, forceWebGL: boolean, onFault: OnFault
     showStats(s, s.cpuMs + dashMs, false);
   }, 500);
   const stopAuto = pinnedQuality ? () => {} : autoQuality(r, () => benchBusy, q => showQuality(q, true));
-  Object.assign(globalThis, { frameslice: { sched: r.sched, demo: r.demo, run: r } });
+  Object.assign(globalThis, { frameslice: { sched: r.sched, demo: r.demo, run: r, lab, tuner } });
   if (benchParam && bench) bench.start();
   else if (benchParam) {
     benchBusy = true;
@@ -635,6 +646,9 @@ async function tryMainThread(sim: Running, forceWebGL: boolean, onFault: OnFault
       stopped = true;
       clearInterval(watch);
       clearInterval(statsTimer);
+      clearInterval(labTimer);
+      tuner.stop();
+      lab.disconnect();
       stopAuto();
       stopControls();
       resize.disconnect();
@@ -713,13 +727,16 @@ async function tryWorker(sim: Running, forceWebGL: boolean, onFault: OnFault): P
   note.hidden = true;
   const mirror = new SchedulerMirror(post, first.budgetMs, first.policyName);
   mirror.apply(first);
+  lab.connect(settings => post({ type: 'lab', settings }));
+  lab.update(first.lab);
+  let labAt = 0;
   const bench = benchInTab ? new BenchControl(opts => post({ type: 'bench', opts })) : undefined;
   bench?.setDevice(benchDevice(backend, timestamps, first.quality, 'worker'));
   const dash =
     loopMode === 'scheduled'
       ? mountPanel(panel, mirror, {
           bench,
-          startTab: benchParam && bench ? 'bench' : undefined,
+          startTab: benchParam && bench ? 'bench' : tabParam,
           pressure: 1,
           onPressure: x => post({ type: 'pressure', x }),
           labels: JOB_LABELS,
@@ -790,6 +807,7 @@ async function tryWorker(sim: Running, forceWebGL: boolean, onFault: OnFault): P
       if (stopped) return;
       stopped = true;
       clearInterval(statsTimer);
+      lab.disconnect();
       stopControls();
       resize.disconnect();
       worker.terminate();
@@ -820,6 +838,11 @@ async function tryWorker(sim: Running, forceWebGL: boolean, onFault: OnFault): P
       if (m.quality !== last.quality || m.qualityLowered !== last.qualityLowered) showQuality(m.quality, m.qualityLowered);
       showBoard(m.board);
       weatherNow = m.weather;
+      // The lab's numbers move twice a second; redrawing its tab at 10 Hz would be wasted work.
+      if (t1 - labAt > 450) {
+        labAt = t1;
+        lab.update(m.lab);
+      }
       last = m;
     } else if (m.type === 'benchStep') {
       bench?.progress(m.done, m.label, m.total);
@@ -844,7 +867,7 @@ async function tryWorker(sim: Running, forceWebGL: boolean, onFault: OnFault): P
     showStats(last.stats, perSecond / fps, true);
   }, 500);
   document.addEventListener('visibilitychange', () => (lastSeen = performance.now()));
-  Object.assign(globalThis, { frameslice: { mirror, worker } });
+  Object.assign(globalThis, { frameslice: { mirror, worker, lab } });
   return live;
 }
 

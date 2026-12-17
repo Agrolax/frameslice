@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import {
   ArrowDownNarrowWide,
   ChevronsUp,
@@ -29,6 +29,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { cn } from '@/lib/utils';
 import { H, Tip, useDash } from '../bits';
 import { RoomPanel } from './RoomPanel';
+import { Switch } from '@/components/ui/switch';
+import { POLICY_COLOR } from './SimulationView';
+import type { LabStore } from '../../lab';
 
 const POLICY_LOOK: Record<string, { icon: typeof Gauge; line: string }> = {
   FCFS: { icon: ListOrdered, line: 'Oldest ready job first. It stops at the first job that does not fit, so one big job holds up the rest.' },
@@ -88,8 +91,10 @@ export function ControlView() {
         </ul>
       </section>
 
+      {opts.lab && <GovernorCard lab={opts.lab} onOpen={() => store.set('tab', 'sim')} />}
+
       <section aria-label="Scheduling policy">
-        <H icon={ListOrdered} aside="Switching resets the numbers below">
+        <H icon={ListOrdered} aside="Picking one by hand turns the governor off">
           Policy
         </H>
         <div role="radiogroup" aria-label="Scheduling policy" className="grid grid-cols-[repeat(auto-fit,minmax(138px,1fr))] gap-2">
@@ -266,5 +271,36 @@ function Knob(p: {
       <Slider aria-label={p.title} min={p.min} max={p.max} step={p.step} value={[p.v]} disabled={p.disabled} onValueChange={([v]) => v !== undefined && p.onChange(v)} />
       <p className="mt-2 text-[13.5px] text-muted-foreground">{p.hint}</p>
     </div>
+  );
+}
+
+function GovernorCard({ lab, onOpen }: { lab: LabStore; onOpen: () => void }) {
+  const r = useSyncExternalStore(lab.subscribe, lab.getState);
+  if (!lab.live || !r) return null;
+  const on = r.settings.auto;
+  return (
+    <section aria-label="Governor" className="grid gap-2 rounded-2xl border bg-card p-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <label htmlFor="gov-auto" className="flex items-center gap-2 font-display text-[17px] font-semibold tracking-[-0.01em]">
+          <Sparkles className="size-[18px] text-pine" aria-hidden />
+          Governor
+        </label>
+        <div className="flex items-center gap-4">
+          <Button size="sm" variant="ghost" onClick={onOpen}>
+            Simulation
+          </Button>
+          <Switch id="gov-auto" checked={on} onCheckedChange={v => lab.set({ auto: v })} aria-label="Let the governor pick the policy" />
+        </div>
+      </div>
+      <p className="flex items-start gap-2 text-[15px]">
+        <span aria-hidden className="mt-[7px] size-2.5 shrink-0 rounded-full" style={{ background: POLICY_COLOR[r.policy] ?? '#8a948f' }} />
+        <span>
+          <b className="font-semibold">{on ? r.policy : 'Off'}</b>
+          <span className="text-muted-foreground">
+            {on ? `. ${r.reason}` : '. Turn it on and it picks the policy from the load twice a second.'}
+          </span>
+        </span>
+      </p>
+    </section>
   );
 }

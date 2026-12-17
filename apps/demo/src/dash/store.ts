@@ -5,6 +5,7 @@
  * drives. Views read a version number through useSyncExternalStore.
  */
 import type { Room } from '../room';
+import type { LabStore } from '../lab';
 import type { Policy, TransitionEvent } from '@frameslice/core';
 import {
   BUDGET_MAX_MS,
@@ -24,7 +25,7 @@ import {
 import type { Kind } from './model';
 import type { BenchControl } from '../bench';
 
-export type Tab = 'control' | 'monitor' | 'timeline' | 'graph' | 'deadlock' | 'bench' | 'helper' | 'about';
+export type Tab = 'control' | 'sim' | 'monitor' | 'timeline' | 'graph' | 'deadlock' | 'bench' | 'helper' | 'about';
 export type LockOrder = 'off' | 'same' | 'opposite';
 export type Recovery = 'preempt' | 'wait';
 
@@ -37,6 +38,8 @@ export interface DashOptions extends MountOptions {
   bench?: BenchControl;
   /** Scene settings and live numbers (real scene and simulation alike). */
   room?: Room;
+  /** The Simulation tab: governor, dynamic resolution and artificial load (real scene only). */
+  lab?: LabStore;
   /** Tab to open first (?bench opens the Bench tab). */
   startTab?: Tab;
 }
@@ -160,6 +163,8 @@ export class DashStore {
     setPolicy: key => {
       const make = this.policies[key];
       if (!make) return false;
+      // Picking by hand takes over from the governor.
+      if (this.opts.lab?.settings.auto) this.opts.lab.set({ auto: false });
       this.sched.policy = make();
       this.sched.resetStats();
       this.bump();

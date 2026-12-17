@@ -7,3 +7,18 @@ export { ema } from './estimator';
 export { fairnessIndex, computeMetrics, type Metrics, type JobMetrics } from './metrics';
 export { Emitter } from './events';
 export * from './policies';
+export {
+  Governor,
+  ResolutionGovernor,
+  readSignals,
+  GOV_POLICIES,
+  SCALE_STEPS,
+  type GovPolicy,
+  type Load,
+  type GovernorSignals,
+  type GovernorSwitch,
+  type GovernorStep,
+  type GovernorOptions,
+  type ResolutionInput,
+  type ResolutionStep,
+} from './governor';

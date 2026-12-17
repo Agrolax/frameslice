@@ -42,6 +42,7 @@ import { attribute, color, distance, fog, mix, positionWorld, renderGroup, smoot
 import { ChunkField, CHUNK_SIZE } from './chunks';
 import { createBloom } from './bloom';
 import { createComposite } from './composite';
+import { createLoad } from './load';
 import { DayCycle, type TimeName } from './daycycle';
 import { Dust } from './dust';
 import { Fireflies } from './fireflies';
@@ -152,6 +153,12 @@ export interface Demo {
   readonly quality: Quality;
   /** Changes the pixel ratio and the view distance at once. */
   setQuality(q: Quality): void;
+  /** Dynamic resolution: a share (0.5 to 1) of the quality's pixel ratio. */
+  setRenderScale(s: number): void;
+  readonly renderScale: number;
+  /** Simulation: extra full-screen GPU passes in the draw job, standing in for a heavier game. */
+  setGpuLoad(passes: number): void;
+  readonly gpuLoad: number;
   /** Runs every job once, with no scheduler and no timing: the baseline to compare against. */
   renderAll(): void;
   /** Keys or touch: throttle and steer in -1..1. Any input turns the autopilot off. */
@@ -246,6 +253,7 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
   let quality = opts.quality ?? QUALITY.medium;
   const dpr = opts.devicePixelRatio ?? (globalThis.devicePixelRatio || 1);
   renderer.setPixelRatio(Math.min(dpr, quality.pixelRatio));
+  let renderScale = 1;
   renderer.toneMapping = NeutralToneMapping;
   renderer.toneMappingExposure = 1.0;
   renderer.shadowMap.enabled = quality.shadowMap > 0;
@@ -467,6 +475,7 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
   const mapRT = new RenderTarget(MAP_SIZE, MAP_SIZE, { depthBuffer: true, samples: 0 });
   const bloom = createBloom(sceneRT.texture);
   const composite = createComposite({ scene: sceneRT.texture, bloom: bloom.texture, minimap: mapRT.texture });
+  const load = createLoad();
 
   // --- Jobs ------------------------------------------------------------------
   let lastDust = Number.NaN;
@@ -548,13 +557,15 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
       r => bloom.compile(r),
     ),
     draw: new GpuLayer(
-      r => {
+      (r, t) => {
+        load.render(r, t);
         renderPass(r, scene, camera, sceneRT, true, fogColor.getHex(), 1);
         renderPass(r, composite.quad, composite.quad.camera, null, true, 0, 1);
       },
       async r => {
         await compileInto(r, scene, camera, sceneRT);
         await compileInto(r, composite.quad, composite.quad.camera, null);
+        await load.compile(r);
       },
       0,
       true,
@@ -599,6 +610,7 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
     renderer.getDrawingBufferSize(size);
     sceneRT.setSize(size.x, size.y);
     bloom.resize(size.x, size.y);
+    load.resize(size.x, size.y);
     composite.resize(w, h);
     const aspect = w / h;
     camera.aspect = aspect;
@@ -645,10 +657,26 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
     },
     setQuality(q) {
       quality = q;
-      renderer.setPixelRatio(Math.min(dpr, q.pixelRatio));
+      renderer.setPixelRatio(Math.min(dpr, q.pixelRatio) * renderScale);
       // The view distance can shrink live; the prop pools were sized for the starting tier.
       field.setRadius(Math.min(q.radius, field.maxRadius));
       applySize(cssW, cssH);
+    },
+    setRenderScale(sc) {
+      const next = Math.max(0.5, Math.min(1, sc));
+      if (next === renderScale) return;
+      renderScale = next;
+      renderer.setPixelRatio(Math.min(dpr, quality.pixelRatio) * renderScale);
+      applySize(cssW, cssH);
+    },
+    get renderScale() {
+      return renderScale;
+    },
+    setGpuLoad(n) {
+      load.passes = n;
+    },
+    get gpuLoad() {
+      return load.passes;
     },
     renderAll: () => adapter.renderUnscheduled(all),
     setInput(input) {
@@ -725,6 +753,7 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
       sky.dispose();
       bloom.dispose();
       composite.dispose();
+      load.dispose();
       terrainMat.dispose();
       sceneRT.dispose();
       mapRT.dispose();

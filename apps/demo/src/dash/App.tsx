@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo } from 'react';
-import { Activity, Bot, ChartGantt, Gauge, Info, Lock, OctagonX, Pause, Play, SlidersHorizontal, StepForward, Waypoints } from 'lucide-react';
+import { Activity, Bot, ChartGantt, FlaskConical, Gauge, Info, Lock, OctagonX, Pause, Play, SlidersHorizontal, StepForward, Waypoints } from 'lucide-react';
 import { findDeadlock } from '@frameslice/core';
 import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -15,9 +15,12 @@ import { GraphView } from './views/GraphView';
 import { DeadlockView } from './views/DeadlockView';
 import { HelperView, AboutView } from './views/MiscViews';
 import { BenchView } from './views/BenchView';
+import { SimulationView } from './views/SimulationView';
 
-const TABS: { id: Tab; label: string; icon: typeof Play; hint: string }[] = [
+/** `short` is the label in the phone's bottom bar, where nine tabs share the width. */
+const TABS: { id: Tab; label: string; short?: string; icon: typeof Play; hint: string }[] = [
   { id: 'control', label: 'Control room', icon: SlidersHorizontal, hint: 'Live numbers, the scene’s settings, and the scheduler’s controls' },
+  { id: 'sim', label: 'Simulation', short: 'Sim', icon: FlaskConical, hint: 'Real extra load, the governor and dynamic resolution' },
   { id: 'monitor', label: 'Monitor', icon: Activity, hint: 'Every job, like a task manager' },
   { id: 'timeline', label: 'Timeline', icon: ChartGantt, hint: 'Frame by frame, and one job’s whole story' },
   { id: 'graph', label: 'Graph', icon: Waypoints, hint: 'Who holds what, and who is waiting' },
@@ -60,6 +63,7 @@ function Shell() {
               <button
                 type="button"
                 aria-current={on ? 'page' : undefined}
+                aria-label={t.short ? t.label : undefined}
                 onClick={() => store.set('tab', t.id)}
                 className={cn(
                   'relative flex w-[64px] flex-col items-center gap-1 rounded-lg py-2 text-center text-[11.5px] leading-tight max-[760px]:w-auto max-[760px]:min-w-0 max-[760px]:flex-1 max-[760px]:text-[10.5px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary',
@@ -67,7 +71,16 @@ function Shell() {
                 )}
               >
                 <Icon className="size-5" aria-hidden />
-                {t.label}
+                {t.short ? (
+                  <>
+                    <span className="max-[760px]:hidden">{t.label}</span>
+                    <span className="hidden max-[760px]:inline" aria-hidden>
+                      {t.short}
+                    </span>
+                  </>
+                ) : (
+                  t.label
+                )}
                 {t.id === 'deadlock' && stuck && (
                   <span className="absolute top-1 right-2 size-2.5 animate-pulse rounded-full bg-starve ring-2 ring-rail" aria-label="Deadlocked now" />
                 )}
@@ -85,6 +98,7 @@ function Shell() {
         <TopBar />
         <main className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-6 pt-4 pb-12 max-[760px]:px-4">
           {store.tab === 'control' && <ControlView />}
+          {store.tab === 'sim' && <SimulationView />}
           {store.tab === 'monitor' && <MonitorView />}
           {store.tab === 'timeline' && <TimelineView />}
           {store.tab === 'graph' && <GraphView />}

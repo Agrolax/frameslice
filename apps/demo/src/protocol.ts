@@ -5,6 +5,7 @@ import type { QualityName } from './scene/quality';
 import type { DriveInput } from './scene/vehicle';
 import type { DeadlockMode } from './deadlock';
 import type { NearBoard } from './scene/boards';
+import type { LabReport, LabSettings } from './tuner';
 
 export type ToWorker =
   | {
@@ -36,6 +37,8 @@ export type ToWorker =
   | { type: 'weather'; w: string }
   | { type: 'deadlock'; mode: DeadlockMode }
   | { type: 'breakDeadlock' }
+  /** Simulation tab: governor, dynamic resolution and artificial load. */
+  | { type: 'lab'; settings: Partial<LabSettings> }
   /** Run the benchmark (Bench tab); progress comes back as benchStep, the result as bench. */
   | { type: 'bench'; opts: BenchOptions };
 
@@ -58,6 +61,8 @@ export interface Snapshot {
   board: NearBoard | null;
   /** The weather on screen (clear, cloudy, rain, storm or snow). */
   weather: string;
+  /** The Simulation tab's state, measured on the scene's thread. */
+  lab: LabReport;
 }
 
 export type FromWorker =

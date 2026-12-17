@@ -37,10 +37,16 @@ const raf: (cb: (now: number) => void) => void =
 
 /** Frame times and the loop's own thread time, over the last ~2 seconds. */
 export class Meter {
+  /** The frame time the loop aims for (ms): one 60 Hz refresh, or two in Power save. */
+  targetMs = 1000 / 60;
   private intervals: number[] = [];
   private cpu: number[] = [];
   private drew: boolean[] = [];
+  /** How long each new picture stayed on screen: the time from one drawn frame to the next. */
+  private gaps: number[] = [];
   private last = -1;
+  private lastDrawn = -1;
+  private first = -1;
 
   /**
    * One display frame. `drew` is false when the loop ran but put no new
@@ -49,9 +55,15 @@ export class Meter {
    */
   frame(now: number, cpuMs: number, drew = true): void {
     if (this.last >= 0) this.intervals.push(now - this.last);
+    else this.first = now;
     this.last = now;
     this.cpu.push(cpuMs);
     this.drew.push(drew);
+    if (drew) {
+      if (this.lastDrawn >= 0) this.gaps.push(now - this.lastDrawn);
+      this.lastDrawn = now;
+      if (this.gaps.length > 120) this.gaps.shift();
+    }
     if (this.intervals.length > 120) this.intervals.shift();
     if (this.cpu.length > 120) this.cpu.shift();
     if (this.drew.length > 120) this.drew.shift();
@@ -61,7 +73,27 @@ export class Meter {
     this.intervals = [];
     this.cpu = [];
     this.drew = [];
+    this.gaps = [];
     this.last = -1;
+    this.lastDrawn = -1;
+    this.first = -1;
+  }
+
+  /**
+   * The picture on screen now, if it has been up longer than one and a half
+   * frames: counted as a gap too, so a stretch with no new picture at all
+   * reads as slow rather than as no data.
+   */
+  private get openGap(): number {
+    if (this.last < 0) return 0;
+    const since = this.lastDrawn >= 0 ? this.lastDrawn : this.first;
+    const g = this.last - since;
+    return g > this.targetMs * 1.5 ? g : 0;
+  }
+
+  private allGaps(): number[] {
+    const open = this.openGap;
+    return open > 0 ? [...this.gaps, open] : this.gaps;
   }
 
   /** Share of display frames that showed a new picture (1 when every frame drew). */
@@ -85,11 +117,44 @@ export class Meter {
     return 1000 / (this.intervals.reduce((a, b) => a + b, 0) / n);
   }
 
-  /** 95th percentile frame interval: what the slow frames feel like. */
+  /** Mean time between new pictures, ms. */
+  get meanGapMs(): number {
+    const g = this.allGaps();
+    return g.length ? g.reduce((a, b) => a + b, 0) / g.length : 0;
+  }
+
+  private pct(q: number): number {
+    const g = this.allGaps();
+    if (g.length === 0) return 0;
+    const sorted = [...g].sort((a, b) => a - b);
+    return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))]!;
+  }
+
+  /**
+   * 95th percentile of the time between new pictures: what the slow frames
+   * feel like. A frame that showed the old picture again stretches the gap,
+   * so held-back frames count here even when the display kept its refresh rate.
+   */
   get p95Ms(): number {
-    if (this.intervals.length === 0) return 0;
-    const sorted = [...this.intervals].sort((a, b) => a - b);
-    return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))]!;
+    return this.pct(0.95);
+  }
+
+  /** 99th percentile of the same gaps: the worst hitches, about one frame in a hundred. */
+  get p99Ms(): number {
+    return this.pct(0.99);
+  }
+
+  /**
+   * Missed frames per minute: refreshes that should have shown a new picture
+   * and did not. A gap of three target frames is two missed.
+   */
+  get missesPerMin(): number {
+    const gaps = this.allGaps();
+    const span = gaps.reduce((a, b) => a + b, 0);
+    if (span <= 0) return 0;
+    let missed = 0;
+    for (const g of gaps) missed += Math.max(0, Math.round(g / this.targetMs) - 1);
+    return (missed / span) * 60000;
   }
 
   /** Mean time per frame the loop spends on its thread (scheduler + encoding the GPU work). */
@@ -104,6 +169,8 @@ export type LoopMode = 'scheduled' | 'baseline';
 export interface Stats {
   fps: number;
   p95Ms: number;
+  p99Ms: number;
+  missesPerMin: number;
   /** Loop time per frame on the thread that runs the scene. */
   cpuMs: number;
   /** GPU time of the last batch from timestamp queries, null when not timed. */
@@ -129,6 +196,14 @@ export interface SceneRun {
   readonly warnings: { count: number; last: string | null };
   /** While paused the loop keeps going but the scheduler does not tick, so the world and the trace stand still. */
   paused: boolean;
+  /**
+   * Simulation load: milliseconds of real busy work on this thread each frame,
+   * outside the scheduler, standing in for the rest of a bigger game (physics,
+   * AI, audio mixing). Counted in the meter's CPU time.
+   */
+  cpuLoadMs: number;
+  /** Power save: the loop runs at 30 frames a second instead of every refresh. */
+  powerSave: boolean;
   /** Runs exactly one scheduler frame while paused. */
   step(): void;
   stats(): Stats;
@@ -298,6 +373,9 @@ export async function startScene(canvas: HTMLCanvasElement | OffscreenCanvas, op
   let loopFailures = 0;
   let paused = false;
   let stepsWanted = 0;
+  let cpuLoadMs = 0;
+  let powerSave = false;
+  let lastTick = -Infinity;
   const run: SceneRun = {
     demo: d,
     sched: s,
@@ -324,11 +402,27 @@ export async function startScene(canvas: HTMLCanvasElement | OffscreenCanvas, op
     step() {
       if (paused) stepsWanted++;
     },
+    get cpuLoadMs() {
+      return cpuLoadMs;
+    },
+    set cpuLoadMs(ms: number) {
+      cpuLoadMs = Math.max(0, Math.min(30, ms));
+    },
+    get powerSave() {
+      return powerSave;
+    },
+    set powerSave(on: boolean) {
+      powerSave = on;
+      meter.targetMs = on ? 1000 / 30 : 1000 / 60;
+      meter.reset();
+    },
     stats() {
       const r = d.adapter.lastResult;
       return {
-        fps: meter.fps,
+        fps: meter.drawnFps,
         p95Ms: meter.p95Ms,
+        p99Ms: meter.p99Ms,
+        missesPerMin: meter.missesPerMin,
         cpuMs: meter.cpuMs,
         gpuMs: mode === 'scheduled' && d.adapter.lastTiming === 'timestamp' && r ? r.totalMs : null,
         mode,
@@ -349,7 +443,12 @@ export async function startScene(canvas: HTMLCanvasElement | OffscreenCanvas, op
   const loop = (now: number) => {
     if (stopped) return;
     raf(loop);
+    // Power save: skip refreshes until a 30 fps frame is due (4 ms early is fine,
+    // so a 60 Hz screen gets every other refresh and a 120 Hz one every fourth).
+    if (powerSave && now - lastTick < 1000 / 30 - 4) return;
+    lastTick = now;
     const t0 = performance.now();
+    if (cpuLoadMs > 0) busyWork(cpuLoadMs);
     let drew = true;
     try {
       if (paused) {
@@ -375,6 +474,38 @@ export async function startScene(canvas: HTMLCanvasElement | OffscreenCanvas, op
   };
   raf(loop);
   return run;
+}
+
+/**
+ * Longest gap between two minimap updates between `since` and `now` (ms),
+ * counting the wait since its last update. 0 when the scene has no minimap.
+ */
+export function minimapWaitMs(sched: Scheduler, since: number, now: number): number {
+  const id = sched.getJobs().find(j => j.name === 'minimap')?.id;
+  if (id === undefined) return 0;
+  let last: number | null = null;
+  let worst = 0;
+  for (const r of sched.getTrace()) {
+    const t = r.timeMs;
+    if (t === undefined || t < since || !r.batch.includes(id)) continue;
+    if (last !== null) worst = Math.max(worst, t - last);
+    last = t;
+  }
+  worst = Math.max(worst, now - (last ?? since));
+  return worst;
+}
+
+/** Sink for busyWork's result, so the engine cannot drop the loop as dead code. */
+let busySink = 0;
+
+/** Real CPU work for `ms` milliseconds: a hash loop that checks the clock every 256 rounds. */
+export function busyWork(ms: number): void {
+  const end = performance.now() + ms;
+  let x = busySink | 1;
+  while (performance.now() < end) {
+    for (let i = 0; i < 256; i++) x = Math.imul(x ^ (x >>> 15), 0x2c1b3c6d) + i;
+  }
+  busySink = x;
 }
 
 /**
@@ -406,6 +537,20 @@ export interface BenchRow {
   /** New pictures per second: fps minus the frames that showed the old picture again. */
   drawnFps: number;
   p95Ms: number;
+  /** 99th percentile frame time. */
+  p99Ms?: number;
+  /** Frames more than half a frame late, or with no new picture, per minute. */
+  missesPerMin?: number;
+  /** Scheduler only: longest time the minimap went without an update (ms). */
+  minimapWaitMs?: number | null;
+  /** Governor runs: which setup the row measured. */
+  setup?: 'manual' | 'auto' | 'auto-res';
+  /** Governor runs: policy and resolution changes during the measurement. */
+  switches?: number;
+  /** Governor runs: mean share of pixels drawn (1 = full resolution). */
+  scale?: number;
+  /** Governor runs: the policies that ran, in order. */
+  policies?: string[];
   /** Loop time per frame on the scene's thread: scheduling, CPU jobs and encoding GPU work. */
   cpuMs: number;
   /** GPU time per drawn frame from timestamp queries; null when the device cannot time it. */
@@ -420,7 +565,7 @@ export interface BenchRow {
   leftOut: number | null;
 }
 
-export type BenchKind = 'quick' | 'full';
+export type BenchKind = 'quick' | 'full' | 'governor';
 
 export interface BenchOptions {
   kind: BenchKind;
@@ -429,7 +574,7 @@ export interface BenchOptions {
 }
 
 /** GPU load steps. Each makes every GPU layer draw ceil(weight * x) times. */
-export const BENCH_PRESSURES: Readonly<Record<BenchKind, readonly number[]>> = {
+export const BENCH_PRESSURES: Readonly<Record<'quick' | 'full', readonly number[]>> = {
   quick: [1, 4, 8],
   full: [1, 3, 5, 8, 12],
 };
@@ -442,6 +587,7 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 /** Upper bound on the steps a run takes, for the progress bar. */
 export function benchSteps(o: BenchOptions): number {
+  if (o.kind === 'governor') return 3;
   return (o.kind === 'full' ? QUALITY_ORDER.length : 1) * BENCH_PRESSURES[o.kind].length * 2;
 }
 
@@ -461,7 +607,7 @@ export async function runBench(
   const startBudget = run.sched.frameBudgetMs;
   const budgetMs = opts.budgetMs ?? startBudget;
   const qualities: QualityName[] = opts.kind === 'full' ? [...QUALITY_ORDER] : [startQuality];
-  const pressures = BENCH_PRESSURES[opts.kind];
+  const pressures = BENCH_PRESSURES[opts.kind === 'full' ? 'full' : 'quick'];
   let total = benchSteps(opts);
   let done = 0;
   const steady = new Set(
@@ -487,6 +633,7 @@ export async function runBench(
           run.demo.setPressure(pressure);
           await sleep(SETTLE_MS);
           run.meter.reset();
+          const m0 = performance.now();
           const f0 = run.sched.getTrace().at(-1)?.frame ?? 0;
           const gpu: number[] = [];
           const sampler = setInterval(() => {
@@ -512,6 +659,9 @@ export async function runBench(
             fps: run.meter.fps,
             drawnFps: run.meter.drawnFps,
             p95Ms: run.meter.p95Ms,
+            p99Ms: run.meter.p99Ms,
+            missesPerMin: run.meter.missesPerMin,
+            minimapWaitMs: mode === 'scheduled' ? minimapWaitMs(run.sched, m0, performance.now()) : null,
             cpuMs: run.meter.cpuMs,
             gpuMs: gpu.length ? gpu.reduce((a, b) => a + b, 0) / gpu.length : null,
             heldBack,

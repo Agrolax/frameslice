@@ -16,11 +16,13 @@ import {
   pairs,
   summary,
   toCsv,
+  SETUP_WORD,
   type BenchControl,
   type BenchResult,
   type BenchRowData,
 } from '../../bench';
 import type { BenchKind } from '../../live';
+import { POLICY_COLOR } from './SimulationView';
 
 /** Checked with the dataviz validator on white: blue for no scheduler, marigold for the scheduler. */
 const SERIES = {
@@ -96,11 +98,13 @@ function Bench({ bench }: { bench: BenchControl }) {
   return (
     <div className="grid max-w-[1100px] gap-6">
       <section aria-labelledby="bench-h" className="rounded-2xl border bg-card p-4 shadow-xs">
-        <H icon={Gauge} aside={kind === 'quick' ? 'About 25 seconds' : 'Up to 2 minutes'}>
+        <H icon={Gauge} aside={kind === 'full' ? 'Up to 2 minutes' : 'About 25 seconds'}>
           <span id="bench-h">Benchmark this device</span>
         </H>
         <p className="max-w-[62ch] text-[15px] leading-6 text-muted-foreground">
-          Runs the scene with and without the scheduler while the GPU load climbs, until this device runs out of time per frame. Keep this tab in front.
+          {kind === 'governor'
+            ? 'Keeps the Simulation load on and measures three setups on it: the policy you picked, the governor, and the governor with dynamic resolution. Keep this tab in front.'
+            : 'Runs the scene with and without the scheduler while the GPU load climbs, until this device runs out of time per frame. Keep this tab in front.'}
         </p>
         <div className="mt-4 grid gap-4 sm:grid-cols-[auto_1fr] sm:items-center">
           <ToggleGroup
@@ -116,21 +120,29 @@ function Bench({ bench }: { bench: BenchControl }) {
             <ToggleGroupItem value="full" className="h-10 px-4">
               Full: low, medium, high
             </ToggleGroupItem>
+            <ToggleGroupItem value="governor" className="h-10 px-4">
+              Governor
+            </ToggleGroupItem>
           </ToggleGroup>
-          <div className="flex items-center gap-2">
+          <div className={cn('flex items-center gap-2', kind === 'governor' && 'invisible')}>
             <Switch id="bench-tight" checked={tight} onCheckedChange={setTight} disabled={running} />
             <Label htmlFor="bench-tight" className="text-[14px] font-normal">
               Half the frame budget (8 ms), like a slower device
             </Label>
           </div>
         </div>
+        {kind === 'governor' && (
+          <p className="mt-2 max-w-[62ch] text-[14px] leading-6 text-muted-foreground">
+            With the Simulation sliders at zero it adds 4 ms of CPU work and 12 GPU passes a frame.
+          </p>
+        )}
         {kind === 'full' && (
           <p className="mt-2 max-w-[62ch] text-[14px] leading-6 text-muted-foreground">
             Medium and high keep the view distance this page started with. Open the page with ?quality=high to measure high in full.
           </p>
         )}
         <div className="mt-4 flex flex-wrap items-center gap-4">
-          <Button onClick={() => bench.start({ kind, ...(tight ? { budgetMs: 8 } : {}) })} disabled={!bench.canRun}>
+          <Button onClick={() => bench.start({ kind, ...(tight && kind !== 'governor' ? { budgetMs: 8 } : {}) })} disabled={!bench.canRun}>
             <Play />
             {running ? 'Running…' : r ? 'Run again' : 'Run benchmark'}
           </Button>
@@ -188,6 +200,10 @@ function Bench({ bench }: { bench: BenchControl }) {
               </div>
             ))}
           </dl>
+          {r.kind === 'governor' ? (
+            <GovernorTable r={r} />
+          ) : (
+            <>
           {qualities(r).map(q => (
             <div key={q} className="grid gap-4 md:grid-cols-2">
               <Bars
@@ -212,6 +228,8 @@ function Bench({ bench }: { bench: BenchControl }) {
             </div>
           ))}
           <ResultTable r={r} />
+            </>
+          )}
           <div className="flex flex-wrap gap-2">
             <Button variant="default" onClick={ask}>
               <Bot />
@@ -262,10 +280,18 @@ function Bench({ bench }: { bench: BenchControl }) {
                   >
                     <span className="font-medium">{when(h.at)}</span>
                     <span className="text-muted-foreground">
-                      {h.device.backend}, {h.kind === 'full' ? 'all qualities' : h.device.quality}, {h.device.thread}
+                      {h.device.backend}, {h.kind === 'full' ? 'all qualities' : h.kind === 'governor' ? 'governor' : h.device.quality}, {h.device.thread}
                     </span>
                     <span className="ml-auto">
-                      {m.base.toFixed(0)} without, <b className="font-semibold">{m.sched.toFixed(0)} fps</b> with
+                      {h.kind === 'governor' ? (
+                        <>
+                          missed a minute: {govMisses(h)}
+                        </>
+                      ) : (
+                        <>
+                          {m.base.toFixed(0)} without, <b className="font-semibold">{m.sched.toFixed(0)} fps</b> with
+                        </>
+                      )}
                     </span>
                   </button>
                   <Button variant="ghost" size="icon" aria-label={`Forget the run from ${when(h.at)}`} onClick={() => bench.forget(h.id)}>
@@ -396,6 +422,57 @@ function Bars({
   );
 }
 
+const msCell = (x: number | null | undefined) => (x == null ? '–' : `${x.toFixed(1)} ms`);
+const secCell = (x: number | null | undefined) => (x == null ? '–' : `${(x / 1000).toFixed(1)} s`);
+
+function GovernorTable({ r }: { r: BenchResult }) {
+  return (
+    <div className="overflow-x-auto rounded-2xl border bg-card shadow-xs">
+      <Table className="num text-[14px]">
+        <TableHeader className="bg-muted/60">
+          <TableRow className="hover:bg-transparent">
+            <TableHead className="px-4">Setup</TableHead>
+            <TableHead className="px-4">Policies that ran</TableHead>
+            <TableHead className="px-4 text-right">New frames a second</TableHead>
+            <TableHead className="px-4 text-right">Slowest 5%</TableHead>
+            <TableHead className="px-4 text-right">Slowest 1%</TableHead>
+            <TableHead className="px-4 text-right">Missed a minute</TableHead>
+            <TableHead className="px-4 text-right">Minimap waited</TableHead>
+            <TableHead className="px-4 text-right">Pixels</TableHead>
+            <TableHead className="px-4 text-right">CPU</TableHead>
+            <TableHead className="px-4 text-right">GPU</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {r.rows.map((x, i) => (
+            <TableRow key={i}>
+              <TableCell className="px-4 font-medium">{x.setup ? SETUP_WORD[x.setup] : x.mode}</TableCell>
+              <TableCell className="px-4">
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  {(x.policies ?? []).map((p, j) => (
+                    <span key={j} className="inline-flex items-center gap-1">
+                      <span aria-hidden className="size-2.5 rounded-sm" style={{ background: POLICY_COLOR[p] ?? '#8a948f' }} />
+                      {p}
+                    </span>
+                  ))}
+                </span>
+              </TableCell>
+              <TableCell className="px-4 text-right font-medium">{drawn(x).toFixed(0)}</TableCell>
+              <TableCell className="px-4 text-right">{x.p95Ms.toFixed(1)} ms</TableCell>
+              <TableCell className="px-4 text-right">{msCell(x.p99Ms)}</TableCell>
+              <TableCell className="px-4 text-right">{x.missesPerMin === undefined ? '–' : x.missesPerMin.toFixed(0)}</TableCell>
+              <TableCell className="px-4 text-right">{secCell(x.minimapWaitMs)}</TableCell>
+              <TableCell className="px-4 text-right">{x.scale === undefined ? '–' : `${Math.round(x.scale * 100)}%`}</TableCell>
+              <TableCell className="px-4 text-right">{x.cpuMs.toFixed(1)} ms</TableCell>
+              <TableCell className="px-4 text-right">{msCell(x.gpuMs)}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  );
+}
+
 const pctCell = (x: number | null | undefined) => (x == null ? '–' : `${Math.round(x * 100)}%`);
 
 function ResultTable({ r }: { r: BenchResult }) {
@@ -409,7 +486,10 @@ function ResultTable({ r }: { r: BenchResult }) {
             {many && <TableHead className="px-4">Quality</TableHead>}
             <TableHead className="px-4 text-right">Pressure</TableHead>
             <TableHead className="px-4 text-right">New frames a second</TableHead>
-            <TableHead className="px-4 text-right">Slowest frames</TableHead>
+            <TableHead className="px-4 text-right">Slowest 5%</TableHead>
+            <TableHead className="px-4 text-right">Slowest 1%</TableHead>
+            <TableHead className="px-4 text-right">Missed a minute</TableHead>
+            <TableHead className="px-4 text-right">Minimap waited</TableHead>
             <TableHead className="px-4 text-right">CPU</TableHead>
             <TableHead className="px-4 text-right">GPU</TableHead>
             <TableHead className="px-4 text-right">Time to spare</TableHead>
@@ -432,6 +512,9 @@ function ResultTable({ r }: { r: BenchResult }) {
                 <TableCell className="px-4 text-right">×{x.pressure}</TableCell>
                 <TableCell className="px-4 text-right font-medium">{drawn(x).toFixed(0)}</TableCell>
                 <TableCell className="px-4 text-right">{x.p95Ms.toFixed(1)} ms</TableCell>
+                <TableCell className="px-4 text-right">{msCell(x.p99Ms)}</TableCell>
+                <TableCell className="px-4 text-right">{x.missesPerMin === undefined ? '–' : x.missesPerMin.toFixed(0)}</TableCell>
+                <TableCell className="px-4 text-right">{secCell(x.minimapWaitMs)}</TableCell>
                 <TableCell className="px-4 text-right">{x.cpuMs.toFixed(1)} ms</TableCell>
                 <TableCell className="px-4 text-right">{x.gpuMs == null ? '–' : `${x.gpuMs.toFixed(1)} ms`}</TableCell>
                 <TableCell className={cn('px-4 text-right', spare < 0 && 'text-starve')}>{spare.toFixed(1)} ms</TableCell>
@@ -444,4 +527,9 @@ function ResultTable({ r }: { r: BenchResult }) {
       </Table>
     </div>
   );
+}
+
+/** Missed frames a minute for each governor setup, in order: by hand, governor, governor and resolution. */
+function govMisses(h: BenchResult): string {
+  return h.rows.map(r => Math.round(r.missesPerMin ?? 0)).join(' / ');
 }

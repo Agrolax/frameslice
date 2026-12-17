@@ -25,13 +25,13 @@ const WEATHERS = [
 ];
 const QUALITIES = ['low', 'medium', 'high'];
 
-type Tone = 'good' | 'warn' | 'bad' | 'none';
+export type Tone = 'good' | 'warn' | 'bad' | 'none';
 const TONE_TEXT: Record<Tone, string> = { good: 'text-ran', warn: 'text-held', bad: 'text-starve', none: 'text-foreground' };
 
 function fpsTone(fps: number): Tone {
   return fps >= 55 ? 'good' : fps >= 30 ? 'warn' : 'bad';
 }
-function frameTone(ms: number): Tone {
+export function frameTone(ms: number): Tone {
   return ms <= 20 ? 'good' : ms <= 34 ? 'warn' : 'bad';
 }
 
@@ -45,7 +45,7 @@ export function RoomPanel({ room }: { room: Room }) {
         <RendererCard renderer={s.renderer} timing={s.timing} fallback={s.fallback} noScheduler={s.noScheduler} />
         {st ? (
           <>
-            <Stat label="Frame rate" value={Math.round(st.fps).toString()} unit="fps" tone={fpsTone(st.fps)} hint="Frames drawn per second, over the last two seconds" />
+            <Stat label="Frame rate" value={Math.round(st.fps).toString()} unit="fps" tone={fpsTone(st.fps)} hint="New pictures per second, over the last two seconds" />
             <Stat
               label="Slowest frames"
               value={st.p95Ms.toFixed(0)}
@@ -188,7 +188,7 @@ function RendererCard(p: { renderer: string; timing: string; fallback: string; n
   return p.fallback ? <Tip text={p.fallback}>{card}</Tip> : card;
 }
 
-function Stat(p: { label: string; value: string; unit: string; tone: Tone; note?: string | undefined; hint: string }) {
+export function Stat(p: { label: string; value: string; unit: string; tone: Tone; note?: string | undefined; hint: string }) {
   return (
     <Tip text={p.hint}>
       <div className="grid content-between gap-2 rounded-2xl border bg-card p-4">
@@ -203,7 +203,7 @@ function Stat(p: { label: string; value: string; unit: string; tone: Tone; note?
   );
 }
 
-function Card(p: { title: string; aside?: string | undefined; children: React.ReactNode }) {
+export function Card(p: { title: string; aside?: string | undefined; children: React.ReactNode }) {
   return (
     <div className="grid content-start gap-4 rounded-2xl border bg-card p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
@@ -215,7 +215,7 @@ function Card(p: { title: string; aside?: string | undefined; children: React.Re
   );
 }
 
-function Field(p: { label: string; help?: string | undefined; children: React.ReactNode }) {
+export function Field(p: { label: string; help?: string | undefined; children: React.ReactNode }) {
   return (
     <div className="grid gap-2">
       <span className="text-[14px] font-medium">{p.label}</span>

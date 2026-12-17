@@ -6,7 +6,8 @@
  */
 import type { TransitionEvent } from '@frameslice/core';
 import { defaultPolicies } from '@frameslice/dashboard';
-import { SceneStartError, autoQuality, message, runBench, startScene, type BenchOptions, type SceneRun } from './live';
+import { SceneStartError, autoQuality, message, startScene, type BenchOptions, type SceneRun } from './live';
+import { createLab, runLabBench, type Lab } from './tuner';
 import type { FromWorker, PcbData, ToWorker } from './protocol';
 import { HEAVY_JOBS, type HeavyJob } from './scene/plan';
 import type { TimeName } from './scene/daycycle';
@@ -24,6 +25,7 @@ const scope = self as unknown as {
 const post = (m: FromWorker) => scope.postMessage(m);
 
 let run: SceneRun | null = null;
+let lab: Lab | null = null;
 let qualityLowered = false;
 let benching = false;
 const transitions: TransitionEvent[] = [];
@@ -47,6 +49,7 @@ function snapshot(r: SceneRun): void {
     qualityLowered,
     board: r.demo.info().nearBoard,
     weather: r.demo.info().weather,
+    lab: lab!.report(),
   });
 }
 
@@ -99,6 +102,9 @@ function handle(r: SceneRun, m: ToWorker): void {
     case 'bench':
       void bench(r, m.opts);
       break;
+    case 'lab':
+      lab?.set(m.settings);
+      break;
     case 'init':
       break;
   }
@@ -119,6 +125,7 @@ async function start(m: Extract<ToWorker, { type: 'init' }>): Promise<void> {
     return;
   }
   const r = run;
+  lab = createLab(r);
   for (const q of queued.splice(0)) handle(r, q);
   r.sched.on('transition', t => {
     transitions.push(t);
@@ -130,6 +137,7 @@ async function start(m: Extract<ToWorker, { type: 'init' }>): Promise<void> {
     if (r.fault) {
       clearInterval(timer);
       post({ type: 'error', message: r.fault, stage: 'running', webgpu: r.backend === 'WebGPU' });
+      lab?.stop();
       r.stop();
       run = null;
       return;
@@ -147,7 +155,7 @@ async function bench(r: SceneRun, opts: BenchOptions): Promise<void> {
   if (benching) return;
   benching = true;
   try {
-    const rows = await runBench(r, opts, (done, total, label) => post({ type: 'benchStep', done, total, label }));
+    const rows = await runLabBench(r, lab!, opts, (done, total, label) => post({ type: 'benchStep', done, total, label }));
     post({ type: 'bench', rows, backend: r.demo.adapter.backendName, quality: r.demo.quality.name });
   } catch (err) {
     post({ type: 'benchError', message: message(err) });

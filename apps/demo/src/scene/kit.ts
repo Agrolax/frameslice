@@ -393,7 +393,7 @@ export function flowerMixGeometry(seed: number): BufferGeometry {
 /**
  * Glowing flowers: tall, thin stems bowing under round bulbs that glow (a
  * little by day, brightly at night), in colours picked per bulb like the
- * meadow flowers. In the spirit of the luminous plants of Over the Hills.
+ * meadow flowers. In the spirit of the luminous plants of Over the Hill (Funselektor).
  */
 export function glowFlowerGeometry(seed: number): BufferGeometry {
   const b = new Builder();
