@@ -103,7 +103,7 @@ function Bench({ bench }: { bench: BenchControl }) {
         </H>
         <p className="max-w-[62ch] text-[15px] leading-6 text-muted-foreground">
           {kind === 'governor'
-            ? 'Keeps the Simulation load on and measures three setups on it, first at the scene’s own load, then with every GPU layer drawn 8 times over: the policy you picked, the governor, and the governor with dynamic resolution. Keep this tab in front.'
+            ? 'Measures three setups, first at the scene’s own load, then with every GPU layer drawn 8 times over: the policy you picked, the governor, and the governor with dynamic resolution. Keep this tab in front.'
             : 'Runs the scene with and without the scheduler while the GPU load climbs, until this device runs out of time per frame. Keep this tab in front.'}
         </p>
         <div className="mt-4 grid gap-4 sm:grid-cols-[max-content_1fr] sm:items-center">
@@ -134,7 +134,7 @@ function Bench({ bench }: { bench: BenchControl }) {
         </div>
         {kind === 'governor' && (
           <p className="mt-2 max-w-[62ch] text-[14px] leading-6 text-muted-foreground">
-            With the Simulation sliders at zero it adds 4 ms of CPU work and 12 GPU passes a frame.
+            Any Simulation load you set stays on for every step. Set the sliders to zero for the scene alone.
           </p>
         )}
         {kind === 'full' && (

@@ -57,6 +57,12 @@ export interface BenchRowData {
   gpuSummedMs?: number | null;
   /** Governor runs: the scene's own load, or heavy (pressure ×8). */
   load?: 'light' | 'heavy';
+  /**
+   * Scheduler rows: mean stretch of the budget from pacing feedback (1 = as
+   * set). Rows that have it also count misses over the whole window
+   * (refreshes minus new pictures), not gap by gap.
+   */
+  budgetScale?: number | null;
 }
 
 /** What each governor-run row measured, in plain words. */
@@ -243,7 +249,7 @@ const pct = (x: number | null | undefined) => (x == null ? '' : (x * 100).toFixe
 
 export function toCsv(results: readonly BenchResult[]): string {
   const head =
-    'finished,backend,timed,quality,thread,browser,screen,cores,run,pressure,budget_ms,display_fps,new_frames_per_s,slowest_frames_ms,slowest_1pct_ms,missed_per_min,minimap_wait_ms,scene_thread_ms,gpu_ms,headroom_ms,frames_held_back,optional_work_left_out,old_work_left_out,setup,policies,switches,pixel_share,gpu,software,pixels,miss_target_ms,gpu_ms_passes_added_up,load';
+    'finished,backend,timed,quality,thread,browser,screen,cores,run,pressure,budget_ms,display_fps,new_frames_per_s,slowest_frames_ms,slowest_1pct_ms,missed_per_min,minimap_wait_ms,scene_thread_ms,gpu_ms,headroom_ms,frames_held_back,optional_work_left_out,old_work_left_out,setup,policies,switches,pixel_share,gpu,software,pixels,miss_target_ms,gpu_ms_passes_added_up,load,budget_stretch';
   const lines = results.flatMap(r =>
     r.rows.map(x =>
       [
@@ -280,6 +286,7 @@ export function toCsv(results: readonly BenchResult[]): string {
         x.missTargetMs === undefined ? '' : x.missTargetMs.toFixed(1),
         x.gpuSummedMs == null ? '' : x.gpuSummedMs.toFixed(2),
         x.load ?? '',
+        x.budgetScale == null ? '' : x.budgetScale.toFixed(2),
       ]
         .map(v => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v)))
         .join(','),

@@ -43,6 +43,10 @@ export interface SchedulerOptions {
    * from one job in the cycle (it retries later), 'wait' only reports it.
    * Default 'preempt'. */
   deadlockRecovery?: DeadlockRecovery;
+  /** A job estimated larger than the whole budget runs alone only after it
+   * has waited this many frames, so a heavy job cannot add a long frame
+   * every time it reaches the head of the queue. Default 0 (no wait). */
+  oversizeWaitFrames?: number;
 }
 
 export type DeadlockRecovery = 'preempt' | 'wait';
@@ -73,7 +77,16 @@ export class Scheduler {
   readonly events = new Emitter<SchedulerEvents>();
   policy: Policy;
   frameBudgetMs: number;
+  /**
+   * Multiplies the budget when planning a batch. A pacing controller (see
+   * HeadroomGate) raises it while frames reach the screen on time and lowers
+   * it back to 1 when they come late, so cost estimates that read high (some
+   * GPUs report waits as GPU time) cannot leave jobs out of frames that had
+   * room. 1 plans against frameBudgetMs as given.
+   */
+  budgetScale = 1;
   deadlockRecovery: DeadlockRecovery;
+  oversizeWaitFrames: number;
 
   private readonly adapter: Adapter;
   private readonly maxInFlight: number;
@@ -111,6 +124,12 @@ export class Scheduler {
     this.traceLimit = opts.traceLimit ?? 5000;
     this.batchTimeoutMs = opts.batchTimeoutMs ?? 3000;
     this.deadlockRecovery = opts.deadlockRecovery ?? 'preempt';
+    this.oversizeWaitFrames = opts.oversizeWaitFrames ?? 0;
+  }
+
+  /** The budget this frame is planned against: frameBudgetMs times budgetScale. */
+  get effectiveBudgetMs(): number {
+    return this.frameBudgetMs * Math.max(1, this.budgetScale);
   }
 
   /** Zero the counters and trace (e.g. after switching policy in the demo),
@@ -191,7 +210,7 @@ export class Scheduler {
 
     const record: FrameRecord = {
       frame,
-      budgetMs: this.frameBudgetMs,
+      budgetMs: this.effectiveBudgetMs,
       deferred: false,
       batch: [],
       predictedMs: 0,
@@ -201,7 +220,7 @@ export class Scheduler {
       ...(deadlock ? { deadlock } : {}),
     };
 
-    if (this.inFlight.size >= this.maxInFlight) {
+    if (this.inFlight.size >= this.maxInFlight || this.adapter.busy?.() === true) {
       record.deferred = true;
       record.decisions = this.jobs
         .filter(j => j.state !== 'TERMINATED')
@@ -406,7 +425,7 @@ export class Scheduler {
 
   private pickBatch(frame: number, decided: Map<number, Decision>): PCB[] {
     const batch: PCB[] = [];
-    let budget = this.frameBudgetMs;
+    let budget = this.effectiveBudgetMs;
 
     // Mandatory jobs always run and come off the budget first.
     for (const j of this.jobs) {
@@ -435,8 +454,10 @@ export class Scheduler {
       if (!pick) break;
 
       // A job larger than the whole budget may still run when nothing else
-      // has been scheduled, so it is never stuck forever just for its size.
-      const fits = pick.costEstMs <= budget || scheduledCount === 0;
+      // has been scheduled, so it is never stuck forever just for its size;
+      // with oversizeWaitFrames it must also have waited that long first.
+      const fits =
+        pick.costEstMs <= budget || (scheduledCount === 0 && pick.waitFrames >= this.oversizeWaitFrames);
       if (!fits) {
         decided.set(pick.id, this.decision(pick, 'too-big', budget));
         if (this.policy.blocksOnMiss) {

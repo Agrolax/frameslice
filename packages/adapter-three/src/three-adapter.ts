@@ -316,17 +316,19 @@ export class ThreeAdapter implements Adapter {
     // is fine for the scheduler's moving-average cost estimates.
     if (this.hasTimestamps && passes.size > 0) this.collectTimestamps(passes, frame);
     // With GPU timestamps the costs do not depend on when this promise
-    // resolves, so the batch is released once the GPU has finished the batch
-    // before it (two frames of work queued at most, like double buffering).
-    // Waiting for this batch's own completion made each job sit out every
-    // other frame on Safari, where the "work done" callback lands after the
-    // next display refresh even when the GPU took 1 ms. Without timestamps the
-    // wall clock is the cost, so the batch still waits for its own work.
+    // resolves, so the batch is released as soon as it is submitted and its
+    // jobs are free again next frame. The GPU is held back the same way a
+    // plain render loop holds it back: busy() stays true while two frames of
+    // work are still queued, and the scheduler submits nothing that frame.
+    // (Waiting for completion inside the batch kept jobs from running in
+    // back-to-back frames on Safari, where "work done" lands late, and let
+    // three frames of work pile up on the GPU.) Without timestamps the wall
+    // clock is the cost, so the batch still waits for its own work.
     if (this.hasTimestamps) {
-      const done = this.gpuIdle();
-      done.catch(() => {});
-      await this.previousDone;
-      this.previousDone = done;
+      this.gpuQueued++;
+      this.gpuIdle()
+        .catch(() => {})
+        .finally(() => this.gpuQueued--);
     } else {
       await this.gpuIdle();
     }
@@ -339,7 +341,8 @@ export class ThreeAdapter implements Adapter {
     let perJobMs: Map<JobId, number> | null = new Map();
     let total = 0;
     for (const j of batch) {
-      const ms = drew.has(j.id) ? (this.hasTimestamps ? this.latestMs.get(j.id) : undefined) : cpuMs.get(j.id);
+      // A pass with no readback yet keeps its current estimate.
+      const ms = drew.has(j.id) ? (this.hasTimestamps ? (this.latestMs.get(j.id) ?? j.costEstMs) : undefined) : cpuMs.get(j.id);
       if (ms === undefined) {
         perJobMs = null;
         break;
@@ -363,8 +366,13 @@ export class ThreeAdapter implements Adapter {
     return result;
   }
 
-  /** GPU completion of the newest batch, awaited by the next one (timestamp path only). */
-  private previousDone: Promise<void> = Promise.resolve();
+  /** Batches sent to the GPU and not finished yet (timestamp path only). */
+  private gpuQueued = 0;
+
+  /** True while two frames of work are still on the GPU: the scheduler waits a frame. */
+  busy(): boolean {
+    return this.gpuQueued >= 2;
+  }
 
   /** Newest GPU time per job, from the last timestamp readback that covered it. */
   private readonly latestMs = new Map<JobId, number>();

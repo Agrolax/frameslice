@@ -45,6 +45,15 @@ describe('meter tails', () => {
     expect(m.missesPerMin).toBeGreaterThan(3000);
   });
 
+  it('counts evenly slow frames as missed refreshes', () => {
+    const m = new Meter();
+    let t = 0;
+    // 21 ms frames: 47 pictures a second on a 60 Hz target, so about 13 refreshes a second missed.
+    for (let i = 0; i < 100; i++) m.frame((t += 21), 2);
+    expect(m.missesPerMin / 60).toBeGreaterThan(11);
+    expect(m.missesPerMin / 60).toBeLessThan(14);
+  });
+
   it('busyWork spends about the time asked', () => {
     const t0 = performance.now();
     busyWork(5);

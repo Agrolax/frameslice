@@ -288,8 +288,6 @@ export function createLab(run: SceneRun): Lab {
   };
 }
 
-/** Load the governor run uses when the Simulation sliders are at zero. */
-export const BENCH_LOAD = { cpuMs: 4, gpuLoad: 12 } as const;
 /**
  * The governor run measures each setup twice: at the scene's own load, where
  * a good governor changes nothing, and with every GPU layer drawn 8 times
@@ -326,10 +324,10 @@ export async function runLabBench(
   }
   const saved = lab.settings;
   const manual = run.sched.policy;
-  const load =
-    saved.cpuMs > 0 || saved.gpuLoad > 0
-      ? { cpuMs: saved.cpuMs, gpuLoad: saved.gpuLoad }
-      : { cpuMs: BENCH_LOAD.cpuMs, gpuLoad: BENCH_LOAD.gpuLoad };
+  // Light load is the scene as it stands: the Simulation sliders as the user
+  // set them, nothing added. (It used to add 4 ms of CPU and 12 GPU passes when they were at zero,
+  // so the "light" rows on a phone were already overloaded.)
+  const load = { cpuMs: saved.cpuMs, gpuLoad: saved.gpuLoad };
   const setups = [
     {
       setup: "manual",

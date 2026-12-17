@@ -149,6 +149,7 @@ async function start(m: Extract<ToWorker, { type: "init" }>): Promise<void> {
       quality: m.quality,
       forceWebGL: m.forceWebGL,
       keepWebGPU: m.keepWebGPU,
+      budgetStretch: m.budgetStretch !== false,
       mode: m.mode,
       devicePixelRatio: m.devicePixelRatio,
       cssSize: { width: m.width, height: m.height },

@@ -117,6 +117,8 @@ const wantWorker = params.get("worker") === "1";
 /** ?renderer=webgl forces WebGL 2 (like ?webgl); ?renderer=webgpu keeps WebGPU even when it is slow. */
 const rendererParam = params.get("renderer");
 const keepWebGPU = rendererParam === "webgpu";
+/** ?stretch=off: plan every frame against the fixed budget (no pacing feedback), for comparison. */
+const budgetStretch = params.get("stretch") !== "off";
 const canWorker =
   typeof canvas.transferControlToOffscreen === "function" &&
   typeof Worker === "function";
@@ -715,6 +717,7 @@ async function tryMainThread(
     quality: startQuality(),
     forceWebGL,
     keepWebGPU,
+    budgetStretch,
     mode: loopMode,
     cssSize: { width: canvas.clientWidth, height: canvas.clientHeight },
     demo: demoStart,
@@ -914,6 +917,7 @@ async function tryWorker(
       autoQuality: !pinnedQuality,
       forceWebGL,
       keepWebGPU,
+      budgetStretch,
       mode: loopMode,
       ...(startTime !== undefined ? { time: startTime } : {}),
       ...(startZ !== undefined ? { startZ } : {}),

@@ -3,7 +3,7 @@
  * runs on the main thread (main.ts) and in a Web Worker on an OffscreenCanvas
  * (worker.ts).
  */
-import { PriorityAging, Scheduler } from '@frameslice/core';
+import { HeadroomGate, PriorityAging, Scheduler } from '@frameslice/core';
 import type { Demo, DemoOptions } from './scene';
 import { BURSTY } from './scene/plan';
 import { QUALITY, QUALITY_ORDER, type QualityName } from './scene/quality';
@@ -152,14 +152,16 @@ export class Meter {
 
   /**
    * Missed frames per minute: refreshes that should have shown a new picture
-   * and did not. A gap of three target frames is two missed.
+   * and did not, counted over the whole window: target refreshes in the time
+   * span minus new pictures. Steady 21 ms frames miss about one refresh in
+   * five; counting gap by gap rounded those to zero, so an evenly slow loop
+   * read as never missing while one with fewer, longer hitches read worse.
    */
   get missesPerMin(): number {
     const gaps = this.allGaps();
     const span = gaps.reduce((a, b) => a + b, 0);
     if (span <= 0) return 0;
-    let missed = 0;
-    for (const g of gaps) missed += Math.max(0, Math.round(g / this.targetMs) - 1);
+    const missed = Math.max(0, Math.round(span / this.targetMs) - gaps.length);
     return (missed / span) * 60000;
   }
 
@@ -181,6 +183,8 @@ export interface Stats {
   cpuMs: number;
   /** GPU time of the last batch from timestamp queries, null when not timed. */
   gpuMs: number | null;
+  /** How far the scheduler's budget is stretched right now (1 = as set). */
+  budgetScale: number;
   mode: LoopMode;
 }
 
@@ -241,6 +245,11 @@ export interface StartOptions {
    * are very slow (?renderer=webgpu, for testing).
    */
   keepWebGPU?: boolean;
+  /**
+   * Let the budget stretch while frames reach the screen on time (default
+   * on). Off plans every frame against the fixed budget (?stretch=off).
+   */
+  budgetStretch?: boolean;
   mode: LoopMode;
   /** Screen pixel ratio and CSS size of the canvas, for a worker that cannot read them. */
   devicePixelRatio?: number;
@@ -250,6 +259,13 @@ export interface StartOptions {
   /** Passed on to createDemo (dev tools: start further along the road). */
   demo?: Partial<DemoOptions>;
 }
+
+/**
+ * A job estimated larger than the whole budget runs alone at most about twice
+ * a second: each time it runs it adds a long frame, so it waits half a second
+ * first (still never starved).
+ */
+export const OVERSIZE_WAIT_FRAMES = 30;
 
 /** Uncaptured GPU errors tolerated before the scene counts as broken. */
 const MAX_GPU_ERRORS = 5;
@@ -335,7 +351,12 @@ export async function startScene(canvas: HTMLCanvasElement | OffscreenCanvas, op
     });
     void device?.lost?.then(info => (fault ??= `The GPU device was lost: ${info.message || info.reason}`));
 
-    const s = new Scheduler({ policy: new PriorityAging(), adapter: demo.adapter, frameBudgetMs: BUDGET_MS });
+    const s = new Scheduler({
+      policy: new PriorityAging(),
+      adapter: demo.adapter,
+      frameBudgetMs: BUDGET_MS,
+      oversizeWaitFrames: OVERSIZE_WAIT_FRAMES,
+    });
     sched = s;
     for (const job of demo.jobs) s.register(job);
 
@@ -380,6 +401,8 @@ export async function startScene(canvas: HTMLCanvasElement | OffscreenCanvas, op
   const d = demo;
   const s = sched;
   const meter = new Meter();
+  /** Stretches the budget while frames are on time (see HeadroomGate). */
+  const gate = opts.budgetStretch === false ? null : new HeadroomGate();
   /** The mandatory job that renders the frame to the screen. */
   const drawId = s.getJobs().find(j => j.mandatory)?.id ?? -1;
   let stopped = false;
@@ -399,6 +422,8 @@ export async function startScene(canvas: HTMLCanvasElement | OffscreenCanvas, op
     },
     set mode(m: LoopMode) {
       mode = m;
+      gate?.reset();
+      s.budgetScale = 1;
     },
     get fault() {
       return fault;
@@ -428,6 +453,8 @@ export async function startScene(canvas: HTMLCanvasElement | OffscreenCanvas, op
       powerSave = on;
       meter.targetMs = on ? 1000 / 30 : 1000 / 60;
       meter.reset();
+      gate?.reset();
+      s.budgetScale = 1;
     },
     stats() {
       const r = d.adapter.lastResult;
@@ -438,6 +465,7 @@ export async function startScene(canvas: HTMLCanvasElement | OffscreenCanvas, op
         missesPerMin: meter.missesPerMin,
         cpuMs: meter.cpuMs,
         gpuMs: mode === 'scheduled' && d.adapter.lastTiming === 'timestamp' && r ? r.totalMs : null,
+        budgetScale: s.budgetScale,
         mode,
       };
     },
@@ -466,6 +494,7 @@ export async function startScene(canvas: HTMLCanvasElement | OffscreenCanvas, op
     const t0 = performance.now();
     if (cpuLoadMs > 0) busyWork(cpuLoadMs);
     let drew = true;
+    let leftOut = false;
     try {
       if (paused) {
         drew = false;
@@ -479,6 +508,7 @@ export async function startScene(canvas: HTMLCanvasElement | OffscreenCanvas, op
         const rec = s.tick();
         frame = rec.frame;
         drew = rec.batch.includes(drawId);
+        leftOut = !!rec.decisions?.some(x => x.outcome === 'too-big' || x.outcome === 'behind-miss');
       } else if (baselineInFlight < 2) {
         // The baseline does every job every frame, but it may not queue
         // frames faster than the GPU finishes them: two in flight at most,
@@ -498,6 +528,7 @@ export async function startScene(canvas: HTMLCanvasElement | OffscreenCanvas, op
       if (++loopFailures >= MAX_LOOP_FAILURES) fault ??= `Every frame fails: ${message(err)}`;
     }
     meter.frame(now, performance.now() - t0, drew);
+    if (gate && mode === 'scheduled' && !paused) s.budgetScale = gate.observe(now, drew, meter.targetMs, leftOut);
     if (probe && !paused && probe.frame(now, drew)) fault ??= probe.verdict();
     opts.onFrame?.();
   };
@@ -626,6 +657,8 @@ export interface BenchRow {
   cpuMs: number;
   /** GPU time per drawn frame from timestamp queries; null when the device cannot time it. */
   gpuMs: number | null;
+  /** Scheduler only: mean stretch of the budget from pacing feedback (1 = as set). */
+  budgetScale?: number | null;
   /** Scheduler only: share of display frames with no new picture (frame held back, or the draw job still busy). */
   heldBack: number | null;
   /**
@@ -716,7 +749,9 @@ export async function runBench(
           const f0 = run.sched.getTrace().at(-1)?.frame ?? 0;
           const gpu: number[] = [];
           const summed: number[] = [];
+          const stretch: number[] = [];
           const sampler = setInterval(() => {
+            if (mode === 'scheduled') stretch.push(run.sched.budgetScale);
             const g = mode === 'baseline' ? run.demo.adapter.baselineGpuMs : run.demo.adapter.lastGpuMs;
             if (g !== null && Number.isFinite(g)) gpu.push(g);
             const raw = run.demo.adapter.latestSummedMs;
@@ -748,6 +783,7 @@ export async function runBench(
             gpuMs: gpu.length ? gpu.reduce((a, b) => a + b, 0) / gpu.length : null,
             gpuSummedMs: summed.length ? summed.reduce((a, b) => a + b, 0) / summed.length : null,
             missTargetMs: run.meter.targetMs,
+            budgetScale: stretch.length ? stretch.reduce((a, b) => a + b, 0) / stretch.length : null,
             heldBack,
             leftOut,
             pixels: run.demo.drawPixels,

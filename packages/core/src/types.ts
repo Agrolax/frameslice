@@ -107,6 +107,13 @@ export interface BatchResult {
 export interface Adapter {
   /** Run the batch, already in dependency order. Resolves when the GPU is done. */
   runBatch(batch: readonly PCB[], frame: number): Promise<BatchResult>;
+  /**
+   * Optional back-pressure: true while the GPU still has as many frames of
+   * work queued as it should hold. The scheduler then submits nothing that
+   * frame, the same rule a plain render loop uses, so a batch can resolve as
+   * soon as it is submitted and its jobs are free again next frame.
+   */
+  busy?(): boolean;
 }
 
 export interface FrameRecord {

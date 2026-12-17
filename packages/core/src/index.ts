@@ -24,3 +24,4 @@ export {
   type ResolutionInput,
   type ResolutionStep,
 } from './governor';
+export { HeadroomGate, type HeadroomOptions } from './headroom';

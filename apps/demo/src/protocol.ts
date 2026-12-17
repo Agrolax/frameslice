@@ -25,6 +25,7 @@ export type ToWorker =
       autoQuality: boolean;
       forceWebGL: boolean;
       keepWebGPU: boolean;
+      budgetStretch?: boolean;
       mode: LoopMode;
       /** Time of day to start at (?time=). */
       time?: string | number;
