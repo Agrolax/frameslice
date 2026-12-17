@@ -80,6 +80,8 @@ export function RoomPanel({ room }: { room: Room }) {
           timing={s.timing}
           fallback={s.fallback}
           noScheduler={s.noScheduler}
+          gpuName={s.gpuName}
+          software={s.software}
         />
         {st ? (
           <>
@@ -352,30 +354,40 @@ function RoadCard({ room }: { room: Room }) {
   );
 }
 
+const SOFTWARE_TIP =
+  "The browser is drawing on the CPU, not the graphics card, so every frame is slow whatever the scheduler does. Check chrome://gpu: hardware acceleration may be off, or the graphics driver may be blocked.";
+
 function RendererCard(p: {
   renderer: string;
   timing: string;
   fallback: string;
   noScheduler: boolean;
+  gpuName: string | null;
+  software: boolean;
 }) {
-  const webgpu = p.renderer === "WebGPU";
+  const webgpu = p.renderer === "WebGPU" && !p.software;
   const sim = p.renderer === "Simulated GPU";
+  const bad = p.software && !sim;
   const sub = sim
     ? "No 3D view yet"
-    : p.noScheduler
-      ? "No scheduler"
-      : p.fallback
-        ? "Fell back from WebGPU"
-        : `Timed with ${p.timing}`;
+    : bad
+      ? "Software: drawing on the CPU"
+      : p.noScheduler
+        ? "No scheduler"
+        : p.fallback
+          ? "Fell back from WebGPU"
+          : `Timed with ${p.timing}`;
   const card = (
     <div
       className={cn(
         "grid content-between gap-2 rounded-2xl border p-4 max-[1000px]:col-span-2",
-        webgpu
-          ? "border-ran/40 bg-ran/10"
-          : sim
-            ? "bg-card"
-            : "border-held/40 bg-held/10",
+        bad
+          ? "border-starve/40 bg-starve/10"
+          : webgpu
+            ? "border-ran/40 bg-ran/10"
+            : sim
+              ? "bg-card"
+              : "border-held/40 bg-held/10",
       )}
     >
       <span className="text-[13px] text-muted-foreground">Renderer</span>
@@ -383,16 +395,30 @@ function RendererCard(p: {
         <Microchip
           className={cn(
             "size-6",
-            webgpu ? "text-ran" : sim ? "text-muted-foreground" : "text-held",
+            bad
+              ? "text-starve"
+              : webgpu
+                ? "text-ran"
+                : sim
+                  ? "text-muted-foreground"
+                  : "text-held",
           )}
           aria-hidden
         />
         {p.renderer}
       </span>
-      <span className="text-[13px] text-muted-foreground">{sub}</span>
+      <span className="text-[13px] text-muted-foreground">
+        {sub}
+        {p.gpuName && !sim && (
+          <span className="block truncate" title={p.gpuName}>
+            {p.gpuName}
+          </span>
+        )}
+      </span>
     </div>
   );
-  return p.fallback ? <Tip text={p.fallback}>{card}</Tip> : card;
+  const tip = bad ? SOFTWARE_TIP : p.fallback;
+  return tip ? <Tip text={tip}>{card}</Tip> : card;
 }
 
 export function Stat(p: {

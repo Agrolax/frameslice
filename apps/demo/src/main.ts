@@ -66,6 +66,7 @@ import {
   FIRST_BATCH_TIMEOUT_MS,
   Meter,
   SCENE_TIMEOUT_MS,
+  TOO_SLOW,
   autoQuality,
   message,
   runBench,
@@ -78,6 +79,7 @@ import { SchedulerMirror } from "./mirror";
 import { mountAgent } from "./agent/panel";
 import type { FromWorker, Snapshot, ToWorker } from "./protocol";
 import type { NearBoard } from "./scene/boards";
+import type { GpuInfo } from "./scene/gpuinfo";
 
 let canvas = document.querySelector<HTMLCanvasElement>("#scene")!;
 const panel = document.querySelector<HTMLElement>("#dashboard")!;
@@ -112,6 +114,9 @@ const tabParam = (TAB_IDS as readonly string[]).includes(
   : undefined;
 
 const wantWorker = params.get("worker") === "1";
+/** ?renderer=webgl forces WebGL 2 (like ?webgl); ?renderer=webgpu keeps WebGPU even when it is slow. */
+const rendererParam = params.get("renderer");
+const keepWebGPU = rendererParam === "webgpu";
 const canWorker =
   typeof canvas.transferControlToOffscreen === "function" &&
   typeof Worker === "function";
@@ -575,9 +580,15 @@ function showStats(s: Stats, mainMs: number, inWorker: boolean): void {
   statsLine.textContent = `${Math.round(s.fps)} fps, slowest frames ${s.p95Ms.toFixed(0)} ms, ${threads}, ${gpu}`;
 }
 
-function backendLine(backend: string, timestamps: boolean): string {
+function backendLine(
+  backend: string,
+  timestamps: boolean,
+  gpu: GpuInfo,
+): string {
   room.patch({
     renderer: backend,
+    gpuName: gpu.name,
+    software: gpu.software,
     timing: timestamps ? "GPU timer queries" : "the wall clock",
     noScheduler: loopMode === "baseline",
   });
@@ -599,6 +610,7 @@ function benchDevice(
   timestamps: boolean,
   quality: string,
   thread: BenchDevice["thread"],
+  gpu: GpuInfo,
 ): BenchDevice {
   const dpr = globalThis.devicePixelRatio || 1;
   return {
@@ -610,6 +622,8 @@ function benchDevice(
     screen: `${screen.width}×${screen.height} at ${Number(dpr.toFixed(2))}x`,
     cores: navigator.hardwareConcurrency || null,
     touch: isTouchScreen(),
+    gpu: gpu.name,
+    software: gpu.software,
   };
 }
 
@@ -700,6 +714,7 @@ async function tryMainThread(
   const r = await startScene(canvas, {
     quality: startQuality(),
     forceWebGL,
+    keepWebGPU,
     mode: loopMode,
     cssSize: { width: canvas.clientWidth, height: canvas.clientHeight },
     demo: demoStart,
@@ -743,6 +758,7 @@ async function tryMainThread(
       r.demo.adapter.hasTimestamps,
       r.demo.quality.name,
       "main thread",
+      r.demo.gpu,
     ),
   );
   const dash =
@@ -804,6 +820,7 @@ async function tryMainThread(
   modeLine.textContent = backendLine(
     r.demo.adapter.backendName,
     r.demo.adapter.hasTimestamps,
+    r.demo.gpu,
   );
   showQuality(r.demo.quality.name, false);
   const statsTimer = setInterval(() => {
@@ -896,6 +913,7 @@ async function tryWorker(
       quality: startQuality(),
       autoQuality: !pinnedQuality,
       forceWebGL,
+      keepWebGPU,
       mode: loopMode,
       ...(startTime !== undefined ? { time: startTime } : {}),
       ...(startZ !== undefined ? { startZ } : {}),
@@ -908,6 +926,7 @@ async function tryWorker(
   // Wait for the worker's first snapshot, which means one batch came back from the GPU.
   let backend = "";
   let timestamps = false;
+  let gpu: GpuInfo = { name: null, software: false };
   const first = await new Promise<Snapshot>((resolve, reject) => {
     const t = setTimeout(
       () =>
@@ -933,6 +952,7 @@ async function tryWorker(
       if (m.type === "ready") {
         backend = m.backend;
         timestamps = m.hasTimestamps;
+        gpu = m.gpu;
       } else if (m.type === "snapshot") {
         clearTimeout(t);
         resolve(m);
@@ -956,7 +976,9 @@ async function tryWorker(
   const bench = benchInTab
     ? new BenchControl((opts) => post({ type: "bench", opts }))
     : undefined;
-  bench?.setDevice(benchDevice(backend, timestamps, first.quality, "worker"));
+  bench?.setDevice(
+    benchDevice(backend, timestamps, first.quality, "worker", gpu),
+  );
   const dash =
     loopMode === "scheduled"
       ? mountPanel(panel, mirror, {
@@ -1009,7 +1031,7 @@ async function tryWorker(
       },
     });
   if (!dash) showBaselinePanel();
-  modeLine.textContent = `${backendLine(backend, timestamps)}, in a worker`;
+  modeLine.textContent = `${backendLine(backend, timestamps, gpu)}, in a worker`;
   showQuality(first.quality, first.qualityLowered);
   const resize = new ResizeObserver(() =>
     post({
@@ -1151,14 +1173,23 @@ async function launch(
         const next = startSimulated();
         freshCanvas();
         if (webgpu) {
+          const slow = reason.startsWith(TOO_SLOW);
           showNote(
             "Switching to WebGL 2…",
-            `<p>WebGPU stopped on this device, so the scene is restarting on WebGL 2.</p>${SIM_TEXT}`,
+            slow
+              ? `<p>WebGPU runs very slowly in this browser, so the scene is restarting on WebGL 2.</p>${SIM_TEXT}`
+              : `<p>WebGPU stopped on this device, so the scene is restarting on WebGL 2.</p>${SIM_TEXT}`,
             reason,
           );
           modeLine.textContent = "Simulated GPU while the scene restarts";
           room.patch({ renderer: "Simulated GPU", timing: "", stats: null });
-          void launch(next, true, `WebGPU stopped (${reason})`);
+          void launch(
+            next,
+            true,
+            slow
+              ? `${TOO_SLOW}, using WebGL 2 (${reason.slice(TOO_SLOW.length + 2)})`
+              : `WebGPU stopped (${reason})`,
+          );
         } else {
           explainNoScene(
             "The 3D scene stopped with a GPU error on this device.",
@@ -1213,7 +1244,7 @@ async function main(): Promise<void> {
   showThread(inWorker);
   showNote("Loading the 3D view…", SIM_TEXT);
   modeLine.textContent = "Simulated GPU while the scene loads";
-  await launch(sim, params.has("webgl"), null);
+  await launch(sim, params.has("webgl") || rendererParam === "webgl", null);
 }
 
 void main();

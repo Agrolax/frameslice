@@ -56,6 +56,10 @@ export interface RoomStats {
 export interface RoomState {
   /** "WebGPU", "WebGL 2" or "Simulated GPU". */
   renderer: string;
+  /** Graphics chip the browser reports, or null when hidden or simulated. */
+  gpuName: string | null;
+  /** The browser draws on the CPU (SwiftShader, llvmpipe and the like). */
+  software: boolean;
   /** How GPU time is measured, or '' for the simulated GPU. */
   timing: string;
   /** Why the renderer is not the first choice, if it isn't. */
@@ -89,6 +93,8 @@ export interface RoomActions {
 export class Room {
   state: RoomState = {
     renderer: "Simulated GPU",
+    gpuName: null,
+    software: false,
     timing: "",
     fallback: "",
     noScheduler: false,

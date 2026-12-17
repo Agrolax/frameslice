@@ -47,6 +47,8 @@ export interface BenchRowData {
   switches?: number;
   /** Governor runs: mean share of pixels drawn. */
   scale?: number;
+  /** Pixels drawn per frame (canvas drawing buffer); runs from Dec 17 night on. */
+  pixels?: number;
   /** Governor runs: the policies that ran, in order. */
   policies?: string[];
 }
@@ -77,6 +79,10 @@ export interface BenchDevice {
   screen: string;
   cores: number | null;
   touch: boolean;
+  /** Graphics chip the browser reports, or null when it hides it (runs from Dec 17 night on). */
+  gpu?: string | null;
+  /** True when the browser draws on the CPU (SwiftShader, llvmpipe and the like). */
+  software?: boolean;
 }
 
 export interface BenchResult {
@@ -169,7 +175,25 @@ const NOISE_FPS = 3;
  * Plain sentences on what a run shows, one per quality: where the baseline
  * runs out of time, and whether the scheduler helps there.
  */
+/** Lines that come before the usual findings when the device itself is the problem. */
+function deviceFindings(r: BenchResult): string[] {
+  if (r.device.software)
+    return [
+      `The browser drew this on the CPU (${r.device.gpu ?? 'a software renderer'}), not on the graphics card, so these numbers measure software rendering, not the scheduler. Check chrome://gpu, then run it again.`,
+    ];
+  const base = r.rows.find(x => x.mode === 'baseline' && x.pressure === 1 && x.gpuMs != null) ?? r.rows.find(x => x.gpuMs != null);
+  if (base?.gpuMs != null && base.gpuMs > 100)
+    return [
+      `The GPU took ${base.gpuMs.toFixed(0)} ms for one frame at pressure ×1, against 16.7 ms that a frame has. That is far more than this scene costs on a working graphics card, so the browser is probably not using the card properly. The scheduler can leave work out, but it cannot make that fit.`,
+    ];
+  return [];
+}
+
 export function findings(r: BenchResult): string[] {
+  return [...deviceFindings(r), ...sceneFindings(r)];
+}
+
+function sceneFindings(r: BenchResult): string[] {
   if (r.kind === 'governor') return governorFindings(r);
   const byQuality = new Map<string, Pair[]>();
   for (const p of pairs(r)) byQuality.set(p.quality, [...(byQuality.get(p.quality) ?? []), p]);
@@ -202,7 +226,7 @@ const pct = (x: number | null | undefined) => (x == null ? '' : (x * 100).toFixe
 
 export function toCsv(results: readonly BenchResult[]): string {
   const head =
-    'finished,backend,timed,quality,thread,browser,screen,cores,run,pressure,budget_ms,display_fps,new_frames_per_s,slowest_frames_ms,slowest_1pct_ms,missed_per_min,minimap_wait_ms,scene_thread_ms,gpu_ms,headroom_ms,frames_held_back,optional_work_left_out,old_work_left_out,setup,policies,switches,pixel_share';
+    'finished,backend,timed,quality,thread,browser,screen,cores,run,pressure,budget_ms,display_fps,new_frames_per_s,slowest_frames_ms,slowest_1pct_ms,missed_per_min,minimap_wait_ms,scene_thread_ms,gpu_ms,headroom_ms,frames_held_back,optional_work_left_out,old_work_left_out,setup,policies,switches,pixel_share,gpu,software,pixels';
   const lines = results.flatMap(r =>
     r.rows.map(x =>
       [
@@ -233,6 +257,9 @@ export function toCsv(results: readonly BenchResult[]): string {
         x.policies?.join(' then ') ?? '',
         x.switches ?? '',
         x.scale === undefined ? '' : x.scale.toFixed(2),
+        r.device.gpu ?? '',
+        r.device.software === undefined ? '' : r.device.software ? 'yes' : 'no',
+        x.pixels ?? '',
       ]
         .map(v => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v)))
         .join(','),
@@ -258,7 +285,7 @@ export function helperQuestion(r: BenchResult): string {
   );
   return [
     'Here are my benchmark results from this page. Explain in plain words what they show about the scheduler on my device, point out anything odd, and suggest one or two things to try next.',
-    `Device: ${d.browser}, ${d.backend} (${d.timed}), scene on the ${d.thread}, screen ${d.screen}${d.cores ? `, ${d.cores} CPU threads` : ''}${d.touch ? ', touch screen' : ''}.`,
+    `Device: ${d.browser}, ${d.backend} (${d.timed}), scene on the ${d.thread}, screen ${d.screen}${d.cores ? `, ${d.cores} CPU threads` : ''}${d.touch ? ', touch screen' : ''}${d.gpu ? `, graphics: ${d.gpu}` : ''}${d.software ? ' (software renderer: the browser draws on the CPU, not the graphics card)' : ''}${r.rows[0]?.pixels ? `, ${(r.rows[0].pixels / 1e6).toFixed(2)} million pixels a frame` : ''}.`,
     r.kind === 'governor'
       ? 'This run kept an artificial load on (real CPU busy work and extra GPU passes) and compared the policy picked by hand, the automatic governor, and the governor with dynamic resolution. Each setup settles for 2 s, then measures for 5 s.'
       : `Each step settles, then measures for a few seconds; the scheduler's budget is ${r.rows.find(x => x.mode === 'scheduled')?.budgetMs ?? 16} ms. Pressure makes every GPU layer draw that many times over.`,

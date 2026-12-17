@@ -132,14 +132,38 @@ function glFence(gl: GLLike): Promise<void> {
 }
 
 /** True when the browser exposes WebGPU and hands out an adapter. */
-export async function isWebGPUAvailable(): Promise<boolean> {
-  const gpu = (globalThis.navigator as (Navigator & { gpu?: { requestAdapter(): Promise<unknown> } }) | undefined)?.gpu;
-  if (!gpu) return false;
+interface AdapterLike {
+  isFallbackAdapter?: boolean;
+  info?: { description?: string; vendor?: string; architecture?: string; isFallbackAdapter?: boolean };
+}
+
+/** CPU renderers that pass for a GPU: SwiftShader, llvmpipe, lavapipe, WARP. */
+const SOFTWARE_ADAPTER = /swiftshader|llvmpipe|lavapipe|softpipe|warp|basic render/i;
+
+/**
+ * What WebGPU the browser offers: 'hardware', 'software' (a fallback adapter
+ * that draws on the CPU, such as SwiftShader when the graphics driver is
+ * blocked), or 'none'.
+ */
+export async function webGPUAdapterKind(): Promise<'hardware' | 'software' | 'none'> {
+  const gpu = (
+    globalThis.navigator as (Navigator & { gpu?: { requestAdapter(o?: object): Promise<AdapterLike | null> } }) | undefined
+  )?.gpu;
+  if (!gpu) return 'none';
   try {
-    return (await gpu.requestAdapter()) != null;
+    const a = await gpu.requestAdapter({ powerPreference: 'high-performance' });
+    if (!a) return 'none';
+    const info = a.info;
+    const name = [info?.description, info?.vendor, info?.architecture].filter(Boolean).join(' ');
+    return a.isFallbackAdapter || info?.isFallbackAdapter || SOFTWARE_ADAPTER.test(name) ? 'software' : 'hardware';
   } catch {
-    return false;
+    return 'none';
   }
+}
+
+/** True when the browser hands out a hardware WebGPU adapter. A software one does not count. */
+export async function isWebGPUAvailable(): Promise<boolean> {
+  return (await webGPUAdapterKind()) === 'hardware';
 }
 
 /**

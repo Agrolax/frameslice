@@ -93,7 +93,13 @@ export class Meter {
 
   private allGaps(): number[] {
     const open = this.openGap;
-    return open > 0 ? [...this.gaps, open] : this.gaps;
+    const gaps = [...this.gaps];
+    // One new picture in the whole window: there is no gap between two
+    // pictures yet, but the time before it was a wait all the same. Without
+    // this a window with one picture read as 0 ms slowest frames.
+    if (gaps.length === 0 && this.lastDrawn > this.first && this.first >= 0) gaps.push(this.lastDrawn - this.first);
+    if (open > 0) gaps.push(open);
+    return gaps;
   }
 
   /** Share of display frames that showed a new picture (1 when every frame drew). */
@@ -230,6 +236,11 @@ export interface StartOptions {
   quality: QualityName;
   /** Skip WebGPU and use WebGL 2 (?webgl, or after WebGPU failed). */
   forceWebGL: boolean;
+  /**
+   * Keep WebGPU even when the adapter is a software one or the first frames
+   * are very slow (?renderer=webgpu, for testing).
+   */
+  keepWebGPU?: boolean;
   mode: LoopMode;
   /** Screen pixel ratio and CSS size of the canvas, for a worker that cannot read them. */
   devicePixelRatio?: number;
@@ -254,10 +265,12 @@ const MAX_LOOP_FAILURES = 30;
  * both APIs: WebGPU when the browser hands out an adapter, WebGL 2 otherwise.
  */
 export async function startScene(canvas: HTMLCanvasElement | OffscreenCanvas, opts: StartOptions): Promise<SceneRun> {
-  const { isWebGPUAvailable } = await import('@frameslice/adapter-three');
-  const webgpu =
-    !opts.forceWebGL &&
-    (await withTimeout(isWebGPUAvailable(), ADAPTER_TIMEOUT_MS, 'Asking for a GPU adapter').catch(() => false));
+  const { webGPUAdapterKind } = await import('@frameslice/adapter-three');
+  const kind = opts.forceWebGL
+    ? 'none'
+    : await withTimeout(webGPUAdapterKind(), ADAPTER_TIMEOUT_MS, 'Asking for a GPU adapter').catch(() => 'none' as const);
+  // A software adapter draws on the CPU: WebGL 2 is faster, unless the tester asked for WebGPU.
+  const webgpu = kind === 'hardware' || (kind === 'software' && !!opts.keepWebGPU);
   if (!webgpu) {
     const probe =
       typeof OffscreenCanvas === 'function'
@@ -439,6 +452,9 @@ export async function startScene(canvas: HTMLCanvasElement | OffscreenCanvas, op
       }
     },
   };
+  /** Baseline frames sent to the GPU and not finished yet. */
+  let baselineInFlight = 0;
+  const probe = webgpu && !opts.keepWebGPU ? new SlowProbe() : null;
   // One bad frame must never end the loop: the next frame is always booked.
   const loop = (now: number) => {
     if (stopped) return;
@@ -463,17 +479,72 @@ export async function startScene(canvas: HTMLCanvasElement | OffscreenCanvas, op
         const rec = s.tick();
         frame = rec.frame;
         drew = rec.batch.includes(drawId);
-      } else d.renderAll();
+      } else if (baselineInFlight < 2) {
+        // The baseline does every job every frame, but it may not queue
+        // frames faster than the GPU finishes them: two in flight at most,
+        // like the scheduler. Without this a slow GPU let the loop run at the
+        // display rate and the baseline read as 75 fps while each frame took
+        // a second to reach the screen.
+        d.renderAll();
+        baselineInFlight++;
+        d.adapter
+          .gpuIdle()
+          .catch(() => {})
+          .finally(() => baselineInFlight--);
+      } else drew = false;
       loopFailures = 0;
     } catch (err) {
       warn(`Frame failed: ${message(err)}`);
       if (++loopFailures >= MAX_LOOP_FAILURES) fault ??= `Every frame fails: ${message(err)}`;
     }
     meter.frame(now, performance.now() - t0, drew);
+    if (probe && !paused && probe.frame(now, drew)) fault ??= probe.verdict();
     opts.onFrame?.();
   };
   raf(loop);
   return run;
+}
+
+/** Start of the fault text when WebGPU runs but far too slowly; main.ts keys on it. */
+export const TOO_SLOW = 'WebGPU too slow in this browser';
+
+/**
+ * Times the first new pictures on WebGPU. Some browsers hand out a WebGPU
+ * adapter that runs, but every picture takes a second to reach the screen
+ * (Chromium on Linux with a GL compositor copies each WebGPU frame across and
+ * waits for it). WebGL 2 runs the same scene at 60 fps there, so a median gap
+ * over SLOW_MS between new pictures moves the page to WebGL 2.
+ */
+export class SlowProbe {
+  static readonly WARMUP_MS = 1500;
+  static readonly GAPS = 8;
+  static readonly SLOW_MS = 100;
+  private start = -1;
+  private last = -1;
+  private gaps: number[] = [];
+  private done = false;
+
+  /** One display frame. Returns true once, when the frames were too slow. */
+  frame(now: number, drew: boolean): boolean {
+    if (this.done) return false;
+    if (this.start < 0) this.start = now;
+    // The first frames compile shaders and upload the world: skip them.
+    if (now - this.start < SlowProbe.WARMUP_MS || !drew) return false;
+    if (this.last >= 0) this.gaps.push(now - this.last);
+    this.last = now;
+    if (this.gaps.length < SlowProbe.GAPS) return false;
+    this.done = true;
+    return this.median() > SlowProbe.SLOW_MS;
+  }
+
+  median(): number {
+    const g = [...this.gaps].sort((a, b) => a - b);
+    return g.length ? ((g[(g.length - 1) >> 1] ?? 0) + (g[g.length >> 1] ?? 0)) / 2 : 0;
+  }
+
+  verdict(): string {
+    return `${TOO_SLOW}: new pictures took ${Math.round(this.median())} ms each`;
+  }
 }
 
 /**
@@ -563,6 +634,8 @@ export interface BenchRow {
    * jobs are not counted: they often have no work, and that is not a skip.
    */
   leftOut: number | null;
+  /** Pixels drawn per frame (canvas drawing buffer). */
+  pixels?: number;
 }
 
 export type BenchKind = 'quick' | 'full' | 'governor';
@@ -666,6 +739,7 @@ export async function runBench(
             gpuMs: gpu.length ? gpu.reduce((a, b) => a + b, 0) / gpu.length : null,
             heldBack,
             leftOut,
+            pixels: run.demo.drawPixels,
           };
           rows.push(row);
           done++;

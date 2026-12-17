@@ -371,6 +371,7 @@ export async function runLabBench(
         gpuMs: gpu.length ? gpu.reduce((a, b) => a + b, 0) / gpu.length : null,
         heldBack: 1 - run.meter.drawnShare,
         leftOut: null,
+        pixels: run.demo.drawPixels,
         setup: x.setup,
         switches: rep.switches.length,
         scale: scales.length

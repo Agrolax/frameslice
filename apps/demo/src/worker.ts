@@ -148,6 +148,7 @@ async function start(m: Extract<ToWorker, { type: "init" }>): Promise<void> {
     run = await startScene(m.canvas, {
       quality: m.quality,
       forceWebGL: m.forceWebGL,
+      keepWebGPU: m.keepWebGPU,
       mode: m.mode,
       devicePixelRatio: m.devicePixelRatio,
       cssSize: { width: m.width, height: m.height },
@@ -184,6 +185,7 @@ async function start(m: Extract<ToWorker, { type: "init" }>): Promise<void> {
     type: "ready",
     backend: r.demo.adapter.backendName,
     hasTimestamps: r.demo.adapter.hasTimestamps,
+    gpu: r.demo.gpu,
   });
   snapshot(r);
   const timer = setInterval(() => {

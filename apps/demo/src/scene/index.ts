@@ -108,6 +108,8 @@ export {
   type QualityName,
 } from "./quality";
 export { isWebGPUAvailable } from "@frameslice/adapter-three";
+import { gpuInfo, type GpuInfo } from "./gpuinfo";
+export type { GpuInfo } from "./gpuinfo";
 export type { DriveInput } from "./vehicle";
 export { TIMES, DAY_LENGTH, type TimeName } from "./daycycle";
 
@@ -206,6 +208,10 @@ export interface WorldInfo {
 
 export interface Demo {
   renderer: WebGPURenderer;
+  /** The graphics chip the browser drew with, and whether it is a software renderer. */
+  readonly gpu: GpuInfo;
+  /** Pixels in the canvas's drawing buffer right now. */
+  readonly drawPixels: number;
   adapter: ThreeAdapter;
   /** Register these, in this order, with the Scheduler. */
   jobs: JobSpec<ThreeLayer>[];
@@ -347,6 +353,7 @@ export async function createDemo(
     powerPreference: "high-performance",
   });
   await renderer.init();
+  const gpu = gpuInfo(renderer.backend);
   let quality = opts.quality ?? QUALITY.medium;
   const dpr = opts.devicePixelRatio ?? (globalThis.devicePixelRatio || 1);
   renderer.setPixelRatio(Math.min(dpr, quality.pixelRatio));
@@ -1093,6 +1100,10 @@ export async function createDemo(
     adapter,
     jobs,
     camera,
+    gpu,
+    get drawPixels() {
+      return canvas.width * canvas.height;
+    },
     targets: { scene: sceneRT, sky: sky.target, minimap: mapRT },
     resize(width, height) {
       applySize(width, height);

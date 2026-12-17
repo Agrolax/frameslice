@@ -1,4 +1,5 @@
 /** Messages between the page (main.ts) and the scene worker (worker.ts). */
+import type { GpuInfo } from "./scene/gpuinfo";
 import type { WorldLive } from "./room";
 import type {
   FrameRecord,
@@ -23,6 +24,7 @@ export type ToWorker =
       quality: QualityName;
       autoQuality: boolean;
       forceWebGL: boolean;
+      keepWebGPU: boolean;
       mode: LoopMode;
       /** Time of day to start at (?time=). */
       time?: string | number;
@@ -80,7 +82,7 @@ export interface Snapshot {
 }
 
 export type FromWorker =
-  | { type: "ready"; backend: string; hasTimestamps: boolean }
+  | { type: "ready"; backend: string; hasTimestamps: boolean; gpu: GpuInfo }
   | Snapshot
   | { type: "benchStep"; done: number; total: number; label: string }
   | { type: "bench"; rows: BenchRow[]; backend: string; quality: QualityName }
