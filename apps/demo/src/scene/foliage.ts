@@ -254,6 +254,8 @@ export interface DefaultMaterialParams {
   side?: typeof FrontSide | typeof DoubleSide;
   /** Ours: 0..1, how much of the base colour shines through unlit (lamps, embers, signs at night). */
   glowNode?: Node<'float'>;
+  /** How much brighter than its base colour a glowing face is (default 1.8). */
+  glowGain?: number;
 }
 
 /**
@@ -300,7 +302,7 @@ export function defaultMaterial(ctx: ShadingContext, p: DefaultMaterialParams): 
     const drop = caught.oneMinus();
     out.assign(mix(out, base.mul(shadowColor), max(core, drop, p.shadowNode ?? float(0)).clamp(0, 1)));
     // Glow (ours): lamps and embers keep their colour, brighter than lit, so the bloom picks them up.
-    if (p.glowNode) out.assign(mix(out, base.mul(1.8), p.glowNode.clamp(0, 1)));
+    if (p.glowNode) out.assign(mix(out, base.mul(p.glowGain ?? 1.8), p.glowNode.clamp(0, 1)));
     // Fog (ours).
     out.assign(mix(out, ctx.fogColor, ctx.fogFactor));
     alpha.lessThan(0.1).discard();

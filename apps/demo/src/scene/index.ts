@@ -386,12 +386,17 @@ export async function createDemo(canvas: HTMLCanvasElement | OffscreenCanvas, op
     placeCamera(dt);
     // Bruno's boost ribbons from the back corners, and his speed lines (VisualVehicle and View update).
     const ribbonAlpha = vehicle.boosting ? 1 : 0;
+    // Each ribbon leaves from a back corner of the body, at tail-light height. The point is
+    // taken through the model's own transform, so it stays on the corner when the jeep
+    // pitches, rolls into a bend or bounces (only the heading and pitch were followed before,
+    // and the ribbons slid off the corners in bends).
+    jeep.root.updateMatrixWorld();
     for (const [trail, side] of [
-      [boost.left, -0.62],
-      [boost.right, 0.62],
+      [boost.left, -0.58],
+      [boost.right, 0.58],
     ] as const) {
-      const [bx, bz] = vehicle.toWorld(side, -1.45);
-      trail.position.set(bx, vehicle.y - 0.35 - Math.sin(vehicle.pitch) * 1.45, bz);
+      trail.position.set(side, -0.22, -1.34);
+      jeep.root.localToWorld(trail.position);
       trail.alpha = ribbonAlpha;
       trail.update(held ? 1 / 60 : dt);
     }

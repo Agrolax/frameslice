@@ -24,14 +24,16 @@ import {
   DoubleSide,
   Euler,
   IcosahedronGeometry,
+  OctahedronGeometry,
   Matrix4,
   Quaternion,
   SphereGeometry,
+  TorusGeometry,
   Vector3,
   type Group,
   type Node,
 } from 'three/webgpu';
-import { Fn, attribute, cos, float, normalLocal, positionLocal, sin, vec3 } from 'three/tsl';
+import { Fn, abs, attribute, cos, float, fract, mix, normalLocal, positionLocal, pow, sin, step, vec3 } from 'three/tsl';
 import { defaultMaterial, InstancePool, type ShadingContext, type Wind } from './foliage';
 import { linear } from './palette';
 import { hash2, type World } from './terrain';
@@ -46,6 +48,8 @@ interface PartOpts {
   top?: RGB;
   glow?: number;
   spin?: number;
+  /** A number per part (e.g. which flower head), for a colour picked in the shader. 0 = keep its colour. */
+  tag?: number;
 }
 
 /**
@@ -57,6 +61,7 @@ export class Builder {
   private col: number[] = [];
   private glow: number[] = [];
   private spin: number[] = [];
+  private tag: number[] = [];
   private readonly a = new Vector3();
   private readonly b = new Vector3();
   private readonly c = new Vector3();
@@ -77,6 +82,7 @@ export class Builder {
         this.col.push(rgb[0], rgb[1], rgb[2]);
         this.glow.push(o.glow ?? 0);
         this.spin.push(o.spin ?? 0);
+        this.tag.push(o.tag ?? 0);
       }
     }
     if (geo !== g) geo.dispose();
@@ -94,6 +100,7 @@ export class Builder {
     g.setAttribute('color', new BufferAttribute(new Float32Array(this.col), 3));
     g.setAttribute('glow', new BufferAttribute(new Float32Array(this.glow), 1));
     g.setAttribute('spin', new BufferAttribute(new Float32Array(this.spin), 1));
+    g.setAttribute('tag', new BufferAttribute(new Float32Array(this.tag), 1));
     g.computeVertexNormals();
     g.computeBoundingSphere();
     return g;
@@ -143,6 +150,25 @@ const STEM = C(0x6c8f2e);
 const CAP_RED = C(0xd9483b);
 const CAP_TAN = C(0xd7a86e);
 const CREAM = C(0xf3e6cb);
+const PETAL = C(0xffffff);
+const EYE = C(0xffc93c);
+const STEM_DARK = C(0x4f7a2a);
+const BENCH = C(0xb5703f);
+const BENCH_TOP = C(0xc9864f);
+const BRICKS = [C(0xb5523b), C(0xc4634a), C(0xa3462f)];
+const CRATE = C(0xd8352a);
+const BAND = C(0xffc32e);
+const PIN = C(0xf7f3ea);
+const PIN_BAND = C(0xd8352a);
+const BALL = C(0x3b4cc0);
+const LANE = C(0xe8d5a8);
+const CONE = C(0xff7a1a);
+const WHITE = C(0xfbf7ef);
+const MOON = C(0xffe28a);
+const LANTERNS = [C(0xff6b6b), C(0xffb347), C(0xffe066), C(0x7bd389), C(0x6ec6ff), C(0xc792ea)];
+const AWNING = C(0xe2483d);
+const COOKIE = C(0xc98c4a);
+const CHIP = C(0x4a2c1d);
 
 // ------------------------------------------------------------------ shapes
 
@@ -324,11 +350,195 @@ export function flowerPatchGeometry(seed: number, colours: readonly RGB[]): Buff
     const d = Math.sqrt(r()) * 1.3;
     const x = Math.cos(a) * d;
     const z = Math.sin(a) * d;
-    const h = 0.22 + r() * 0.28;
+    const h = 0.3 + r() * 0.32;
     b.add(new BoxGeometry(0.025, h, 0.025), at(x, h / 2, z), STEM);
-    b.add(new IcosahedronGeometry(0.085, 0), at(x, h + 0.02, z, r(), r(), r(), 1, 0.55, 1), colours[i % colours.length]!, { top: colours[i % colours.length] });
+    b.add(new IcosahedronGeometry(0.1, 0), at(x, h + 0.02, z, r(), r(), r(), 1, 0.55, 1), colours[i % colours.length]!, { top: colours[i % colours.length] });
     if (r() < 0.5) b.add(new BoxGeometry(0.12, 0.015, 0.05), at(x, h * 0.45, z, 0, r() * 6, 0.3), STEM);
   }
+  return b.build();
+}
+
+/**
+ * A meadow patch of flowers in every colour: each head gets its own `tag`, and
+ * the shader picks a colour for it from the patch's place in the world, so no
+ * two patches match. Daisy heads (a ring of petals round a yellow eye) and
+ * little cups, on stems with a leaf or two.
+ */
+export function flowerMixGeometry(seed: number): BufferGeometry {
+  const b = new Builder();
+  const r = seeded(seed);
+  for (let i = 0; i < 15; i++) {
+    const a = r() * Math.PI * 2;
+    const d = Math.sqrt(r()) * 1.5;
+    const x = Math.cos(a) * d;
+    const z = Math.sin(a) * d;
+    const h = 0.34 + r() * 0.46;
+    const tag = i + 1;
+    const tilt = (r() - 0.5) * 0.5;
+    b.add(new BoxGeometry(0.022, h, 0.022), at(x, h / 2, z, tilt * 0.3, 0, tilt * 0.3), STEM);
+    if (r() < 0.55) {
+      // Daisy: a five-sided flat head round an eye.
+      b.add(new CylinderGeometry(0.13, 0.1, 0.025, 5), at(x, h + 0.01, z, (r() - 0.5) * 0.4, r() * 6, (r() - 0.5) * 0.4), PETAL, { tag });
+      b.add(new OctahedronGeometry(0.045, 0), at(x, h + 0.035, z, 0, 0, 0, 1, 0.6, 1), EYE);
+    } else {
+      // A cup, open to the sky.
+      b.add(new ConeGeometry(0.1, 0.17, 6, 1, true), at(x, h + 0.08, z, Math.PI), PETAL, { tag });
+      b.add(new OctahedronGeometry(0.03, 0), at(x, h + 0.03, z), EYE);
+    }
+    if (r() < 0.6) b.add(new BoxGeometry(0.11, 0.012, 0.045), at(x + 0.04, h * 0.4, z, 0, r() * 6, 0.35), STEM);
+  }
+  return b.build();
+}
+
+/**
+ * Glowing flowers: tall, thin stems bowing under round bulbs that glow (a
+ * little by day, brightly at night), in colours picked per bulb like the
+ * meadow flowers. In the spirit of the luminous plants of Over the Hills.
+ */
+export function glowFlowerGeometry(seed: number): BufferGeometry {
+  const b = new Builder();
+  const r = seeded(seed);
+  for (let i = 0; i < 9; i++) {
+    const a = r() * Math.PI * 2;
+    const d = Math.sqrt(r()) * 1.1;
+    const x = Math.cos(a) * d;
+    const z = Math.sin(a) * d;
+    const h = 0.65 + r() * 0.6;
+    const lean = 0.12 + r() * 0.15;
+    const tag = i + 1;
+    // A stem in two pieces, the top one bent over.
+    b.add(new BoxGeometry(0.03, h * 0.6, 0.03), at(x, h * 0.3, z), STEM_DARK);
+    const tx = x + Math.cos(a) * lean;
+    const tz = z + Math.sin(a) * lean;
+    b.add(new BoxGeometry(0.026, h * 0.45, 0.026), at((x + tx) / 2, h * 0.8, (z + tz) / 2, Math.sin(a) * 0.5, 0, -Math.cos(a) * 0.5), STEM_DARK);
+    b.add(new IcosahedronGeometry(0.13 + r() * 0.06, 0), at(tx, h + 0.02, tz, r(), r(), r(), 1, 1.15, 1), PETAL, { tag, glow: 1 });
+    b.add(new BoxGeometry(0.18, 0.014, 0.07), at(x, h * 0.25, z, 0, r() * 6, 0.4), STEM_DARK);
+  }
+  return b.build();
+}
+
+/** A park bench (his Benches): slatted seat and back on dark iron legs. */
+export function benchGeometry(): BufferGeometry {
+  const b = new Builder();
+  for (const x of [-0.85, 0.85]) {
+    b.add(new BoxGeometry(0.08, 0.48, 0.5), at(x, 0.24, 0), IRON);
+    b.add(new BoxGeometry(0.08, 0.6, 0.08), at(x, 0.72, -0.24, -0.2), IRON);
+  }
+  for (let i = 0; i < 3; i++) b.add(new BoxGeometry(2.0, 0.05, 0.13), at(0, 0.5, -0.17 + i * 0.16), BENCH, { top: BENCH_TOP });
+  for (let i = 0; i < 2; i++) b.add(new BoxGeometry(2.0, 0.13, 0.05), at(0, 0.72 + i * 0.2, -0.27 - i * 0.04, -0.2), BENCH);
+  return b.build();
+}
+
+/** A pile of bricks (his Bricks): a half-built wall and a few spilled on the grass. */
+export function bricksGeometry(): BufferGeometry {
+  const b = new Builder();
+  const r = seeded(41);
+  const bw = 0.44;
+  for (let row = 0; row < 5; row++) {
+    const n = 6 - Math.floor(row * 1.1);
+    for (let i = 0; i < n; i++) {
+      const x = (i - n / 2 + 0.5) * (bw + 0.02) + (row % 2 ? bw / 2 : 0) - 0.4;
+      b.add(new BoxGeometry(bw, 0.2, 0.22), at(x, 0.1 + row * 0.21, 0, 0, (r() - 0.5) * 0.05), BRICKS[Math.floor(r() * BRICKS.length)]!);
+    }
+  }
+  for (let i = 0; i < 6; i++) {
+    b.add(new BoxGeometry(bw, 0.2, 0.22), at(0.6 + r() * 1.6, 0.1, 0.5 + r() * 1.2, (r() - 0.5) * 0.3, r() * 6, r() < 0.3 ? Math.PI / 2 : 0), BRICKS[i % BRICKS.length]!);
+  }
+  return b.build();
+}
+
+/** His explosive crates: a red stack with yellow bands, one fallen off. */
+export function cratesGeometry(): BufferGeometry {
+  const b = new Builder();
+  const crate = (x: number, y: number, z: number, ry: number, rz = 0) => {
+    b.add(new BoxGeometry(0.8, 0.8, 0.8), at(x, y, z, 0, ry, rz), CRATE, { top: CRATE });
+    b.add(new BoxGeometry(0.84, 0.14, 0.84), at(x, y + 0.2, z, 0, ry, rz), BAND);
+    b.add(new BoxGeometry(0.84, 0.14, 0.84), at(x, y - 0.2, z, 0, ry, rz), BAND);
+  };
+  crate(0, 0.4, 0, 0.1);
+  crate(0.86, 0.4, 0.1, -0.15);
+  crate(0.4, 1.2, 0.05, 0.4);
+  crate(-1.1, 0.35, 0.9, 0.9, 0.4);
+  return b.build();
+}
+
+/** A bowling set (his Bowling area): ten pins in their triangle and a ball rolling up. */
+export function bowlingGeometry(): BufferGeometry {
+  const b = new Builder();
+  const pin = (x: number, z: number) => {
+    b.add(new CylinderGeometry(0.07, 0.11, 0.42, 8), at(x, 0.21, z), PIN);
+    b.add(new SphereGeometry(0.1, 8, 6), at(x, 0.5, z), PIN);
+    b.add(new CylinderGeometry(0.075, 0.075, 0.06, 8), at(x, 0.36, z), PIN_BAND);
+  };
+  for (let row = 0; row < 4; row++) for (let i = 0; i <= row; i++) pin((i - row / 2) * 0.32, row * 0.3);
+  b.add(new SphereGeometry(0.28, 12, 8), at(0.2, 0.28, -2.4), BALL);
+  // A pale lane under them.
+  b.add(new BoxGeometry(1.6, 0.04, 4.4), at(0, 0.0, -0.9), LANE);
+  return b.build();
+}
+
+/** Traffic cones (his Circuit area) around a slalom. */
+export function conesGeometry(): BufferGeometry {
+  const b = new Builder();
+  for (let i = 0; i < 6; i++) {
+    const x = (i % 2 ? 1 : -1) * 0.9;
+    const z = i * 1.5 - 3.7;
+    const fallen = i === 3;
+    b.add(new BoxGeometry(0.46, 0.05, 0.46), at(x, 0.025, z), CONE);
+    b.add(new ConeGeometry(0.17, 0.6, 8), at(x, fallen ? 0.17 : 0.33, z, fallen ? Math.PI / 2 : 0, 0, fallen ? 0.3 : 0), CONE);
+    b.add(new CylinderGeometry(0.105, 0.125, 0.09, 8), at(x, fallen ? 0.17 : 0.32, z, fallen ? Math.PI / 2 : 0, 0, fallen ? 0.3 : 0), WHITE);
+  }
+  return b.build();
+}
+
+/** His Toilet area's joke: a lone wooden outhouse with a moon cut in the door. */
+export function outhouseGeometry(): BufferGeometry {
+  const b = new Builder();
+  b.add(new BoxGeometry(1.2, 2.1, 1.2), at(0, 1.05, 0), WOOD, { top: WOOD_CUT });
+  b.add(new BoxGeometry(1.5, 0.1, 1.5), at(0, 2.22, 0, 0.12), ROOF);
+  b.add(new BoxGeometry(0.8, 1.7, 0.05), at(0, 0.9, 0.62), WOOD_DARK);
+  b.add(new TorusGeometry(0.11, 0.035, 4, 10, Math.PI * 1.3), at(0, 1.5, 0.65, 0, 0, 0.6), MOON, { glow: 1 });
+  b.add(new BoxGeometry(0.06, 0.06, 0.08), at(0.3, 0.95, 0.66), IRON);
+  return b.build();
+}
+
+/** His Lanterns: a string of paper lanterns between two posts, glowing at night. */
+export function lanternsGeometry(): BufferGeometry {
+  const b = new Builder();
+  const span = 6;
+  for (const x of [-span / 2, span / 2]) b.add(new CylinderGeometry(0.07, 0.09, 3.4, 6), at(x, 1.6, 0), WOOD_DARK);
+  const n = 7;
+  for (let i = 0; i < n; i++) {
+    const t = (i + 1) / (n + 1);
+    const x = -span / 2 + t * span;
+    const y = 3.1 - Math.sin(t * Math.PI) * 0.55;
+    const next = -span / 2 + ((i + 2) / (n + 1)) * span;
+    if (i < n - 1) b.add(new BoxGeometry(span / (n + 1), 0.02, 0.02), at((x + next) / 2, y + 0.18, 0), IRON);
+    b.add(new BoxGeometry(0.02, 0.18, 0.02), at(x, y + 0.08, 0), IRON);
+    b.add(new SphereGeometry(0.16, 8, 6), at(x, y - 0.1, 0, 0, 0, 0, 1, 1.3, 1), LANTERNS[i % LANTERNS.length]!, { glow: 1 });
+  }
+  b.add(new BoxGeometry(span * 0.14, 0.02, 0.02), at(-span / 2 + span * 0.07, 2.98, 0), IRON);
+  b.add(new BoxGeometry(span * 0.14, 0.02, 0.02), at(span / 2 - span * 0.07, 2.98, 0), IRON);
+  return b.build();
+}
+
+/** His Cookie area: a little stand with a striped awning and a giant cookie on top. */
+export function standGeometry(): BufferGeometry {
+  const b = new Builder();
+  b.add(new BoxGeometry(2.2, 1.0, 1.0), at(0, 0.5, 0), WOOD, { top: WOOD_CUT });
+  b.add(new BoxGeometry(2.3, 0.08, 1.1), at(0, 1.02, 0), WOOD_DARK);
+  for (const x of [-1.05, 1.05]) b.add(new BoxGeometry(0.1, 2.4, 0.1), at(x, 1.2, -0.45), WOOD_DARK);
+  for (let i = 0; i < 6; i++) b.add(new BoxGeometry(2.4 / 6, 0.06, 1.4), at(-1.2 + (i + 0.5) * (2.4 / 6), 2.35, 0.15, 0.28), i % 2 ? WHITE : AWNING);
+  // The sign: a giant cookie with chips.
+  b.add(new CylinderGeometry(0.55, 0.55, 0.12, 12), at(0, 3.0, -0.45, Math.PI / 2), COOKIE, { top: COOKIE });
+  const r = seeded(5);
+  for (let i = 0; i < 7; i++) {
+    const a = r() * Math.PI * 2;
+    const d = r() * 0.4;
+    b.add(new BoxGeometry(0.08, 0.08, 0.05), at(Math.cos(a) * d, 3.0 + Math.sin(a) * d, -0.38, 0, 0, a), CHIP);
+  }
+  // A plate of cookies on the counter.
+  for (let i = 0; i < 4; i++) b.add(new CylinderGeometry(0.11, 0.11, 0.04, 8), at(-0.5 + i * 0.3, 1.1 + (i === 1 ? 0.04 : 0), 0.1), COOKIE);
   return b.build();
 }
 
@@ -355,7 +565,20 @@ export const KIT_KINDS = [
   'flowersPink',
   'flowersGold',
   'flowersLilac',
+  'flowersMix',
+  'flowersMixTall',
+  'flowersGlow',
+  'bench',
+  'bricks',
+  'crates',
+  'bowling',
+  'cones',
+  'outhouse',
+  'lanterns',
+  'stand',
 ] as const;
+/** The fun spots near the road, in the spirit of the objects in Bruno's folio. */
+export const FUN_KINDS = ['bench', 'bricks', 'crates', 'bowling', 'cones', 'outhouse', 'lanterns', 'stand'] as const satisfies readonly KitKind[];
 export type KitKind = (typeof KIT_KINDS)[number];
 
 interface KindSpec {
@@ -368,6 +591,12 @@ interface KindSpec {
   spins?: boolean;
   /** Whether its `glow` only shows at night (lamps, embers) or always. */
   glowAtNight?: boolean;
+  /** Its glowing parts shine a little by day too, brighter at night (the glowing flowers). */
+  glowAlways?: boolean;
+  /** How much brighter than lit a glowing face gets (default 1.8). */
+  glowGain?: number;
+  /** Tagged parts (flower heads) get a colour picked from their place in the world. */
+  randomColour?: boolean;
   shadows?: boolean;
 }
 
@@ -386,6 +615,17 @@ const KINDS: Record<KitKind, KindSpec> = {
   flowersPink: { geometry: () => flowerPatchGeometry(5, FLOWER_PALETTES.pink), perChunk: 6, sway: 1 },
   flowersGold: { geometry: () => flowerPatchGeometry(9, FLOWER_PALETTES.gold), perChunk: 6, sway: 1 },
   flowersLilac: { geometry: () => flowerPatchGeometry(13, FLOWER_PALETTES.lilac), perChunk: 6, sway: 1 },
+  flowersMix: { geometry: () => flowerMixGeometry(17), perChunk: 9, sway: 1, randomColour: true },
+  flowersMixTall: { geometry: () => flowerMixGeometry(23), perChunk: 9, sway: 1.2, randomColour: true },
+  flowersGlow: { geometry: () => glowFlowerGeometry(31), perChunk: 8, sway: 1.3, randomColour: true, glowAlways: true, glowGain: 4 },
+  bench: { geometry: benchGeometry, perChunk: 0.4, shadows: true },
+  bricks: { geometry: bricksGeometry, perChunk: 0.4, shadows: true },
+  crates: { geometry: cratesGeometry, perChunk: 0.4, shadows: true },
+  bowling: { geometry: bowlingGeometry, perChunk: 0.4, shadows: true },
+  cones: { geometry: conesGeometry, perChunk: 0.4, shadows: true },
+  outhouse: { geometry: outhouseGeometry, perChunk: 0.4, glowAtNight: true, shadows: true },
+  lanterns: { geometry: lanternsGeometry, perChunk: 0.4, glowAtNight: true, glowGain: 2.6, shadows: true },
+  stand: { geometry: standGeometry, perChunk: 0.4, shadows: true },
 };
 
 export interface KitOptions {
@@ -425,11 +665,29 @@ export class Kit {
     const inst = pool.instNode();
     const extra = pool.extraNode();
     const glow = attribute<'float'>('glow', 'float');
+    let colour: Node<'vec3'> = attribute<'vec3'>('color', 'vec3');
+    if (spec.randomColour) {
+      // A colour per head from where the patch stands and which head it is: a random hue,
+      // mostly strong, sometimes pastel, turned from sRGB to the linear colour the material wants.
+      const tag = attribute<'float'>('tag', 'float');
+      const seed = inst.x.mul(12.9898).add(inst.z.mul(78.233)).add(tag.mul(37.719));
+      const hue = fract(sin(seed).mul(43758.5453));
+      const sat = fract(hue.mul(7.13)).mul(0.45).add(0.5);
+      const rgb = abs(fract(vec3(hue).add(vec3(1, 2 / 3, 1 / 3))).mul(6).sub(3)).sub(1).clamp(0, 1);
+      const picked = pow(mix(vec3(1, 1, 1), rgb, sat), vec3(2.2, 2.2, 2.2));
+      colour = mix(colour, picked, step(0.5, tag)) as unknown as Node<'vec3'>;
+    }
+    const glowNode = spec.glowAtNight
+      ? glow.mul(o.night.mul(0.9).add(0.12))
+      : spec.glowAlways
+        ? glow.mul(o.night.mul(0.75).add(0.3))
+        : null;
     const m = defaultMaterial(o.ctx, {
-      colorNode: attribute<'vec3'>('color', 'vec3'),
+      colorNode: colour,
       groundY: extra.y,
       ...(spec.sway ? { side: DoubleSide } : {}),
-      ...(spec.glowAtNight ? { glowNode: glow.mul(o.night.mul(0.9).add(0.12)) as unknown as Node<'float'> } : {}),
+      ...(glowNode ? { glowNode: glowNode as unknown as Node<'float'> } : {}),
+      ...(spec.glowGain ? { glowGain: spec.glowGain } : {}),
     });
     m.positionNode = Fn(() => {
       const p = vec3(positionLocal).toVar();
@@ -581,7 +839,8 @@ export function planKit(world: World, cx: number, cz: number, size: number, dens
   // Small things on an 8 m grid.
   const cell = 8;
   const cells = size / cell;
-  const flowers: KitKind[] = ['flowersPink', 'flowersGold', 'flowersLilac'];
+  // Flowers of every kind: the meadow mixes, the three two-colour patches and the glowing ones.
+  const flowers: KitKind[] = ['flowersMix', 'flowersMixTall', 'flowersMix', 'flowersPink', 'flowersGold', 'flowersLilac', 'flowersGlow', 'flowersGlow'];
   for (let j = 0; j < cells; j++) {
     for (let i = 0; i < cells; i++) {
       const gx = cx * cells + i;
@@ -593,8 +852,8 @@ export function planKit(world: World, cx: number, cz: number, size: number, dens
       const fo = world.forest(x, z);
       const ny = world.normalY(x, z, 1.5);
       const ground = world.ground(x, z, ny);
-      if (ground === 'grass' && fo < 0.5 && r(3) < 0.07 * density) {
-        out.push({ kind: flowers[Math.floor(r(4) * 3)]!, x, z, sink: 0, scale: 0.8 + 0.5 * r(5), yaw: r(6) * Math.PI * 2 });
+      if (ground === 'grass' && fo < 0.5 && r(3) < 0.15 * density) {
+        out.push({ kind: flowers[Math.floor(r(4) * flowers.length)]!, x, z, sink: 0, scale: 0.95 + 0.55 * r(5), yaw: r(6) * Math.PI * 2 });
       } else if (fo > 0.5 && ny > 0.85 && r(7) < 0.05 * density) {
         out.push({ kind: 'mushrooms', x, z, sink: 0.02, scale: 0.9 + 0.6 * r(8), yaw: r(9) * Math.PI * 2 });
       } else if (fo > 0.42 && fo < 0.72 && ny > 0.85 && r(10) < 0.035 * density) {
@@ -602,6 +861,39 @@ export function planKit(world: World, cx: number, cz: number, size: number, dens
       } else if ((ground === 'grass' || ground === 'dry') && fo < 0.3 && ny > 0.95 && roadOff(x, z) > 9 && r(14) < 0.012 * density) {
         out.push({ kind: 'hay', x, z, sink: 0.05, scale: 0.9 + 0.2 * r(15), yaw: r(16) * Math.PI * 2 });
       }
+    }
+  }
+  // More flowers along the verges, where they are seen from the road: a 4 m grid in a band
+  // 6 to 15 m out on each side.
+  for (let z = Math.ceil(z0 / 4) * 4; z < z0 + size; z += 4) {
+    for (const side of [-1, 1]) {
+      for (let k = 0; k < 3; k++) {
+        const r = (n: number) => hash2(Math.round(z / 4) * 7 + k, side, world.seed + 8111 + n * 409);
+        if (r(1) > 0.2 * density) continue;
+        const x = world.roadX(z) + side * (6 + k * 3 + r(2) * 3);
+        const zz = z + r(3) * 4;
+        if (!inside(x, zz) || !dry(x, zz) || world.forest(x, zz) > 0.6) continue;
+        // Close to the road two patches in five glow, so the drive at night is lit by them.
+        const kind = r(7) < 0.4 ? 'flowersGlow' : flowers[Math.floor(r(4) * flowers.length)]!;
+        out.push({ kind, x, z: zz, sink: 0, scale: 0.95 + 0.55 * r(5), yaw: r(6) * Math.PI * 2 });
+      }
+    }
+  }
+
+  // Now and then a fun spot near the road, facing it: a bench, bricks, crates, bowling pins,
+  // cones, an outhouse, lanterns or a cookie stand.
+  if (h(42) < 0.8) {
+    // A few tries for a flat, dry spot; the first one that fits gets it.
+    for (let k = 0; k < 6; k++) {
+      const q = (n: number) => h(41 + k * 9 + n);
+      const z = z0 + 6 + q(0) * (size - 12);
+      const side = q(3) < 0.5 ? -1 : 1;
+      const x = world.roadX(z) + side * (8.5 + 7 * q(4));
+      if (!inside(x, z) || !dry(x, z) || !offWater(x, z) || world.normalY(x, z, 2.5) < 0.86 || world.forest(x, z) > 0.7) continue;
+      const kind = FUN_KINDS[Math.floor(h(43) * FUN_KINDS.length)]!;
+      // Their front (local +z) faces the road.
+      out.push({ kind, x, z, sink: 0.04, scale: 1, yaw: (side > 0 ? -Math.PI / 2 : Math.PI / 2) + (q(5) - 0.5) * 0.5 });
+      break;
     }
   }
   return out;

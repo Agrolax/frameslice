@@ -22,6 +22,7 @@ import { mount, type DashboardHandle, type MountOptions, type SchedulerView } fr
 import { mountDashboard } from './dash';
 import { DEADLOCK_JOBS, LOCK_LABELS, applyDeadlockMode, type DeadlockMode } from './deadlock';
 import { attachControls } from './controls';
+import { mountFullscreen } from './fullscreen';
 import {
   BURSTY,
   HEAVY_JOBS,
@@ -149,6 +150,10 @@ const boardChip = (() => {
   document.querySelector('.stage')?.append(a);
   return a;
 })();
+
+// One click (or F) puts the game view on the whole screen.
+const stageEl = document.querySelector<HTMLElement>('.stage');
+if (stageEl) mountFullscreen(stageEl);
 
 const BOARD_WORDS: Record<NearBoard['id'], string> = {
   site: 'Visit mosabbir.tech',

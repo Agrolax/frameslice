@@ -51,7 +51,7 @@ body.classic .panel { overflow: auto; border-left: 1px solid var(--line); }
 .stage-note.corner h2 { font-size: 16px; margin: 0 0 4px; }
 .stage-note.corner p { margin: 0; }
 .baseline-note { padding: 24px; }
-.stage-keys { position: absolute; left: 12px; bottom: 10px; right: 12px; margin: 0; width: fit-content; max-width: calc(100% - 24px);
+.stage-keys { position: absolute; left: 12px; bottom: 10px; right: 12px; margin: 0; width: fit-content; max-width: calc(100% - 76px);
   padding: 4px 10px; border-radius: 999px; background: rgba(251, 252, 249, 0.82); color: var(--ink); font-size: 12.5px; pointer-events: none; }
 .stage-note:not([hidden]) ~ .stage-keys { display: none; }
 
@@ -83,3 +83,19 @@ body.classic .panel { overflow: auto; border-left: 1px solid var(--line); }
 .stage-board:hover { background: #fff; }
 .stage-board:focus-visible { outline: 3px solid #f5a524; outline-offset: 2px; }
 .stage-board[hidden] { display: none; }
+
+/* Full screen for the game view (fullscreen.ts). */
+.stage-full { position: absolute; right: 12px; bottom: 8px; width: 40px; height: 40px; display: grid; place-items: center;
+  padding: 0; border: 1px solid rgba(31, 59, 53, 0.18); border-radius: 12px; background: rgba(251, 252, 249, 0.88);
+  color: var(--ink); cursor: pointer; box-shadow: 0 1px 2px rgba(31, 59, 53, 0.12); }
+.stage-full svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.stage-full span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.stage-full:hover { background: #fff; }
+.stage-full:hover svg { transform: scale(1.08); }
+.stage-full:focus-visible { outline: 3px solid #f5a524; outline-offset: 2px; }
+.stage-note:not([hidden]) ~ .stage-full { display: none; }
+.stage:fullscreen { width: 100vw; height: 100vh; border: 0; background: #000; }
+.stage.is-full { border-left: 0; }
+.stage.is-full .stage-full { bottom: 16px; right: 16px; }
+.stage.is-full .stage-board { bottom: 70px; right: 16px; }
+@media (prefers-reduced-motion: reduce) { .stage-full:hover svg { transform: none; } }
