@@ -238,7 +238,7 @@ function Notation() {
   return (
     <div className="rounded-2xl border bg-card p-3.5 text-[13px]">
       <p className="mb-2 font-display text-[15px] font-semibold">How to read it</p>
-      <ul className="grid gap-1.5">
+      <ul className="grid gap-2">
         {rows.map(([t, s]) => (
           <li key={t} className="flex items-center gap-2">
             <svg width="28" height="18" aria-hidden>
@@ -248,7 +248,7 @@ function Notation() {
           </li>
         ))}
       </ul>
-      <p className="mt-2.5 text-muted-foreground">
+      <p className="mt-2 text-muted-foreground">
         The same picture OS books use for deadlock: a cycle of “holds” and “asks for” arrows would mean every job in it waits on another forever.
       </p>
     </div>
@@ -265,7 +265,7 @@ function Picked({ n }: { n: GraphNode }) {
       <div className="mt-1">{!row.mandatory && <HealthPill health={row.health} />}</div>
       <p className="mt-2 text-[13.5px] text-muted-foreground">{n.sub}.</p>
       {store.opts.effects?.[row.name] && <p className={cn('mt-2 text-[13.5px]')}>When it does not run, {store.opts.effects[row.name]}.</p>}
-      <Button size="sm" variant="outline" className="mt-3" onClick={() => store.set('tab', 'timeline')}>
+      <Button size="sm" variant="outline" className="mt-4" onClick={() => store.set('tab', 'timeline')}>
         <ChartGantt />
         Open its trace
       </Button>

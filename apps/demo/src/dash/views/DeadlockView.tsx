@@ -74,7 +74,7 @@ export function DeadlockView() {
                 aria-checked={on}
                 onClick={() => store.setLockMode(o.id, store.recovery)}
                 className={cn(
-                  'flex items-start gap-3 rounded-xl border p-3 text-left outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50',
+                  'flex items-start gap-4 rounded-lg border p-4 text-left outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50',
                   on ? (o.id === 'opposite' ? 'border-starve bg-starve/10' : 'border-primary bg-primary/15') : 'bg-card hover:bg-accent',
                 )}
               >
@@ -88,13 +88,13 @@ export function DeadlockView() {
                 </span>
                 <span>
                   <span className="block text-[14.5px] font-semibold">{o.title}</span>
-                  <span className="mt-0.5 block text-[13px] leading-snug text-muted-foreground">{o.line}</span>
+                  <span className="mt-1 block text-[13px] leading-snug text-muted-foreground">{o.line}</span>
                 </span>
               </button>
             );
           })}
         </div>
-        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5">
+        <div className="mt-4 flex flex-wrap items-center gap-4 rounded-lg border bg-card px-3.5 py-2">
           <Switch
             id="auto-break"
             checked={store.recovery === 'preempt'}
@@ -132,13 +132,13 @@ export function DeadlockView() {
         {eps.length === 0 ? (
           <p className="text-[14px] text-muted-foreground">None yet.</p>
         ) : (
-          <ul className="grid gap-1.5">
+          <ul className="grid gap-2">
             {eps.slice(0, 8).map(e => (
               <li key={e.from}>
                 <button
                   type="button"
                   onClick={() => (store.control.selectFrame(e.from), store.set('tab', 'timeline'))}
-                  className="flex w-full items-center gap-3 rounded-lg border bg-card px-3 py-2 text-left text-[14px] hover:bg-accent"
+                  className="flex w-full items-center gap-4 rounded-lg border bg-card px-4 py-2 text-left text-[14px] hover:bg-accent"
                 >
                   <span className={cn('grid size-7 place-items-center rounded-md', e.broken === undefined ? 'bg-starve text-white' : 'bg-ran/15 text-ran')}>
                     {e.broken === undefined ? <OctagonX className="size-4" aria-hidden /> : <Unlink className="size-4" aria-hidden />}
@@ -155,7 +155,7 @@ export function DeadlockView() {
         )}
       </section>
 
-      <p className="max-w-[80ch] rounded-xl bg-muted/60 px-3.5 py-2.5 text-[13px] leading-relaxed text-muted-foreground">
+      <p className="max-w-[80ch] rounded-lg bg-muted/60 px-3.5 py-2 text-[13px] leading-relaxed text-muted-foreground">
         What is real: the scheduler enforces these locks (a job cannot run until it holds both, and keeps what it took while it waits), finds the
         loop and breaks it, and in the 3D view the minimap and glow really stop updating while they are stuck. What is set up for the demo: the
         renderer does not make these two jobs share a texture, so the two locks stand in for one.
@@ -191,7 +191,7 @@ function Status(p: { live: boolean; order: LockOrder; stuckFor: number; broken: 
           : 'Waiting for the two jobs to grab their first locks.';
   return (
     <section className="flex items-center gap-4 rounded-2xl border bg-card p-4 shadow-xs" aria-live="polite">
-      <span className={cn('grid size-10 shrink-0 place-items-center rounded-xl', p.order === 'opposite' ? 'bg-held/15 text-held' : 'bg-ran/12 text-ran')}>
+      <span className={cn('grid size-10 shrink-0 place-items-center rounded-lg', p.order === 'opposite' ? 'bg-held/15 text-held' : 'bg-ran/12 text-ran')}>
         {p.order === 'opposite' ? <Repeat className="size-5" aria-hidden /> : <ShieldCheck className="size-5" aria-hidden />}
       </span>
       <div>
@@ -212,9 +212,9 @@ function HowItWorks() {
   return (
     <div>
       <H icon={Search}>How the scheduler deals with it</H>
-      <ol className="grid gap-2.5">
+      <ol className="grid gap-2">
         {steps.map((s, i) => (
-          <li key={s.title} className="flex gap-3 rounded-xl border bg-card p-3">
+          <li key={s.title} className="flex gap-4 rounded-lg border bg-card p-4">
             <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-pine">
               <s.icon className="size-4" aria-hidden />
             </span>

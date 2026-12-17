@@ -96,6 +96,9 @@ function handle(r: SceneRun, m: ToWorker): void {
     case 'breakDeadlock':
       r.sched.breakDeadlock();
       break;
+    case 'bench':
+      void bench(r);
+      break;
     case 'init':
       break;
   }
@@ -138,11 +141,18 @@ async function start(m: Extract<ToWorker, { type: 'init' }>): Promise<void> {
     }
   }, SNAPSHOT_MS);
   if (m.autoQuality) autoQuality(r, () => benching, () => (qualityLowered = true));
-  if (m.bench) {
-    benching = true;
-    const rows = await runBench(r);
-    benching = false;
+}
+
+async function bench(r: SceneRun): Promise<void> {
+  if (benching) return;
+  benching = true;
+  try {
+    const rows = await runBench(r, (done, label) => post({ type: 'benchStep', done, label }));
     post({ type: 'bench', rows, backend: r.demo.adapter.backendName, quality: r.demo.quality.name });
+  } catch (err) {
+    post({ type: 'benchError', message: message(err) });
+  } finally {
+    benching = false;
   }
 }
 

@@ -22,6 +22,9 @@ import { mount, type DashboardHandle, type MountOptions, type SchedulerView } fr
 import { mountDashboard } from './dash';
 import { DEADLOCK_JOBS, LOCK_LABELS, applyDeadlockMode, type DeadlockMode } from './deadlock';
 import { attachControls } from './controls';
+import { BenchControl, browserName, type BenchDevice } from './bench';
+import { isTouchScreen } from './touchpad';
+import { Room } from './room';
 import { mountFullscreen } from './fullscreen';
 import {
   BURSTY,
@@ -67,11 +70,18 @@ const threadLine = document.querySelector<HTMLElement>('#thread')!;
 const dayLine = document.querySelector<HTMLElement>('#daytime');
 const weatherLine = document.querySelector<HTMLElement>('#weather');
 const params = new URLSearchParams(location.search);
+/** Scene settings and live numbers for the dashboard's Control room. */
+const room = new Room();
 
 const wantWorker = params.get('worker') === '1';
 const canWorker = typeof canvas.transferControlToOffscreen === 'function' && typeof Worker === 'function';
 const loopMode: LoopMode = params.get('mode') === 'baseline' ? 'baseline' : 'scheduled';
-const benching = params.has('bench');
+/** ?bench opens the Bench tab and starts a run (or, in ?classic, shows the old table over the page). */
+const benchParam = params.has('bench');
+/** True while a benchmark runs, so automatic quality changes stay out of the numbers. */
+let benchBusy = false;
+/** The Bench tab lives in the shadcn dashboard, which only the scheduled scene has. */
+const benchInTab = !params.has('classic') && loopMode === 'scheduled';
 /** ?time=day|dusk|night|dawn|0..1 starts the scene at that time of day (the clock keeps running). */
 const timeParam = params.get('time');
 const startTime: string | number | undefined =
@@ -88,21 +98,21 @@ const demoStart = { ...(startWeather ? { weather: startWeather } : {}), ...(star
 
 /** Folded note at the bottom of the panel: which jobs do real work and what is made up. */
 const ABOUT_REAL = {
-  title: 'What is real here, and what is made up',
+  title: 'What is real, and what is made up',
   items: [
-    'Ground chunks: real. Builds the hill mesh, the road and the lakes for each new 64 m square on the CPU, then uploads it.',
-    'Trees and props: real. Places the trees, bushes, rocks, flowers, basalt, fences, lamps, camps and windmills on newly built ground.',
-    'Grass: real. Measures the ground under the grass around the jeep so the blades sit on the hills.',
+    'Ground chunks: real. Builds the hills, road and lakes for each new 64 m square on the CPU, then uploads them.',
+    'Trees and props: real. Places trees, bushes, rocks, flowers, fences, lamps, camps and windmills on new ground.',
+    'Grass: real. Reads the ground height around the jeep so the blades sit on the hills.',
     'Dust and fireflies: real. Moves the wheel dust, and the fireflies at night.',
-    'Weather: real. Finds the ground under the falling rain or snow and runs the lightning strikes, while the weather is not clear.',
-    'Sky: real GPU pass. Paints the sky panorama with the time of day, sun, moon, stars and clouds.',
-    'Minimap: real GPU pass. Draws the top-down map in the corner.',
-    'Glow: real GPU passes. The bloom on bright things.',
-    'Draw the frame: real and always runs. It draws whatever the other jobs last produced.',
-    'Made up: the GPU pressure slider. It repeats the same GPU passes to make the GPU slower on purpose.',
-    'Made up on purpose: the "make it heavy" control. It runs the real code of one job N times and throws the copies away, so the job really costs N times more.',
-    'Made up: the "Simulated GPU" mode, used when there is no GPU. There every job is a timer with a made-up cost.',
-    'Real decisions: each frame the scheduler picks which optional jobs run within the 16 ms budget, from costs it measured. A job that is left out really does not run, and the scene shows it.',
+    'Weather: real. Lands rain or snow on the ground and runs the lightning whenever the sky is not clear.',
+    'Sky: real. A GPU pass that paints the sky for the time of day, with sun, moon, stars and clouds.',
+    'Minimap: real. A GPU pass that draws the map in the corner.',
+    'Glow: real. The GPU passes that add bloom to bright things.',
+    'Draw the frame: real. Never skipped; it draws whatever the other jobs last produced.',
+    'Scheduling: real. Each frame the scheduler picks which optional jobs fit the 16 ms budget, from costs it measured. A job left out does not run, and the scene shows it.',
+    'GPU pressure: made up. Repeats the same GPU passes so the GPU has more to do.',
+    'Make a job heavy: made up. Runs one job’s real code N times and throws the copies away, so it really costs N times more.',
+    'Simulated GPU: made up. Used when there is no GPU: every job is a timer with an invented cost.',
   ],
 };
 
@@ -183,9 +193,14 @@ function showBoard(b: NearBoard | null | undefined): void {
   boardChip.hidden = false;
 }
 
-function mountPanel(el: HTMLElement, sched: SchedulerView, opts: MountOptions): DashboardHandle {
+function mountPanel(
+  el: HTMLElement,
+  sched: SchedulerView,
+  opts: MountOptions & { bench?: BenchControl | undefined; startTab?: 'bench' | undefined },
+): DashboardHandle {
   document.body.classList.toggle('classic', CLASSIC);
-  return CLASSIC ? mount(el, sched, opts) : mountDashboard(el, sched, { ...opts, kinds: JOB_KIND, slots: 2 });
+  document.body.classList.toggle('has-room', !CLASSIC);
+  return CLASSIC ? mount(el, sched, opts) : mountDashboard(el, sched, { ...opts, kinds: JOB_KIND, slots: 2, room });
 }
 
 // ---------------------------------------------------------------- simulation
@@ -290,9 +305,7 @@ function showNote(title: string, body: string, detail?: string): void {
 }
 
 const SIM_TEXT = `
-  <p>The scheduler panel is still live. It runs the same eight jobs on a
-  simulated GPU (the CPU jobs get work in bursts, as if the jeep were driving), so you can switch policies, squeeze the budget and see which
-  jobs starve.</p>`;
+  <p>Meanwhile the dashboard below runs the same jobs on a simulated GPU.</p>`;
 
 function explainNoScene(reason: string, detail?: string): void {
   showNote(
@@ -308,6 +321,7 @@ function explainNoScene(reason: string, detail?: string): void {
   modeLine.textContent = 'Simulated GPU';
   statsLine.hidden = true;
   qualityLine.hidden = true;
+  room.patch({ renderer: 'Simulated GPU', timing: '', stats: null, quality: null });
 }
 
 /** This page's address with one parameter changed. */
@@ -330,6 +344,7 @@ function linkRow(line: HTMLElement, label: string, key: string, options: [string
 }
 
 function showQuality(current: QualityName, lowered: boolean): void {
+  room.patch({ quality: current, qualityLowered: lowered });
   linkRow(
     qualityLine,
     lowered ? 'Quality (lowered to keep up):' : 'Quality:',
@@ -341,6 +356,8 @@ function showQuality(current: QualityName, lowered: boolean): void {
 
 /** Buttons that jump the scene to a time of day without reloading. */
 function showDayTime(jump: (t: string) => void): void {
+  room.setActions({ setTime: jump });
+  if (typeof startTime === 'string') room.patch({ time: startTime });
   if (!dayLine) return;
   dayLine.hidden = false;
   dayLine.replaceChildren(document.createTextNode('Time of day:'));
@@ -365,6 +382,9 @@ function showDayTime(jump: (t: string) => void): void {
  * `now` reads the weather on screen so the row can say what Auto is showing.
  */
 function showWeather(set: (w: string) => void, now: () => string | null): void {
+  room.setActions({ setWeather: set });
+  room.patch({ weather: startWeather ?? 'auto' });
+  setInterval(() => room.patch({ weatherNow: now() }), 500);
   if (!weatherLine) return;
   weatherLine.hidden = false;
   weatherLine.replaceChildren(document.createTextNode('Weather:'));
@@ -391,6 +411,7 @@ function showWeather(set: (w: string) => void, now: () => string | null): void {
 }
 
 function showThread(inWorker: boolean): void {
+  room.patch({ thread: inWorker ? 'worker' : 'main', canWorker });
   linkRow(threadLine, 'Scene runs on:', 'worker', [['0', 'main thread'], ['1', 'worker']], inWorker ? '1' : '0');
 }
 
@@ -401,15 +422,23 @@ function showThread(inWorker: boolean): void {
  */
 function showStats(s: Stats, mainMs: number, inWorker: boolean): void {
   if (s.fps <= 0) return;
+  room.patch({
+    stats: { fps: s.fps, p95Ms: s.p95Ms, mainMs, workerMs: inWorker ? s.cpuMs : null, gpuMs: s.gpuMs },
+  });
   const gpu = s.gpuMs === null ? 'GPU not timed' : `GPU ${s.gpuMs.toFixed(1)} ms`;
   const threads = inWorker
-    ? `worker thread ${s.cpuMs.toFixed(1)} ms · main thread ${mainMs.toFixed(1)} ms`
+    ? `worker thread ${s.cpuMs.toFixed(1)} ms, main thread ${mainMs.toFixed(1)} ms`
     : `main thread ${mainMs.toFixed(1)} ms`;
   statsLine.hidden = false;
-  statsLine.textContent = `${Math.round(s.fps)} fps, slowest frames ${s.p95Ms.toFixed(0)} ms · ${threads} · ${gpu}`;
+  statsLine.textContent = `${Math.round(s.fps)} fps, slowest frames ${s.p95Ms.toFixed(0)} ms, ${threads}, ${gpu}`;
 }
 
 function backendLine(backend: string, timestamps: boolean): string {
+  room.patch({
+    renderer: backend,
+    timing: timestamps ? 'GPU timer queries' : 'the wall clock',
+    noScheduler: loopMode === 'baseline',
+  });
   return loopMode === 'baseline'
     ? `${backend}, no scheduler`
     : `${backend}, timed with ${timestamps ? 'GPU timer queries' : 'the wall clock'}`;
@@ -420,6 +449,21 @@ function showBaselinePanel(): void {
     <p>This is the baseline: every job renders every frame, in the same render
     targets, with no scheduler and no GPU timing. Compare its frame rate with
     the normal page, or open <code>?bench</code> to measure both.</p></div>`;
+}
+
+/** What the benchmark ran on, shown beside its numbers and sent with them to the helper. */
+function benchDevice(backend: string, timestamps: boolean, quality: string, thread: BenchDevice['thread']): BenchDevice {
+  const dpr = globalThis.devicePixelRatio || 1;
+  return {
+    backend,
+    timed: timestamps ? 'GPU timer queries' : 'the wall clock',
+    quality,
+    thread,
+    browser: browserName(navigator.userAgent),
+    screen: `${screen.width}×${screen.height} at ${Number(dpr.toFixed(2))}x`,
+    cores: navigator.hardwareConcurrency || null,
+    touch: isTouchScreen(),
+  };
 }
 
 function showBenchRunning(): void {
@@ -501,13 +545,33 @@ async function tryMainThread(sim: Running, forceWebGL: boolean, onFault: OnFault
   const sceneCanvas = canvas;
   const resize = new ResizeObserver(() => r.demo.resize(sceneCanvas.clientWidth, sceneCanvas.clientHeight));
   resize.observe(sceneCanvas);
-  const stopControls = attachControls(sceneCanvas, { input: i => r.demo.setInput(i), autopilot: on => r.demo.setAutopilot(on) });
+  const stopControls = attachControls(
+    sceneCanvas,
+    { input: i => r.demo.setInput(i), autopilot: on => r.demo.setAutopilot(on) },
+    stageEl ?? undefined,
+  );
 
   sim.stop();
   note.hidden = true;
+  const bench = benchInTab
+    ? new BenchControl(() => {
+        benchBusy = true;
+        runBench(r, (done, label) => bench!.progress(done, label))
+          .then(
+            rows => bench!.finish(rows, { quality: r.demo.quality.name }),
+            (err: unknown) => bench!.fail(err instanceof Error ? err.message : String(err)),
+          )
+          .finally(() => (benchBusy = false));
+      })
+    : undefined;
+  bench?.setDevice(
+    benchDevice(r.demo.adapter.backendName, r.demo.adapter.hasTimestamps, r.demo.quality.name, 'main thread'),
+  );
   const dash =
     loopMode === 'scheduled'
       ? mountPanel(panel, r.sched, {
+          bench,
+          startTab: benchParam && bench ? 'bench' : undefined,
           pressure: 1,
           onPressure: x => r.demo.setPressure(x),
           labels: JOB_LABELS,
@@ -552,11 +616,15 @@ async function tryMainThread(sim: Running, forceWebGL: boolean, onFault: OnFault
     const dashMs = dash && s.fps > 0 ? dash.workMsPerSecond() / s.fps : 0;
     showStats(s, s.cpuMs + dashMs, false);
   }, 500);
-  const stopAuto = pinnedQuality ? () => {} : autoQuality(r, () => benching, q => showQuality(q, true));
+  const stopAuto = pinnedQuality ? () => {} : autoQuality(r, () => benchBusy, q => showQuality(q, true));
   Object.assign(globalThis, { frameslice: { sched: r.sched, demo: r.demo, run: r } });
-  if (benching) {
+  if (benchParam && bench) bench.start();
+  else if (benchParam) {
+    benchBusy = true;
     showBenchRunning();
-    void runBench(r).then(rows => showBenchTable(rows, r.demo.adapter.backendName, r.demo.quality.name, false));
+    void runBench(r)
+      .then(rows => showBenchTable(rows, r.demo.adapter.backendName, r.demo.quality.name, false))
+      .finally(() => (benchBusy = false));
   }
 
   let stopped = false;
@@ -608,7 +676,6 @@ async function tryWorker(sim: Running, forceWebGL: boolean, onFault: OnFault): P
       autoQuality: !pinnedQuality,
       forceWebGL,
       mode: loopMode,
-      bench: benching,
       ...(startTime !== undefined ? { time: startTime } : {}),
       ...(startZ !== undefined ? { startZ } : {}),
     },
@@ -646,9 +713,13 @@ async function tryWorker(sim: Running, forceWebGL: boolean, onFault: OnFault): P
   note.hidden = true;
   const mirror = new SchedulerMirror(post, first.budgetMs, first.policyName);
   mirror.apply(first);
+  const bench = benchInTab ? new BenchControl(() => post({ type: 'bench' })) : undefined;
+  bench?.setDevice(benchDevice(backend, timestamps, first.quality, 'worker'));
   const dash =
     loopMode === 'scheduled'
       ? mountPanel(panel, mirror, {
+          bench,
+          startTab: benchParam && bench ? 'bench' : undefined,
           pressure: 1,
           onPressure: x => post({ type: 'pressure', x }),
           labels: JOB_LABELS,
@@ -693,11 +764,19 @@ async function tryWorker(sim: Running, forceWebGL: boolean, onFault: OnFault): P
     post({ type: 'resize', width: sceneCanvas.clientWidth, height: sceneCanvas.clientHeight }),
   );
   resize.observe(sceneCanvas);
-  const stopControls = attachControls(sceneCanvas, {
-    input: input => post({ type: 'drive', input }),
-    autopilot: on => post({ type: 'autopilot', on }),
-  });
-  if (benching) showBenchRunning();
+  const stopControls = attachControls(
+    sceneCanvas,
+    {
+      input: input => post({ type: 'drive', input }),
+      autopilot: on => post({ type: 'autopilot', on }),
+    },
+    stageEl ?? undefined,
+  );
+  if (benchParam && bench) bench.start();
+  else if (benchParam) {
+    showBenchRunning();
+    post({ type: 'bench' });
+  }
 
   // Main-thread time spent taking in snapshots, per second (snapshots arrive ~10 times a second).
   const applied: { t: number; ms: number }[] = [];
@@ -742,8 +821,14 @@ async function tryWorker(sim: Running, forceWebGL: boolean, onFault: OnFault): P
       showBoard(m.board);
       weatherNow = m.weather;
       last = m;
+    } else if (m.type === 'benchStep') {
+      bench?.progress(m.done, m.label);
     } else if (m.type === 'bench') {
-      showBenchTable(m.rows, m.backend, m.quality, true);
+      if (bench) bench.finish(m.rows, { quality: m.quality });
+      else showBenchTable(m.rows, m.backend, m.quality, true);
+    } else if (m.type === 'benchError') {
+      if (bench) bench.fail(m.message);
+      else console.warn('[frameslice] bench failed', m.message);
     } else if (m.type === 'error') {
       fail(m.message, m.webgpu);
     }
@@ -780,6 +865,7 @@ async function launch(sim: Running, forceWebGL: boolean, fellBack: string | null
       if (webgpu) {
         showNote('Switching to WebGL 2…', `<p>WebGPU stopped on this device, so the scene is restarting on WebGL 2.</p>${SIM_TEXT}`, reason);
         modeLine.textContent = 'Simulated GPU while the scene restarts';
+        room.patch({ renderer: 'Simulated GPU', timing: '', stats: null });
         void launch(next, true, `WebGPU stopped (${reason})`);
       } else {
         explainNoScene('The 3D scene stopped with a GPU error on this device.', reason);
@@ -787,8 +873,9 @@ async function launch(sim: Running, forceWebGL: boolean, fellBack: string | null
     });
     if (wantWorker && !canWorker) modeLine.textContent += ' (this browser cannot run it in a worker)';
     if (fellBack) {
-      modeLine.textContent += ' · fell back from WebGPU';
+      modeLine.textContent += ', fell back from WebGPU';
       modeLine.title = fellBack;
+      room.patch({ fallback: fellBack });
     }
     void live;
   } catch (err) {

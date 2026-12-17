@@ -17,7 +17,6 @@ export type ToWorker =
       autoQuality: boolean;
       forceWebGL: boolean;
       mode: LoopMode;
-      bench: boolean;
       /** Time of day to start at (?time=). */
       time?: string | number;
       /** Metres along the road to start at (?at=). */
@@ -36,7 +35,9 @@ export type ToWorker =
   | { type: 'time'; t: number | string }
   | { type: 'weather'; w: string }
   | { type: 'deadlock'; mode: DeadlockMode }
-  | { type: 'breakDeadlock' };
+  | { type: 'breakDeadlock' }
+  /** Run the benchmark (Bench tab); progress comes back as benchStep, the result as bench. */
+  | { type: 'bench' };
 
 /** A PCB without its handle (the handle holds GPU objects and cannot be copied). */
 export type PcbData = Omit<PCB, 'handle' | 'hasWork'> & { handle: null };
@@ -62,5 +63,7 @@ export interface Snapshot {
 export type FromWorker =
   | { type: 'ready'; backend: string; hasTimestamps: boolean }
   | Snapshot
+  | { type: 'benchStep'; done: number; label: string }
   | { type: 'bench'; rows: BenchRow[]; backend: string; quality: QualityName }
+  | { type: 'benchError'; message: string }
   | { type: 'error'; message: string; stage: 'start' | 'running'; webgpu: boolean };

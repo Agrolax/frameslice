@@ -50,7 +50,7 @@ export function HealthPill({ health, className }: { health: Health; className?: 
   const h = HEALTH[health];
   const Icon = h.icon;
   return (
-    <span className={cn('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium', h.cls, className)}>
+    <span className={cn('inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium', h.cls, className)}>
       <Icon className="size-3.5" aria-hidden />
       {h.word}
     </span>
@@ -101,7 +101,7 @@ export function Tip({ text, children, side }: { text: ReactNode; children: React
 /** Section heading: display face, no label above it. */
 export function H({ icon: Icon, children, aside }: { icon?: typeof Play; children: ReactNode; aside?: ReactNode }) {
   return (
-    <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+    <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
       <h3 className="flex items-center gap-2 font-display text-[17px] font-semibold tracking-[-0.01em]">
         {Icon && <Icon className="size-[18px] text-pine" aria-hidden />}
         {children}

@@ -141,7 +141,7 @@ function Gantt() {
       <H
         icon={Footprints}
         aside={
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-4">
             <ToggleGroup type="single" value={String(store.window)} onValueChange={v => v && store.set('window', Number(v))} aria-label="Frames shown">
               {GANTT_WINDOWS.map(w => (
                 <ToggleGroupItem key={w} value={String(w)} className="h-7 px-2 text-xs">
@@ -149,7 +149,7 @@ function Gantt() {
                 </ToggleGroupItem>
               ))}
             </ToggleGroup>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-2">
               <Switch id="calm" checked={store.calm} onCheckedChange={v => store.set('calm', v)} />
               <Label htmlFor="calm" className="text-[13px] font-normal text-muted-foreground">
                 Calm
@@ -188,19 +188,19 @@ function Gantt() {
         />
         {hover && tipText && (
           <div
-            className="pointer-events-none absolute z-10 max-w-72 rounded-lg bg-foreground px-3 py-2 text-[13px] text-background shadow-lg"
+            className="pointer-events-none absolute z-10 max-w-72 rounded-lg bg-foreground px-4 py-2 text-[13px] text-background shadow-lg"
             style={{ left: Math.min(hover.x + 16, width - 280), top: hover.y + 16 }}
           >
             <div className="font-semibold">
               Frame {tipText.col.frame}
-              {tipText.row && ` · ${tipText.row.label ?? tipText.row.name}`}
+              {tipText.row && `, ${tipText.row.label ?? tipText.row.name}`}
             </div>
             {tipText.e ? (
-              <div className="mt-0.5 opacity-90">
+              <div className="mt-1 opacity-90">
                 <b>{tipText.e.word}.</b> {tipText.e.reason}
               </div>
             ) : (
-              <div className="mt-0.5 opacity-90">
+              <div className="mt-1 opacity-90">
                 Planned {fmtMs(tipText.col.predictedMs)} ms, measured {tipText.col.actualMs === null ? 'not yet' : `${fmtMs(tipText.col.actualMs)} ms`}, budget {fmtMs(tipText.col.budgetMs)} ms.
               </div>
             )}
@@ -227,7 +227,7 @@ function Legend() {
   return (
     <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12.5px] text-muted-foreground">
       {items.map(([t, s]) => (
-        <span key={t} className="inline-flex items-center gap-1.5">
+        <span key={t} className="inline-flex items-center gap-2">
           {s}
           {t}
         </span>
@@ -277,7 +277,7 @@ function JobTrace() {
   return (
     <section aria-label="One job's trace" className="min-w-0">
       <H icon={Eye}>Trace one job</H>
-      <div className="mb-3 flex flex-wrap gap-1.5" role="radiogroup" aria-label="Job to trace">
+      <div className="mb-4 flex flex-wrap gap-2" role="radiogroup" aria-label="Job to trace">
         {rows.map(r => (
           <button
             key={r.id}
@@ -286,32 +286,32 @@ function JobTrace() {
             aria-checked={r.id === pick}
             onClick={() => store.set('selectedJob', r.id)}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[13px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              'inline-flex items-center gap-2 rounded-full border px-2 py-1 text-[13px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring',
               r.id === pick ? 'border-primary bg-primary/15' : 'bg-card hover:bg-accent',
             )}
           >
             <Dot color={r.color} className="size-2" />
             {r.label}
-            {r.health === 'starving' && <span className="size-1.5 rounded-full bg-starve" aria-label="starving" />}
+            {r.health === 'starving' && <span className="text-starve">, starving</span>}
           </button>
         ))}
       </div>
       {row && (
         <div className="rounded-2xl border bg-card p-4 shadow-xs">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <Dot color={row.color} className="size-3" />
             <span className="font-display text-xl font-semibold">{row.label}</span>
             <KindTag kind={row.kind} />
             {!row.mandatory && <HealthPill health={row.health} />}
           </div>
-          <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-[13.5px] sm:grid-cols-4">
+          <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-1 text-[13.5px] sm:grid-cols-4">
             <Stat k="Turns" v={String(row.served)} />
             <Stat k="Measured" v={row.avgMs === null ? '–' : `${fmtMs(row.avgMs)} ms`} />
             <Stat k="Waiting now" v={`${row.waitNow} f`} />
             <Stat k="Worst wait" v={`${row.worstWait} f`} />
           </dl>
           {opts.effects?.[row.name] && (
-            <p className="mt-3 rounded-lg bg-muted/70 px-3 py-2 text-[13.5px]">
+            <p className="mt-4 rounded-lg bg-muted/70 px-4 py-2 text-[13.5px]">
               <b className="font-semibold">When it does not run:</b> {opts.effects[row.name]}.
             </p>
           )}
@@ -329,7 +329,7 @@ function JobTrace() {
                 />
               ))}
             </div>
-            <div className="mt-1.5 flex flex-wrap gap-x-3 text-[12px] text-muted-foreground">
+            <div className="mt-2 flex flex-wrap gap-x-4 text-[12px] text-muted-foreground">
               {(['ran', 'held', 'idle', 'busy'] as Beat[]).map(b => (
                 <span key={b} className="inline-flex items-center gap-1">
                   <span className="inline-block h-2.5 w-1.5 rounded-[1px]" style={{ background: b === 'ran' ? row.color : BEAT_VAR[b] }} />
@@ -338,7 +338,7 @@ function JobTrace() {
               ))}
             </div>
           </div>
-          <ol className="mt-4 grid max-h-[380px] gap-0.5 overflow-y-auto pr-1 text-[13.5px]" aria-label="What happened, newest first">
+          <ol className="mt-4 grid max-h-[380px] gap-0.5 overflow-y-auto [scrollbar-gutter:stable] pr-1 text-[13.5px]" aria-label="What happened, newest first">
             {story.map((e, i) => (
               <StoryLine key={`${e.kind}-${e.frame}-${i}`} e={e} onFrame={f => store.control.selectFrame(f)} />
             ))}
@@ -371,11 +371,11 @@ function StoryLine({ e, onFrame }: { e: TraceEntry; onFrame(f: number): void }) 
   );
   if (e.kind === 'state') {
     return (
-      <li className="flex items-center gap-2 rounded-md px-1.5 py-0.5 text-muted-foreground">
+      <li className="flex items-center gap-2 rounded-md px-1.5 py-1 text-muted-foreground">
         {when}
         <CircleCheck className="size-3.5 shrink-0 opacity-60" aria-hidden />
         <span>
-          {STATE_WORD[e.from!]} <span aria-hidden>→</span> <b className="font-medium text-foreground">{STATE_WORD[e.to!]}</b>
+          {STATE_WORD[e.from!]} to <b className="font-medium text-foreground">{STATE_WORD[e.to!]}</b>
         </span>
       </li>
     );
@@ -388,7 +388,7 @@ function StoryLine({ e, onFrame }: { e: TraceEntry; onFrame(f: number): void }) 
       <Icon className={cn('size-4 shrink-0', o.cls)} aria-hidden />
       <span>
         {o.word}
-        {e.count > 1 && <span className="text-muted-foreground"> · {e.count} frames in a row</span>}
+        {e.count > 1 && <span className="text-muted-foreground">, {e.count} frames in a row</span>}
       </span>
     </li>
   );
@@ -414,7 +414,7 @@ function FrameInspector() {
       </H>
       <div className="rounded-2xl border bg-card p-4 shadow-xs">
         <p className="text-[15px] font-medium">{ins.headline}</p>
-        <div className="mt-3">
+        <div className="mt-4">
           <div className="relative flex h-6 overflow-hidden rounded-md bg-muted" aria-label={`Planned ${fmtMs(ins.plannedMs)} ms of a ${fmtMs(ins.budgetMs)} ms budget`}>
             {ins.segments.map((s, i) => (
               <Tip key={i} text={`${s.label}: ${fmtMs(s.ms)} ms`}>
@@ -442,8 +442,8 @@ function FrameInspector() {
             const cls = v === 'ran' ? 'text-ran' : v === 'skipped' || v === 'waited' ? 'text-held' : v === 'idle' ? 'text-idle' : 'text-muted-foreground';
             return (
               <li key={r.id} className="grid grid-cols-[18px_minmax(110px,150px)_1fr] items-start gap-2 rounded-md px-1 py-1 text-[13.5px] hover:bg-muted/50">
-                <Icon className={cn('mt-0.5 size-4', cls)} aria-hidden />
-                <span className="flex items-center gap-1.5 font-medium">
+                <Icon className={cn('mt-1 size-4', cls)} aria-hidden />
+                <span className="flex items-center gap-2 font-medium">
                   <Dot color={r.color} className="size-2" />
                   {r.label}
                   {r.order !== null && <span className="text-[11.5px] font-normal text-muted-foreground">#{r.order}</span>}

@@ -7,6 +7,9 @@ import type { ProviderName } from '../../../../api/_agent/types';
 import { AgentSession, type ProviderStatus } from './session';
 import { makeTools, type AgentHost } from './tools';
 
+/** Same name as the Bench tab's (dash/views/BenchView.tsx): it hands a question to the helper. */
+const ASK_EVENT = 'frameslice:ask';
+
 const QUICK = [
   'What is happening right now?',
   'Which policy works best right now?',
@@ -66,7 +69,7 @@ const CSS = `
 .fs-dash .fs-agent-quick button { font: inherit; font-size: 13px; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--fs-line); background: #fffaf1; color: var(--fs-ink-2); cursor: pointer; }
 .fs-dash .fs-agent-quick button:hover { border-color: var(--fs-accent); color: var(--fs-ink); }
 .fs-dash .fs-agent-quick button:disabled { opacity: 0.45; cursor: default; }
-.fs-dash .fs-agent-log { display: grid; gap: 8px; max-height: 420px; overflow-y: auto; padding-right: 4px; }
+.fs-dash .fs-agent-log { display: grid; gap: 8px; max-height: 420px; overflow-y: auto; scrollbar-gutter: stable; padding-right: 4px; }
 .fs-dash .fs-agent-log:empty { display: none; }
 .fs-dash .fs-agent-you { justify-self: end; max-width: 85%; background: #ffefcc; border-radius: 12px 12px 2px 12px; padding: 7px 11px; font-size: 14px; line-height: 1.45; }
 .fs-dash .fs-agent-say { max-width: 95%; background: #fff; border: 1px solid var(--fs-line); border-radius: 12px 12px 12px 2px; padding: 8px 12px; font-size: 14px; line-height: 1.5; }
@@ -286,6 +289,17 @@ export function mountAgent(dash: DashboardHandle, host: Omit<AgentHost, 'control
     }
   }
 
+  // The Bench tab sends its results here ("Ask the helper about this").
+  let waiting: string | null = null;
+  const fromPage = (e: Event) => {
+    const q = (e as CustomEvent<string>).detail;
+    if (typeof q !== 'string' || !q.trim()) return;
+    if (ready && !busy) void ask(q);
+    else if (!ready && statuses === null) waiting = q;
+    else input.value = q;
+  };
+  doc.defaultView?.addEventListener(ASK_EVENT, fromPage);
+
   form.addEventListener('submit', e => {
     e.preventDefault();
     void ask(input.value);
@@ -377,6 +391,8 @@ export function mountAgent(dash: DashboardHandle, host: Omit<AgentHost, 'control
         Object.assign(el('code'), { textContent: 'XAI_API_KEY' }),
         doc.createTextNode(' for Grok) to the Vercel project\'s environment variables, then redeploy.'),
       );
+      if (waiting) input.value = waiting;
+      waiting = null;
       return;
     }
     ready = true;
@@ -384,10 +400,13 @@ export function mountAgent(dash: DashboardHandle, host: Omit<AgentHost, 'control
     buildPicker(usable);
     showModel();
     setBusy(false);
+    if (waiting) void ask(waiting);
+    waiting = null;
   });
 
   return {
     destroy() {
+      doc.defaultView?.removeEventListener(ASK_EVENT, fromPage);
       card.remove();
     },
   };

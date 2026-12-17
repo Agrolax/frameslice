@@ -13,17 +13,27 @@ html, body { margin: 0; height: 100%; background: var(--paper); color: var(--ink
   font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
 body { display: flex; flex-direction: column; }
 
-/* Header: one line of name and purpose, the live status on the right. */
-.app-head { display: flex; align-items: center; justify-content: space-between; gap: 8px 24px; flex-wrap: wrap;
-  padding: 10px 20px; border-bottom: 1px solid var(--line); background: #fbfcf9; }
-.app-head .brand { display: flex; align-items: baseline; gap: 6px 14px; flex-wrap: wrap; min-width: 0; }
-.app-head h1 { margin: 0; font: 700 23px/1.1 var(--display); letter-spacing: -0.02em; }
+/* Header: two rows that never change height. Row one: name and tagline (cut
+   with an ellipsis), then the live readout. Row two: the scene controls, on
+   one line that scrolls sideways if the window is too narrow. Every line is
+   nowrap with room kept for its longest value, so changing numbers and labels
+   never move the page. */
+.app-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'brand readout' 'controls controls';
+  align-items: center; gap: 4px 24px; padding: 8px 20px 6px; border-bottom: 1px solid var(--line); background: #fbfcf9; }
+.app-head .brand { grid-area: brand; display: flex; align-items: baseline; gap: 14px; min-width: 0; }
+.app-head h1 { margin: 0; font: 700 23px/1.1 var(--display); letter-spacing: -0.02em; flex: none; }
 .app-head p { margin: 0; color: var(--app-muted); font-size: 14px; }
-.app-head .status { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 14px; }
-.app-head .mode { margin: 0; font-size: 13.5px; white-space: nowrap; }
-#stats { font-variant-numeric: tabular-nums; }
+.app-head .tagline { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.app-head .readout { grid-area: readout; display: flex; gap: 14px; justify-content: flex-end; min-width: 0; height: 26px; }
+.app-head .controls { grid-area: controls; display: flex; gap: 0 18px; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain;
+  scrollbar-width: none; height: 28px; align-items: center; }
+.app-head .controls::-webkit-scrollbar { display: none; }
+.app-head .mode { margin: 0; font-size: 13.5px; line-height: 26px; white-space: nowrap; flex: none; }
+.app-head .readout .mode { overflow: hidden; text-overflow: ellipsis; }
+#stats { font-variant-numeric: tabular-nums; min-width: 34ch; }
+.weather-now { display: inline-block; min-width: 10ch; }
 #daytime button, #weather button, #quality a, #thread a { font: inherit; background: none; border: 0; padding: 1px 6px; cursor: pointer; color: var(--app-muted);
-  margin-left: 2px; border-radius: 999px; text-decoration: none; }
+  margin-left: 2px; border-radius: 999px; text-decoration: none; line-height: 20px; }
 #daytime button:hover, #weather button:hover, #quality a:hover, #thread a:hover { color: var(--ink); background: var(--paper-2); }
 #daytime button[aria-pressed='true'], #weather button[aria-pressed='true'], #quality a[aria-current], #thread a[aria-current] { color: var(--ink); background: #fde6bd; }
 .bench { border-collapse: collapse; margin: 12px 0; font-size: 14px; font-variant-numeric: tabular-nums; }
@@ -51,14 +61,21 @@ body.classic .panel { overflow: auto; border-left: 1px solid var(--line); }
 .stage-note.corner h2 { font-size: 16px; margin: 0 0 4px; }
 .stage-note.corner p { margin: 0; }
 .baseline-note { padding: 24px; }
-.stage-keys { position: absolute; left: 12px; bottom: 10px; right: 12px; margin: 0; width: fit-content; max-width: calc(100% - 76px);
-  padding: 4px 10px; border-radius: 999px; background: rgba(251, 252, 249, 0.82); color: var(--ink); font-size: 12.5px; pointer-events: none; }
+.stage-keys { position: absolute; left: 16px; bottom: 16px; margin: 0; display: flex; flex-wrap: wrap; gap: 8px; max-width: calc(100% - 80px);
+  color: #fff; font-size: 13px; line-height: 24px; pointer-events: none; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45); }
+.stage-keys span { display: inline-flex; align-items: center; gap: 8px; padding: 0 8px 0 0; border-radius: 8px; background: rgba(28, 43, 41, 0.5); }
+.stage-keys kbd { font: 600 12px/24px var(--sans); padding: 0 8px; border-radius: 8px; background: rgba(251, 252, 249, 0.92); color: var(--ink); text-shadow: none; }
 .stage-note:not([hidden]) ~ .stage-keys { display: none; }
 
 @media (max-width: 1100px) {
   body { display: block; }
-  .app-head { padding: 10px 14px; }
-  .app-head .status { justify-content: flex-start; }
+  .app-head { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'brand' 'readout' 'controls'; padding: 8px 14px 4px; gap: 2px; }
+  .app-head .readout { justify-content: flex-start; gap: 12px; overflow-x: auto; scrollbar-width: none; }
+  .app-head .readout::-webkit-scrollbar { display: none; }
+  .app-head .readout .mode { overflow: visible; }
+  .app-head #stats { order: -1; min-width: 0; }
+  .app-head .tagline { font-size: 13px; }
+  .app-head .mode { font-size: 13px; }
   .app-main, body.classic .app-main { grid-template-columns: 1fr; grid-template-areas: 'stage' 'dash'; }
   .stage { height: 46vh; border-left: 0; }
   .stage-note { padding: 20px; }
@@ -73,20 +90,16 @@ body.classic .panel { overflow: auto; border-left: 1px solid var(--line); }
 .stage-deadlock[data-kind='broken'] { background: #1f3b35; color: #f5f0d8; }
 
 /* Md's boards: their link shows while the jeep drives past one. */
-.stage-board { position: absolute; right: 12px; bottom: 66px; display: inline-flex; align-items: center; gap: 8px;
-  padding: 8px 14px 8px 10px; border-radius: 999px; font: 600 14px/1.2 var(--sans); text-decoration: none;
+.stage-board { position: absolute; right: 16px; bottom: 72px; display: inline-flex; align-items: center; gap: 8px;
+  padding: 8px 16px; border-radius: 999px; font: 600 14px/24px var(--sans); text-decoration: none;
   background: #fbf1d9; color: #1f3b35; box-shadow: 0 4px 16px rgba(31, 59, 53, 0.22); }
-.stage-board::before { content: ''; width: 12px; height: 12px; border-radius: 50%; background: #f5a524; flex: none; }
-.stage-board[data-id='youtube']::before { background: #e8322b; }
-.stage-board[data-id='instagram']::before { background: linear-gradient(135deg, #f9a03f, #ee4f6c 50%, #6a4bd1); }
-.stage-board::after { content: '\2197'; font-weight: 700; opacity: 0.7; }
 .stage-board:hover { background: #fff; }
 .stage-board:focus-visible { outline: 3px solid #f5a524; outline-offset: 2px; }
 .stage-board[hidden] { display: none; }
 
 /* Full screen for the game view (fullscreen.ts). */
-.stage-full { position: absolute; right: 12px; bottom: 8px; width: 40px; height: 40px; display: grid; place-items: center;
-  padding: 0; border: 1px solid rgba(31, 59, 53, 0.18); border-radius: 12px; background: rgba(251, 252, 249, 0.88);
+.stage-full { position: absolute; right: 16px; bottom: 16px; width: 40px; height: 40px; display: grid; place-items: center;
+  padding: 0; border: 1px solid rgba(31, 59, 53, 0.18); border-radius: 8px; background: rgba(251, 252, 249, 0.88);
   color: var(--ink); cursor: pointer; box-shadow: 0 1px 2px rgba(31, 59, 53, 0.12); }
 .stage-full svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .stage-full span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -100,3 +113,72 @@ body.classic .panel { overflow: auto; border-left: 1px solid var(--line); }
 .stage.is-full .stage-board { bottom: 70px; right: 16px; }
 @media (prefers-reduced-motion: reduce) { .stage-full:hover svg { transform: none; } }
 #weather .weather-now { margin-left: 8px; color: var(--app-muted); }
+
+/* Full screen without the Fullscreen API (iPhone Safari): the stage fills the window. */
+html.stage-pseudo-full, html.stage-pseudo-full body { overflow: hidden; }
+.stage.is-pseudo-full { position: fixed; inset: 0; z-index: 50; width: 100vw; height: 100vh; height: 100dvh; border: 0; background: #000; }
+.stage-turn { display: none; position: absolute; left: 50%; top: 14px; transform: translateX(-50%); margin: 0; padding: 6px 14px; border-radius: 999px;
+  background: rgba(251, 252, 249, 0.9); color: var(--ink); font-size: 13px; white-space: nowrap; pointer-events: none; z-index: 3; }
+@media (orientation: portrait) { .stage.is-full .stage-turn { display: block; } }
+
+/* A phone held sideways: the scene takes the whole screen height. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .app-head { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'brand readout' 'controls controls'; height: 64px; gap: 0 16px; }
+  .app-head .tagline { display: none; }
+  .app-head .readout { justify-content: flex-end; }
+  .stage { height: calc(100vh - 64px); height: calc(100svh - 64px); }
+}
+
+/* Touch controls over the scene (phones and tablets only), after Bruno Simon's:
+   a stick that appears under the left thumb, round buttons on the right. */
+.touchpad { position: absolute; inset: 0; z-index: 2; pointer-events: none; display: none; }
+body.has-touchpad .touchpad { display: block; }
+body.has-touchpad .stage-keys { display: none; }
+body.has-touchpad .stage-full { right: auto; left: 16px; top: 16px; bottom: auto; }
+body.has-touchpad .stage-board { right: auto; left: 50%; transform: translateX(-50%); top: 16px; bottom: auto; }
+.touchpad-zone { position: absolute; left: 0; top: 64px; bottom: 0; width: 55%; pointer-events: auto; touch-action: none; }
+.touchpad-ring { position: absolute; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%;
+  background: rgba(255, 255, 255, 0.28); border: 2px solid rgba(255, 255, 255, 0.75); box-shadow: 0 0 0 1px rgba(28, 43, 41, 0.25);
+  transition: opacity 0.15s; }
+.touchpad-ring.is-resting { left: 84px; top: calc(100% - 84px); opacity: 0.55; }
+.touchpad-knob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; border-radius: 50%;
+  background: rgba(255, 255, 255, 0.85); border: 1px solid rgba(28, 43, 41, 0.35); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2); }
+.touchpad-hint { position: absolute; left: 24px; bottom: 154px; margin: 0; padding: 3px 10px; border-radius: 999px;
+  background: rgba(251, 252, 249, 0.85); color: var(--ink); font-size: 12.5px; white-space: nowrap; }
+.touchpad-hint[hidden] { display: none; }
+.touchpad-buttons { position: absolute; right: 14px; bottom: 14px; display: grid; grid-template-columns: repeat(2, 64px);
+  grid-template-areas: 'auto auto' 'brake boost'; gap: 12px; justify-items: center; pointer-events: auto; }
+.touchpad-btn { width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; align-content: center; gap: 1px; padding: 0;
+  border: 2px solid rgba(255, 255, 255, 0.8); background: rgba(28, 43, 41, 0.42); color: #fff; font: 600 10.5px/1 var(--sans);
+  touch-action: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+.touchpad-btn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.touchpad-btn.is-auto { grid-area: auto; width: 52px; height: 52px; }
+.touchpad-btn.is-brake { grid-area: brake; }
+.touchpad-btn.is-boost { grid-area: boost; background: rgba(245, 165, 36, 0.85); border-color: #fff4dc; color: #1c2b29; }
+.touchpad-btn.is-down { transform: scale(0.94); background: rgba(28, 43, 41, 0.7); }
+.touchpad-btn.is-boost.is-down { background: #f5a524; }
+.touchpad-btn.is-auto[aria-pressed='true'] { background: #fde6bd; color: #1c2b29; }
+.touchpad-btn:focus-visible { outline: 3px solid #f5a524; outline-offset: 2px; }
+
+/* The page outside ?classic: the game on top at every size, the dashboard
+   below it filling one screen. The title bar holds the name and nothing else;
+   live numbers and the scene's settings live in the Control room tab. */
+body:not(.classic) { display: block; }
+body:not(.classic) .app-main { display: block; }
+body:not(.classic) .stage { height: min(70vh, 58vw); min-height: 300px; border-left: 0; border-bottom: 1px solid var(--line); }
+body:not(.classic) .panel { height: 100vh; height: 100svh; }
+body.has-room .app-head { display: flex; align-items: baseline; gap: 16px; height: 44px; padding: 0 20px; align-content: center; }
+body.has-room .app-head .brand { align-self: center; }
+body.has-room .app-head h1 { font-size: 21px; }
+body.has-room .app-head .readout, body.has-room .app-head .controls { display: none; }
+@media (max-width: 760px) {
+  body.has-room .app-head { padding: 0 14px; height: 40px; }
+  body.has-room .app-head h1 { font-size: 19px; }
+  body.has-room .app-head .tagline { display: none; }
+  body:not(.classic) .stage { height: 56vh; height: 56svh; min-height: 280px; }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  body.has-room .app-head { height: 36px; }
+  body.has-room .app-head .tagline { display: none; }
+  body:not(.classic) .stage { height: calc(100vh - 36px); height: calc(100svh - 36px); min-height: 0; }
+}

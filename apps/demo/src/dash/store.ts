@@ -4,6 +4,7 @@
  * policy, budget, loads...) and implements the DashboardControl the AI helper
  * drives. Views read a version number through useSyncExternalStore.
  */
+import type { Room } from '../room';
 import type { Policy, TransitionEvent } from '@frameslice/core';
 import {
   BUDGET_MAX_MS,
@@ -21,8 +22,9 @@ import {
   type SchedulerView,
 } from '@frameslice/dashboard';
 import type { Kind } from './model';
+import type { BenchControl } from '../bench';
 
-export type Tab = 'control' | 'monitor' | 'timeline' | 'graph' | 'deadlock' | 'helper' | 'about';
+export type Tab = 'control' | 'monitor' | 'timeline' | 'graph' | 'deadlock' | 'bench' | 'helper' | 'about';
 export type LockOrder = 'off' | 'same' | 'opposite';
 export type Recovery = 'preempt' | 'wait';
 
@@ -31,6 +33,12 @@ export interface DashOptions extends MountOptions {
   kinds?: Readonly<Record<string, Kind>>;
   /** Batches allowed on the GPU at once. */
   slots?: number;
+  /** The device benchmark (real scene only). */
+  bench?: BenchControl;
+  /** Scene settings and live numbers (real scene and simulation alike). */
+  room?: Room;
+  /** Tab to open first (?bench opens the Bench tab). */
+  startTab?: Tab;
 }
 
 /** Transitions kept for the job traces (about 30 s of a busy scheduler). */
@@ -71,6 +79,8 @@ export class DashStore {
   ) {
     this.policies = opts.policies ?? defaultPolicies();
     this.pressure = opts.pressure ?? 1;
+    if (opts.startTab) this.tab = opts.startTab;
+    if (opts.bench) this.offs.push(opts.bench.subscribe(() => this.bump()));
     this.slot = doc.createElement('div');
     this.slot.className = 'fs-dash fsx-helper';
     const f0 = currentFrame(sched.getTrace());

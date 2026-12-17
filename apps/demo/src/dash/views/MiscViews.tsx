@@ -13,8 +13,8 @@ export function HelperView() {
     return () => store.slot.remove();
   }, [store]);
   return (
-    <div className="grid max-w-[860px] gap-3">
-      <H icon={Bot} aside="It reads the scheduler’s numbers and can press the controls for you">
+    <div className="grid max-w-[860px] gap-4">
+      <H icon={Bot} aside="Reads the scheduler and can press its controls">
         Ask the helper
       </H>
       <div ref={host} />
@@ -25,22 +25,30 @@ export function HelperView() {
 export function AboutView() {
   const store = useDash();
   const about = store.opts.about;
-  return (
-    <div className="grid max-w-[780px] gap-4">
-      <H icon={Info}>{about?.title ?? 'About'}</H>
-      {about && (
-        <ul className="grid gap-2 text-[15px] leading-relaxed">
-          {about.items.map((item, i) => (
-            <li key={i} className="flex gap-2.5">
-              <span aria-hidden className="mt-[10px] size-1.5 shrink-0 rounded-full bg-pine" />
-              {item}
-            </li>
+  const cards = (about?.items ?? []).map(item => {
+    const m = /^(.*?): (real|made up)\. (.*)$/.exec(item);
+    return m ? { name: m[1]!, real: m[2] === 'real', text: m[3]! } : { name: '', real: true, text: item };
+  });
+  const group = (real: boolean, title: string) => (
+    <section className="grid gap-4">
+      <h3 className="font-display text-[18px] font-semibold tracking-[-0.01em]">{title}</h3>
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-2">
+        {cards
+          .filter(c => c.real === real)
+          .map((c, i) => (
+            <div key={i} className={'grid content-start gap-2 rounded-2xl border p-4 ' + (real ? 'bg-card' : 'border-held/40 bg-held/10')}>
+              {c.name && <span className="text-[15px] font-semibold">{c.name}</span>}
+              <span className="text-[14px] leading-6 text-muted-foreground">{c.text}</span>
+            </div>
           ))}
-        </ul>
-      )}
-      <p className="text-[14px] text-muted-foreground">
-        The older single-column dashboard is still here: add <code className="rounded bg-muted px-1">?classic</code> to the address.
-      </p>
+      </div>
+    </section>
+  );
+  return (
+    <div className="grid max-w-[1100px] gap-6">
+      <H icon={Info}>{about?.title ?? 'About'}</H>
+      {group(true, 'Real work the scheduler runs')}
+      {group(false, 'Made up for the demo')}
     </div>
   );
 }

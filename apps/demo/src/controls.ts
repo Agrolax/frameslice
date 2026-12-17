@@ -1,11 +1,13 @@
 /**
  * Driving controls on the page: arrow keys or WASD, Space to brake, Shift
  * to boost (Bruno's; it also works while the autopilot drives), P to
- * hand the wheel back to the autopilot. On a touch screen, hold the left or
- * right half of the scene to steer that way while driving forward, and both
- * halves to brake. Any key or touch turns the autopilot off.
+ * hand the wheel back to the autopilot. On a touch screen, a stick and
+ * buttons float over the scene (touchpad.ts). Without them (no stage given),
+ * holding the left or right half of the scene steers that way while driving
+ * forward, and both halves brake. Any key or touch turns the autopilot off.
  */
 import type { DriveInput } from './scene/vehicle';
+import { isTouchScreen, mountTouchPad, type PadState } from './touchpad';
 
 export interface DriveSink {
   input(i: DriveInput): void;
@@ -27,9 +29,10 @@ const KEYS: Record<string, 'up' | 'down' | 'left' | 'right' | 'brake' | 'boost'>
 };
 
 /** Starts listening; returns a function that stops. */
-export function attachControls(target: HTMLElement, sink: DriveSink): () => void {
+export function attachControls(target: HTMLElement, sink: DriveSink, stage?: HTMLElement): () => void {
   const held = new Set<string>();
   const touches = new Map<number, 'left' | 'right'>();
+  const pad: PadState = { throttle: 0, steer: 0, brake: false, boost: false };
 
   const send = () => {
     let throttle = 0;
@@ -48,8 +51,26 @@ export function attachControls(target: HTMLElement, sink: DriveSink): () => void
         steer = sides.has('left') ? 1 : -1;
       }
     }
-    sink.input({ throttle, steer, brake, boost: held.has('boost') });
+    throttle = Math.max(-1, Math.min(1, throttle + pad.throttle));
+    steer = Math.max(-1, Math.min(1, steer + pad.steer));
+    sink.input({ throttle, steer, brake: brake || pad.brake, boost: held.has('boost') || pad.boost });
   };
+
+  // Touch screens get the floating stick and buttons; a touch on any other
+  // screen (a laptop with a touch panel) brings them up too.
+  const touchpad = stage
+    ? mountTouchPad(stage, {
+        change: p => {
+          Object.assign(pad, p);
+          send();
+        },
+        autopilot: () => {
+          held.clear();
+          sink.autopilot(true);
+        },
+      })
+    : null;
+  if (touchpad && isTouchScreen()) touchpad.show();
 
   const typing = (e: KeyboardEvent) => {
     const el = e.target as HTMLElement | null;
@@ -82,6 +103,10 @@ export function attachControls(target: HTMLElement, sink: DriveSink): () => void
   };
   const pDown = (e: PointerEvent) => {
     if (e.pointerType !== 'touch') return;
+    if (touchpad) {
+      touchpad.show();
+      return;
+    }
     const r = target.getBoundingClientRect();
     touches.set(e.pointerId, e.clientX - r.left < r.width / 2 ? 'left' : 'right');
     send();
@@ -97,6 +122,7 @@ export function attachControls(target: HTMLElement, sink: DriveSink): () => void
   window.addEventListener('pointerup', pUp);
   window.addEventListener('pointercancel', pUp);
   return () => {
+    touchpad?.dispose();
     window.removeEventListener('keydown', down);
     window.removeEventListener('keyup', up);
     window.removeEventListener('blur', blur);

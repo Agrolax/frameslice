@@ -11,22 +11,24 @@
     <header class="app-head">
       <div class="brand">
         <h1>Frameslice</h1>
-        <p>An OS-style scheduler decides which of the world's jobs get GPU time each frame. The dashboard shows every decision.</p>
+        <p class="tagline">A scheduler picks which of the world’s jobs get GPU time, frame by frame.</p>
       </div>
-      <div class="status">
+      <div class="readout">
         <p id="mode" class="mode"></p>
         <p id="stats" class="mode" hidden></p>
-        <p id="quality" class="mode" hidden></p>
-        <p id="thread" class="mode" hidden></p>
+      </div>
+      <div class="controls">
         <p id="daytime" class="mode" hidden></p>
         <p id="weather" class="mode" hidden></p>
+        <p id="thread" class="mode" hidden></p>
+        <p id="quality" class="mode" hidden></p>
       </div>
     </header>
     <main class="app-main">
       <section class="stage">
         <canvas id="scene" aria-label="A jeep driving through endless sunny hills, rendered by scheduled jobs" tabindex="0"></canvas>
         <div id="note" class="stage-note" hidden></div>
-        <p class="stage-keys">Arrows or WASD to drive, Space brakes, Shift boosts, P for autopilot, F for full screen. On a phone, hold either half.</p>
+        <p class="stage-keys" aria-label="Keys: arrows or WASD drive, Shift boosts, Space brakes, P autopilot, F full screen"><span><kbd>WASD</kbd> drive</span><span><kbd>Shift</kbd> boost</span><span><kbd>Space</kbd> brake</span><span><kbd>P</kbd> autopilot</span><span><kbd>F</kbd> full screen</span></p>
       </section>
       <aside id="dashboard" class="panel"></aside>
     </main>

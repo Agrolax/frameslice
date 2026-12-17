@@ -28,6 +28,7 @@ import { Slider } from '@/components/ui/slider';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import { H, Tip, useDash } from '../bits';
+import { RoomPanel } from './RoomPanel';
 
 const POLICY_LOOK: Record<string, { icon: typeof Gauge; line: string }> = {
   FCFS: { icon: ListOrdered, line: 'Oldest ready job first. It stops at the first job that does not fit, so one big job holds up the rest.' },
@@ -70,14 +71,17 @@ export function ControlView() {
 
   return (
     <div className="grid max-w-[1100px] gap-6">
+      {opts.room && <RoomPanel room={opts.room} />}
+      {opts.room && (
+        <h2 className="pt-2 font-display text-[24px] font-semibold tracking-[-0.015em]">Scheduler</h2>
+      )}
       <section aria-labelledby="now-h" className="rounded-2xl border bg-card p-4 shadow-xs">
         <H icon={Sparkles}>
           <span id="now-h">Right now</span>
         </H>
-        <ul className="grid gap-1.5 text-[15px] leading-snug">
+        <ul className="grid min-h-12 content-start gap-2 text-[15px] leading-snug">
           {now.map((line, i) => (
             <li key={i} className="flex gap-2">
-              <span aria-hidden className="mt-[9px] size-1.5 shrink-0 rounded-full bg-primary" />
               {line}
             </li>
           ))}
@@ -101,7 +105,7 @@ export function ControlView() {
                 aria-checked={on}
                 onClick={() => control.setPolicy(key)}
                 className={cn(
-                  'flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left text-[14px] font-medium transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+                  'flex items-center gap-2 rounded-lg border px-4 py-2 text-left text-[14px] font-medium transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
                   on ? 'border-primary bg-primary/15' : 'bg-card hover:bg-accent',
                 )}
               >
@@ -116,7 +120,7 @@ export function ControlView() {
         {policyKey && <p className="mt-2 max-w-[70ch] text-[14px] text-muted-foreground">{POLICY_LOOK[policyKey]?.line}</p>}
       </section>
 
-      <section aria-label="Budget and pressure" className="grid gap-5 sm:grid-cols-2">
+      <section aria-label="Budget and pressure" className="grid gap-6 sm:grid-cols-2">
         <Knob
           icon={Timer}
           title="Frame budget"
@@ -171,7 +175,7 @@ export function ControlView() {
                 ))}
               </SelectContent>
             </Select>
-            <div className="flex min-w-[240px] flex-1 items-center gap-3">
+            <div className="flex min-w-[240px] flex-1 items-center gap-4">
               <Slider
                 aria-label="How many times heavier"
                 min={1}
@@ -187,9 +191,9 @@ export function ControlView() {
             {cap(heavy.jobs[heavyPick] ?? '')}. Try it under SJF (the heavy job starves) and under Priority (it runs first and every frame gets slow).
           </p>
           {Object.keys(loads).length > 0 && (
-            <div className="mt-3 flex flex-wrap gap-1.5">
+            <div className="mt-4 flex flex-wrap gap-2">
               {Object.entries(loads).map(([k, n]) => (
-                <span key={k} className="rounded-full bg-held/15 px-2.5 py-0.5 text-xs font-medium text-held">
+                <span key={k} className="rounded-full bg-held/15 px-2 py-1 text-xs font-medium text-held">
                   {opts.labels?.[k] ?? k} ×{n}
                 </span>
               ))}
@@ -207,12 +211,12 @@ export function ControlView() {
             const Icon = TILE_ICON[t.key];
             return (
               <Tip key={t.key} text={TILE_HINT[t.key]}>
-                <div className="rounded-xl border bg-card px-3 py-2.5">
-                  <div className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
+                <div className="rounded-lg border bg-card px-4 py-2">
+                  <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
                     <Icon className="size-4" aria-hidden />
                     {t.label}
                   </div>
-                  <div className="mt-0.5 flex items-baseline gap-1">
+                  <div className="mt-1 flex items-baseline gap-1">
                     <span
                       className={cn(
                         'num font-display text-[26px] leading-tight font-semibold',
@@ -252,7 +256,7 @@ function Knob(p: {
   const Icon = p.icon;
   return (
     <div className="rounded-2xl border bg-card p-4 shadow-xs">
-      <div className="mb-3 flex items-baseline justify-between">
+      <div className="mb-4 flex items-baseline justify-between">
         <span className="flex items-center gap-2 font-display text-[17px] font-semibold">
           <Icon className="size-[18px] text-pine" aria-hidden />
           {p.title}
@@ -260,7 +264,7 @@ function Knob(p: {
         <span className="num font-display text-xl font-semibold">{p.value}</span>
       </div>
       <Slider aria-label={p.title} min={p.min} max={p.max} step={p.step} value={[p.v]} disabled={p.disabled} onValueChange={([v]) => v !== undefined && p.onChange(v)} />
-      <p className="mt-2.5 text-[13.5px] text-muted-foreground">{p.hint}</p>
+      <p className="mt-2 text-[13.5px] text-muted-foreground">{p.hint}</p>
     </div>
   );
 }

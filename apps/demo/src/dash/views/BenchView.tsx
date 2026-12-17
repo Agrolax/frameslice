@@ -1,0 +1,363 @@
+import { useState, useSyncExternalStore } from 'react';
+import { Bot, ClipboardCopy, Download, Gauge, History, Play, Trash2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { cn } from '@/lib/utils';
+import { H, useDash } from '../bits';
+import { helperQuestion, summary, toCsv, type BenchControl, type BenchResult, type BenchRowData } from '../../bench';
+
+/** Checked with the dataviz validator on white: blue for no scheduler, marigold for the scheduler. */
+const SERIES = {
+  baseline: { color: '#3e7fc4', word: 'No scheduler' },
+  scheduled: { color: '#e0901a', word: 'Scheduler' },
+} as const;
+
+/** The page asks the helper through this event; the helper panel listens for it. */
+export const ASK_EVENT = 'frameslice:ask';
+
+function useBench(bench: BenchControl) {
+  return useSyncExternalStore(
+    fn => bench.subscribe(fn),
+    () => bench.state,
+  );
+}
+
+const when = (iso: string) => {
+  const d = new Date(iso);
+  return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+};
+
+function download(name: string, text: string, type: string) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function BenchView() {
+  const store = useDash();
+  const bench = store.opts.bench;
+  if (!bench) {
+    return (
+      <div className="grid max-w-[780px] gap-4">
+        <H icon={Gauge}>Benchmark</H>
+        <p className="text-[15px] text-muted-foreground">The benchmark needs the 3D scene, which is not running on this device.</p>
+      </div>
+    );
+  }
+  return <Bench bench={bench} />;
+}
+
+function Bench({ bench }: { bench: BenchControl }) {
+  const store = useDash();
+  const s = useBench(bench);
+  const [copied, setCopied] = useState(false);
+  const running = s.status === 'running';
+  const r = s.current;
+  const pct = Math.round((100 * s.done) / s.total);
+
+  const copy = async () => {
+    if (!r) return;
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(r, null, 2));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch {
+      download(`frameslice-bench-${r.at.slice(0, 10)}.json`, JSON.stringify(r, null, 2), 'application/json');
+    }
+  };
+  const ask = () => {
+    if (!r) return;
+    store.set('tab', 'helper');
+    // After the helper tab is on screen.
+    setTimeout(() => window.dispatchEvent(new CustomEvent(ASK_EVENT, { detail: helperQuestion(r) })), 50);
+  };
+
+  return (
+    <div className="grid max-w-[1100px] gap-6">
+      <section aria-labelledby="bench-h" className="rounded-2xl border bg-card p-4 shadow-xs">
+        <H icon={Gauge} aside="About 35 seconds">
+          <span id="bench-h">Benchmark this device</span>
+        </H>
+        <p className="max-w-[60ch] text-[15px] leading-6 text-muted-foreground">
+          Runs the scene with and without the scheduler at three GPU loads, then compares frame rates on this device. Keep this tab in front.
+        </p>
+        <div className="mt-4 flex flex-wrap items-center gap-4">
+          <Button onClick={() => bench.start()} disabled={!bench.canRun}>
+            <Play />
+            {running ? 'Running…' : r ? 'Run again' : 'Run benchmark'}
+          </Button>
+          <div className="flex min-w-[220px] flex-1 items-center gap-4" aria-live="polite">
+            {running ? (
+              <>
+                <div
+                  className="h-2 w-full max-w-[260px] overflow-hidden rounded-full bg-muted"
+                  role="progressbar"
+                  aria-valuenow={pct}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-label="Benchmark progress"
+                >
+                  <div className="h-full rounded-full bg-primary transition-[width] duration-500" style={{ width: `${Math.max(4, pct)}%` }} />
+                </div>
+                <span className="num text-[13.5px] whitespace-nowrap text-muted-foreground">
+                  {s.done + 1 > s.total ? s.total : s.done + 1} of {s.total}: {s.label}
+                </span>
+              </>
+            ) : s.status === 'error' ? (
+              <span className="text-[13.5px] text-starve">{s.error}</span>
+            ) : null}
+          </div>
+        </div>
+      </section>
+
+      {r && (
+        <section aria-labelledby="bench-result-h" className="grid gap-4">
+          <H
+            icon={Gauge}
+            aside={
+              <span className="num">
+                {when(r.at)}
+                {s.history[0]?.id !== r.id && ' (an earlier run)'}
+              </span>
+            }
+          >
+            <span id="bench-result-h">Result</span>
+          </H>
+          <Headline r={r} />
+          <dl className="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-2 text-[13.5px]">
+            {[
+              ['Drawing with', `${r.device.backend}, ${r.device.timed}`],
+              ['Quality', r.device.quality],
+              ['Scene runs on', r.device.thread],
+              ['Browser', r.device.browser],
+              ['Screen', r.device.screen],
+              ['CPU threads', r.device.cores ? String(r.device.cores) : 'not shown'],
+            ].map(([k, v]) => (
+              <div key={k} className="rounded-lg border bg-card px-4 py-2">
+                <dt className="text-muted-foreground">{k}</dt>
+                <dd className="m-0 font-medium">{v}</dd>
+              </div>
+            ))}
+          </dl>
+          <div className="grid gap-4 md:grid-cols-2">
+            <Bars r={r} pick={x => x.fps} title="Frames per second" unit="fps" better="higher is better" digits={0} />
+            <Bars r={r} pick={x => x.p95Ms} title="Slowest frames" unit="ms" better="lower is better; the line is 16.7 ms (60 fps)" digits={0} line={16.7} />
+          </div>
+          <ResultTable r={r} />
+          <div className="flex flex-wrap gap-2">
+            <Button variant="default" onClick={ask}>
+              <Bot />
+              Ask the helper about this
+            </Button>
+            <Button variant="outline" onClick={() => void copy()}>
+              <ClipboardCopy />
+              {copied ? 'Copied' : 'Copy as JSON'}
+            </Button>
+            <Button variant="outline" onClick={() => download(`frameslice-bench-${r.at.slice(0, 10)}.csv`, toCsv([r]), 'text/csv')}>
+              <Download />
+              Download CSV
+            </Button>
+          </div>
+        </section>
+      )}
+
+      {s.history.length > 0 && (
+        <section aria-labelledby="bench-hist-h" className="grid gap-4">
+          <H
+            icon={History}
+            aside={
+              <button
+                type="button"
+                className="text-[13px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                onClick={() => download('frameslice-bench-all.csv', toCsv(s.history), 'text/csv')}
+              >
+                Download all as CSV
+              </button>
+            }
+          >
+            <span id="bench-hist-h">Past runs on this device</span>
+          </H>
+          <ul className="grid gap-2">
+            {s.history.map(h => {
+              const m = summary(h);
+              const on = h.id === r?.id;
+              return (
+                <li key={h.id} className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => bench.show(h.id)}
+                    aria-current={on ? 'true' : undefined}
+                    className={cn(
+                      'num flex min-w-0 flex-1 flex-wrap items-baseline gap-x-4 rounded-lg border px-4 py-2 text-left text-[13.5px] outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      on ? 'border-primary bg-primary/10' : 'bg-card hover:bg-accent',
+                    )}
+                  >
+                    <span className="font-medium">{when(h.at)}</span>
+                    <span className="text-muted-foreground">
+                      {h.device.backend}, {h.device.quality}, {h.device.thread}
+                    </span>
+                    <span className="ml-auto">
+                      {m.base.toFixed(0)} to <b className="font-semibold">{m.sched.toFixed(0)} fps</b>
+                    </span>
+                  </button>
+                  <Button variant="ghost" size="icon" aria-label={`Forget the run from ${when(h.at)}`} onClick={() => bench.forget(h.id)}>
+                    <Trash2 />
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}
+
+function Headline({ r }: { r: BenchResult }) {
+  const m = summary(r);
+  const up = m.gain >= 0;
+  return (
+    <div className="flex flex-wrap items-end gap-x-8 gap-y-2 rounded-2xl border bg-card px-4 py-4">
+      <div>
+        <div className="text-[13px] text-muted-foreground">Average with the scheduler</div>
+        <div className="num font-display text-[34px] leading-none font-semibold">
+          {m.sched.toFixed(0)}
+          <span className="ml-1 text-[15px] font-normal text-muted-foreground">fps</span>
+        </div>
+      </div>
+      <div>
+        <div className="text-[13px] text-muted-foreground">Without it</div>
+        <div className="num font-display text-[24px] leading-none font-semibold text-muted-foreground">
+          {m.base.toFixed(0)}
+          <span className="ml-1 text-[14px] font-normal">fps</span>
+        </div>
+      </div>
+      <p className="m-0 max-w-[44ch] text-[14px]">
+        {Math.abs(m.gain) < 0.03
+          ? 'About the same either way: this device keeps up without help.'
+          : up
+            ? `${Math.round(m.gain * 100)}% more frames per second with the scheduler, because it leaves some optional GPU work out of each frame.`
+            : `${Math.round(-m.gain * 100)}% fewer frames per second with the scheduler: its bookkeeping cost more than the work it left out.`}
+      </p>
+    </div>
+  );
+}
+
+function Bars({
+  r,
+  pick,
+  title,
+  unit,
+  better,
+  digits,
+  line,
+}: {
+  r: BenchResult;
+  pick: (x: BenchRowData) => number;
+  title: string;
+  unit: string;
+  better: string;
+  digits: number;
+  line?: number;
+}) {
+  const pressures = [...new Set(r.rows.map(x => x.pressure))];
+  const max = Math.max(line ?? 0, ...r.rows.map(pick)) * 1.15 || 1;
+  const W = 360;
+  const H = 180;
+  const top = 18;
+  const base = H - 26;
+  const groupW = W / pressures.length;
+  const barW = 34;
+  const y = (v: number) => base - ((base - top) * v) / max;
+  return (
+    <figure className="m-0 rounded-2xl border bg-card p-4">
+      <figcaption className="mb-1 flex flex-wrap items-baseline justify-between gap-x-4">
+        <span className="font-medium">{title}</span>
+        <span className="text-[12.5px] text-muted-foreground">{better}</span>
+      </figcaption>
+      <div className="mb-1 flex gap-4 text-[12.5px] text-muted-foreground">
+        {Object.values(SERIES).map(s => (
+          <span key={s.word} className="inline-flex items-center gap-2">
+            <span aria-hidden className="size-2.5 rounded-sm" style={{ background: s.color }} />
+            {s.word}
+          </span>
+        ))}
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full" role="img" aria-label={`${title} by pressure, with and without the scheduler`}>
+        <line x1={0} x2={W} y1={base} y2={base} stroke="var(--border)" strokeWidth={1} />
+        {line !== undefined && (
+          <line x1={0} x2={W} y1={y(line)} y2={y(line)} stroke="var(--muted-foreground)" strokeWidth={1} strokeDasharray="3 4" opacity={0.6} />
+        )}
+        {pressures.map((p, gi) => {
+          const cx = groupW * gi + groupW / 2;
+          return (
+            <g key={p}>
+              {(['baseline', 'scheduled'] as const).map((mode, i) => {
+                const row = r.rows.find(x => x.pressure === p && x.mode === mode);
+                if (!row) return null;
+                const v = pick(row);
+                const x = cx + (i === 0 ? -barW - 1 : 1);
+                const h = Math.max(2, base - y(v));
+                const rad = Math.min(4, h / 2);
+                // Rounded at the data end only, flat on the baseline.
+                const d = `M${x},${base} V${base - h + rad} Q${x},${base - h} ${x + rad},${base - h} H${x + barW - rad} Q${x + barW},${base - h} ${x + barW},${base - h + rad} V${base} Z`;
+                return (
+                  <g key={mode}>
+                    <path d={d} fill={SERIES[mode].color}>
+                      <title>{`${SERIES[mode].word}, pressure ×${p}: ${v.toFixed(1)} ${unit}`}</title>
+                    </path>
+                    <text x={x + barW / 2} y={base - h - 5} textAnchor="middle" fontSize={12} fill="var(--foreground)" className="num">
+                      {v.toFixed(digits)}
+                    </text>
+                  </g>
+                );
+              })}
+              <text x={cx} y={H - 8} textAnchor="middle" fontSize={12.5} fill="var(--muted-foreground)">
+                pressure ×{p}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+    </figure>
+  );
+}
+
+function ResultTable({ r }: { r: BenchResult }) {
+  return (
+    <div className="overflow-x-auto rounded-2xl border bg-card shadow-xs">
+      <Table className="num text-[14px]">
+        <TableHeader className="bg-muted/60">
+          <TableRow className="hover:bg-transparent">
+            <TableHead className="px-4">Run</TableHead>
+            <TableHead className="px-4 text-right">Pressure</TableHead>
+            <TableHead className="px-4 text-right">fps</TableHead>
+            <TableHead className="px-4 text-right">Slowest frames</TableHead>
+            <TableHead className="px-4 text-right">Scene thread</TableHead>
+            <TableHead className="px-4 text-right">Work left out</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {r.rows.map((x, i) => (
+            <TableRow key={i}>
+              <TableCell className="px-4">
+                <span className="inline-flex items-center gap-2">
+                  <span aria-hidden className="size-2.5 rounded-sm" style={{ background: SERIES[x.mode].color }} />
+                  {SERIES[x.mode].word}
+                </span>
+              </TableCell>
+              <TableCell className="px-4 text-right">×{x.pressure}</TableCell>
+              <TableCell className="px-4 text-right font-medium">{x.fps.toFixed(0)}</TableCell>
+              <TableCell className="px-4 text-right">{x.p95Ms.toFixed(1)} ms</TableCell>
+              <TableCell className="px-4 text-right">{x.cpuMs.toFixed(1)} ms</TableCell>
+              <TableCell className="px-4 text-right">{x.skipped === null ? '–' : `${Math.round(x.skipped * 100)}%`}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  );
+}

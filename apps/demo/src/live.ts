@@ -387,10 +387,13 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
  * Runs the baseline and the scheduler at pressure ×1, ×2 and ×3, 4 seconds
  * each after 1.5 seconds to settle. About 33 seconds in all.
  */
-export async function runBench(run: SceneRun): Promise<BenchRow[]> {
+export const BENCH_STEPS = 6;
+
+export async function runBench(run: SceneRun, onStep?: (done: number, label: string) => void): Promise<BenchRow[]> {
   const rows: BenchRow[] = [];
   for (const pressure of [1, 2, 3]) {
     for (const mode of ['baseline', 'scheduled'] as const) {
+      onStep?.(rows.length, `${mode === 'baseline' ? 'No scheduler' : 'Scheduler'}, pressure ×${pressure}`);
       run.mode = mode;
       run.demo.setPressure(pressure);
       await sleep(1500);
@@ -410,5 +413,6 @@ export async function runBench(run: SceneRun): Promise<BenchRow[]> {
   }
   run.mode = 'scheduled';
   run.demo.setPressure(1);
+  onStep?.(rows.length, 'Done');
   return rows;
 }

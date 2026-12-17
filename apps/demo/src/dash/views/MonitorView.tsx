@@ -42,14 +42,14 @@ export function MonitorView() {
   };
 
   return (
-    <div className="grid gap-5">
+    <div className="grid gap-6">
       <div className="grid grid-cols-[repeat(auto-fit,minmax(120px,1fr))] gap-2">
         {SUMMARY.map(s => {
           const n = rows.filter(r => !r.mandatory && s.health.includes(r.health)).length;
           const Icon = s.icon;
           return (
-            <div key={s.label} className={cn('rounded-xl border bg-card px-3 py-2', n === 0 && 'opacity-60')}>
-              <div className={cn('flex items-center gap-1.5 text-[13px] font-medium', s.cls)}>
+            <div key={s.label} className={cn('rounded-lg border bg-card px-4 py-2', n === 0 && 'opacity-60')}>
+              <div className={cn('flex items-center gap-2 text-[13px] font-medium', s.cls)}>
                 <Icon className="size-4" aria-hidden />
                 {s.label}
               </div>
@@ -57,7 +57,7 @@ export function MonitorView() {
             </div>
           );
         })}
-        <div className="rounded-xl border bg-card px-3 py-2">
+        <div className="rounded-lg border bg-card px-4 py-2">
           <div className="text-[13px] font-medium text-muted-foreground">GPU time so far</div>
           <div className="num font-display text-[26px] leading-tight font-semibold">
             {totalMs >= 1000 ? (totalMs / 1000).toFixed(1) : totalMs.toFixed(0)}
@@ -71,7 +71,7 @@ export function MonitorView() {
           <TableHeader className="bg-muted/60">
             <TableRow className="hover:bg-transparent">
               {COLS.map(c => (
-                <TableHead key={c.key} className={cn('px-3', c.right && 'text-right')} aria-sort={sort.key === c.key ? (sort.desc ? 'descending' : 'ascending') : undefined}>
+                <TableHead key={c.key} className={cn('px-4', c.right && 'text-right')} aria-sort={sort.key === c.key ? (sort.desc ? 'descending' : 'ascending') : undefined}>
                   <Tip text={c.tip}>
                     <button
                       type="button"
@@ -84,7 +84,7 @@ export function MonitorView() {
                   </Tip>
                 </TableHead>
               ))}
-              <TableHead className="px-3">
+              <TableHead className="px-4">
                 <Tip text={`Last 32 frames, oldest left. Tall = ran, orange = held back, purple = nothing to do`}>
                   <span>Activity</span>
                 </Tip>
@@ -101,48 +101,48 @@ export function MonitorView() {
                 className={cn('cursor-pointer outline-none focus-visible:bg-primary/10', r.health === 'starving' && 'bg-starve/6')}
                 aria-label={`${r.label}: open its timeline`}
               >
-                <TableCell className="px-3">
+                <TableCell className="px-4">
                   <div className="flex items-center gap-2">
                     <Dot color={r.color} />
                     <span className={cn('font-medium', r.mandatory && 'text-muted-foreground')}>{r.label}</span>
                     <KindTag kind={r.kind} />
                   </div>
                 </TableCell>
-                <TableCell className="px-3">{r.mandatory ? <span className="text-xs text-muted-foreground">every frame</span> : <HealthPill health={r.health} />}</TableCell>
-                <TableCell className="num px-3 text-right">
+                <TableCell className="px-4">{r.mandatory ? <span className="text-xs text-muted-foreground">every frame</span> : <HealthPill health={r.health} />}</TableCell>
+                <TableCell className="num px-4 text-right">
                   {r.mandatory ? (
                     '–'
                   ) : r.effectivePriority > r.basePriority + 0.05 ? (
                     <span>
-                      {r.basePriority} <span className="text-muted-foreground">→</span> <b className="font-semibold text-ran">{r.effectivePriority.toFixed(1)}</b>
+                      {r.basePriority} <span className="text-muted-foreground">to</span> <b className="font-semibold text-ran">{r.effectivePriority.toFixed(1)}</b>
                     </span>
                   ) : (
                     r.basePriority
                   )}
                 </TableCell>
-                <TableCell className="num px-3 text-right">
+                <TableCell className="num px-4 text-right">
                   <div className="flex items-center justify-end gap-2">
                     <span className="h-1.5 w-10 overflow-hidden rounded-full bg-muted" aria-hidden>
                       <span className={cn('block h-full rounded-full', r.budgetPct > 50 ? 'bg-held' : 'bg-pine/70')} style={{ width: `${Math.min(100, r.budgetPct)}%` }} />
                     </span>
                     {fmtMs(r.estMs)} ms
                   </div>
-                  <div className="text-[11.5px] text-muted-foreground">measured {r.avgMs === null ? '–' : fmtMs(r.avgMs)}</div>
+                  <div className="text-[12px] text-muted-foreground">measured {r.avgMs === null ? '–' : fmtMs(r.avgMs)}</div>
                 </TableCell>
-                <TableCell className="num px-3 text-right">{r.mandatory ? '–' : `${r.sharePct.toFixed(0)}%`}</TableCell>
-                <TableCell className="num px-3 text-right">
+                <TableCell className="num px-4 text-right">{r.mandatory ? '–' : `${r.sharePct.toFixed(0)}%`}</TableCell>
+                <TableCell className="num px-4 text-right">
                   <div className={cn(r.waitNow >= STARVE_FRAMES && 'font-semibold text-starve')}>{r.mandatory ? '–' : `${r.waitNow} f`}</div>
                   {!r.mandatory && (
-                    <div className="text-[11.5px] text-muted-foreground">
+                    <div className="text-[12px] text-muted-foreground">
                       worst {r.worstWait}
-                      {r.held > 0 && <span className="text-held"> · held {r.held}</span>}
+                      {r.held > 0 && <span className="text-held">, held {r.held}</span>}
                     </div>
                   )}
                 </TableCell>
-                <TableCell className="num px-3 text-right text-muted-foreground">
+                <TableCell className="num px-4 text-right text-muted-foreground">
                   {r.lastRanAgo === null ? 'never' : r.lastRanAgo === 0 ? 'now' : `${r.lastRanAgo} f ago`}
                 </TableCell>
-                <TableCell className="px-3">
+                <TableCell className="px-4">
                   <Strip beats={r.spark.slice(-32)} cell={3} />
                 </TableCell>
               </TableRow>
@@ -150,12 +150,12 @@ export function MonitorView() {
           </TableBody>
         </Table>
       </div>
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px] text-muted-foreground">
-        <span className="inline-flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-[13px] text-muted-foreground">
+        <span className="inline-flex items-center gap-2">
           <ChartGantt className="size-4" aria-hidden /> Click a job to see its whole timeline
         </span>
         {(['ran', 'held', 'idle', 'busy'] as Beat[]).map(b => (
-          <span key={b} className="inline-flex items-center gap-1.5">
+          <span key={b} className="inline-flex items-center gap-2">
             <span className="inline-block h-3 w-1.5 rounded-[1px]" style={{ background: BEAT_VAR[b] }} />
             {BEAT_WORD[b]}
           </span>
