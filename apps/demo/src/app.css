@@ -24,6 +24,9 @@ body { display: flex; flex-direction: column; }
 .app-head h1 { margin: 0; font: 700 23px/1.1 var(--display); letter-spacing: -0.02em; flex: none; }
 .app-head p { margin: 0; color: var(--app-muted); font-size: 14px; }
 .app-head .tagline { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.app-head .docs-link { flex: none; margin-left: auto; font-size: 14px; font-weight: 500; color: var(--ink); text-decoration: none;
+  padding: 2px 12px; border: 1px solid var(--line); border-radius: 999px; background: #fff; }
+.app-head .docs-link:hover { border-color: var(--ink); }
 .app-head .readout { grid-area: readout; display: flex; gap: 14px; justify-content: flex-end; min-width: 0; height: 26px; }
 .app-head .controls { grid-area: controls; display: flex; gap: 0 18px; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain;
   scrollbar-width: none; height: 28px; align-items: center; }
@@ -168,7 +171,7 @@ body:not(.classic) .app-main { display: block; }
 body:not(.classic) .stage { height: min(70vh, 58vw); min-height: 300px; border-left: 0; border-bottom: 1px solid var(--line); }
 body:not(.classic) .panel { height: 100vh; height: 100svh; }
 body.has-room .app-head { display: flex; align-items: baseline; gap: 16px; height: 44px; padding: 0 20px; align-content: center; }
-body.has-room .app-head .brand { align-self: center; }
+body.has-room .app-head .brand { align-self: center; flex: 1; min-width: 0; }
 body.has-room .app-head h1 { font-size: 21px; }
 body.has-room .app-head .readout, body.has-room .app-head .controls { display: none; }
 @media (max-width: 760px) {

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo } from 'react';
-import { Activity, Bot, ChartGantt, FlaskConical, Gauge, Info, Lock, OctagonX, Pause, Play, SlidersHorizontal, StepForward, Waypoints } from 'lucide-react';
+import { Activity, BookOpen, Bot, ChartGantt, FlaskConical, Gauge, Info, Lock, OctagonX, Pause, Play, SlidersHorizontal, StepForward, Waypoints } from 'lucide-react';
 import { findDeadlock } from '@frameslice/core';
 import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -93,6 +93,15 @@ function Shell() {
             </Tip>
           );
         })}
+        <Tip text="How WebGL 2 and WebGPU work, and the code guide" side="right">
+          <a
+            href="/docs"
+            className="mt-auto flex w-[64px] flex-col items-center gap-1 rounded-lg py-2 text-center text-[11.5px] leading-tight font-medium outline-none transition-colors hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-primary max-[760px]:hidden"
+          >
+            <BookOpen className="size-5" aria-hidden />
+            Docs
+          </a>
+        </Tip>
       </nav>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <TopBar />
