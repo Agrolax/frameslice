@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Meter, busyWork } from '../../apps/demo/src/live';
-import { governorFindings, toCsv, helperQuestion, type BenchResult } from '../../apps/demo/src/bench';
+import { findings, governorFindings, toCsv, helperQuestion, type BenchResult } from '../../apps/demo/src/bench';
 import { LabStore } from '../../apps/demo/src/lab';
 import { shortPolicy, LAB_DEFAULTS, type LabReport } from '../../apps/demo/src/tuner';
 
@@ -79,10 +79,39 @@ describe('governor bench', () => {
   it('says what each setup did, with the policies that ran', () => {
     const f = governorFindings(r);
     expect(f).toHaveLength(3);
-    expect(f[0]).toContain('SJF by hand: 720 missed frames a minute');
+    expect(f[0]).toContain('SJF by hand: 48 new frames a second, 720 missed a minute');
     expect(f[1]).toContain('SJF, then Priority + aging');
     expect(f[1]).toContain('0.9 s');
     expect(f[2]).toContain('72% of the pixels');
+  });
+
+  it('compares the setups at a light and a heavy load', () => {
+    const two: BenchResult = {
+      ...r,
+      rows: [
+        ...r.rows.map(x => ({ ...x, load: 'light' as const })),
+        ...r.rows.map(x => ({ ...x, pressure: 8, load: 'heavy' as const })),
+      ],
+    };
+    const f = governorFindings(two);
+    expect(f).toHaveLength(6);
+    expect(f[0]).toMatch(/^Light load, SJF by hand/);
+    expect(f[3]).toMatch(/^Heavy load \(×8\), SJF by hand/);
+    expect(f[4]).toContain('1 switch)');
+  });
+
+  it('flags a run that gave the scheduler less time than a frame', () => {
+    const tight: BenchResult = {
+      ...r,
+      kind: 'full',
+      rows: [
+        { mode: 'baseline', quality: 'low', pressure: 1, budgetMs: 16, missTargetMs: 16.7, fps: 60, drawnFps: 60, p95Ms: 17, cpuMs: 3, gpuMs: 1, heldBack: null, leftOut: null },
+        { mode: 'scheduled', quality: 'low', pressure: 1, budgetMs: 8, missTargetMs: 16.7, fps: 60, drawnFps: 60, p95Ms: 17, cpuMs: 3, gpuMs: 1, heldBack: 0, leftOut: 0.3 },
+      ],
+    };
+    expect(findings(tight)[0]).toContain('like-for-like');
+    expect(findings(tight)[0]).toContain('8 ms a frame');
+    expect(findings({ ...tight, rows: tight.rows.map(x => ({ ...x, budgetMs: 16 })) }).join(' ')).not.toContain('8 ms a frame');
   });
 
   it('puts the new columns in the CSV and the helper question', () => {

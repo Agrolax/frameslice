@@ -98,36 +98,37 @@ function Bench({ bench }: { bench: BenchControl }) {
   return (
     <div className="grid max-w-[1100px] gap-6">
       <section aria-labelledby="bench-h" className="rounded-2xl border bg-card p-4 shadow-xs">
-        <H icon={Gauge} aside={kind === 'full' ? 'Up to 2 minutes' : 'About 25 seconds'}>
+        <H icon={Gauge} aside={kind === 'full' ? 'Up to 2 minutes' : kind === 'governor' ? 'About 45 seconds' : 'About 25 seconds'}>
           <span id="bench-h">Benchmark this device</span>
         </H>
         <p className="max-w-[62ch] text-[15px] leading-6 text-muted-foreground">
           {kind === 'governor'
-            ? 'Keeps the Simulation load on and measures three setups on it: the policy you picked, the governor, and the governor with dynamic resolution. Keep this tab in front.'
+            ? 'Keeps the Simulation load on and measures three setups on it, first at the scene’s own load, then with every GPU layer drawn 8 times over: the policy you picked, the governor, and the governor with dynamic resolution. Keep this tab in front.'
             : 'Runs the scene with and without the scheduler while the GPU load climbs, until this device runs out of time per frame. Keep this tab in front.'}
         </p>
-        <div className="mt-4 grid gap-4 sm:grid-cols-[auto_1fr] sm:items-center">
+        <div className="mt-4 grid gap-4 sm:grid-cols-[max-content_1fr] sm:items-center">
           <ToggleGroup
             type="single"
             value={kind}
             onValueChange={v => v && setKind(v as BenchKind)}
             disabled={running}
             aria-label="How much to measure"
+            className="flex-wrap"
           >
-            <ToggleGroupItem value="quick" className="h-10 px-4">
+            <ToggleGroupItem value="quick" className="h-10 flex-none px-4">
               Quick: this quality
             </ToggleGroupItem>
-            <ToggleGroupItem value="full" className="h-10 px-4">
+            <ToggleGroupItem value="full" className="h-10 flex-none px-4">
               Full: low, medium, high
             </ToggleGroupItem>
-            <ToggleGroupItem value="governor" className="h-10 px-4">
+            <ToggleGroupItem value="governor" className="h-10 flex-none px-4">
               Governor
             </ToggleGroupItem>
           </ToggleGroup>
           <div className={cn('flex items-center gap-2', kind === 'governor' && 'invisible')}>
             <Switch id="bench-tight" checked={tight} onCheckedChange={setTight} disabled={running} />
             <Label htmlFor="bench-tight" className="text-[14px] font-normal">
-              Half the frame budget (8 ms), like a slower device
+              Give the scheduler only 8 ms (stress test, not like for like)
             </Label>
           </div>
         </div>
@@ -189,6 +190,7 @@ function Bench({ bench }: { bench: BenchControl }) {
               ['Drawing with', `${r.device.backend}, ${r.device.timed}`],
               ['Started at', `${r.device.quality} quality`],
               ['Scheduler budget', `${r.rows.find(x => x.mode === 'scheduled')?.budgetMs ?? 16} ms`],
+              ['Misses counted against', `${(r.rows[0]?.missTargetMs ?? FRAME_MS).toFixed(1)} ms, every row`],
               ['Scene runs on', r.device.thread],
               ['Browser', r.device.browser],
               ['Screen', r.device.screen],
@@ -441,6 +443,7 @@ function GovernorTable({ r }: { r: BenchResult }) {
       <Table className="num text-[14px]">
         <TableHeader className="bg-muted/60">
           <TableRow className="hover:bg-transparent">
+            <TableHead className="px-4">Load</TableHead>
             <TableHead className="px-4">Setup</TableHead>
             <TableHead className="px-4">Policies that ran</TableHead>
             <TableHead className="px-4 text-right">New frames a second</TableHead>
@@ -456,6 +459,7 @@ function GovernorTable({ r }: { r: BenchResult }) {
         <TableBody>
           {r.rows.map((x, i) => (
             <TableRow key={i}>
+              <TableCell className="px-4">{x.load === 'heavy' ? `Heavy, ×${x.pressure}` : x.load === 'light' ? 'Light' : '–'}</TableCell>
               <TableCell className="px-4 font-medium">{x.setup ? SETUP_WORD[x.setup] : x.mode}</TableCell>
               <TableCell className="px-4">
                 <span className="flex flex-wrap items-center gap-x-2 gap-y-1">

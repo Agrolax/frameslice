@@ -14,6 +14,7 @@ import {
   type GovPolicy,
   type GovernorSignals,
   type Load,
+  type Pacing,
 } from "@frameslice/core";
 import { defaultPolicies } from "@frameslice/dashboard";
 import {
@@ -24,6 +25,12 @@ import {
   type BenchRow,
   type SceneRun,
 } from "./live";
+
+/** Share of display frames missed, from missed frames a minute and the frame target. */
+export function missShare(missesPerMin: number, targetMs: number): number {
+  const perSecond = 1000 / Math.max(1, targetMs);
+  return Math.max(0, missesPerMin) / 60 / perSecond;
+}
 
 export interface LabSettings {
   /** The governor picks the policy. */
@@ -145,7 +152,13 @@ export function createLab(run: SceneRun): Lab {
     const fresh = trace.filter((r) => r.frame > lastFrame);
     if (fresh.length) lastFrame = fresh.at(-1)!.frame;
     if (run.mode !== "scheduled" || run.paused || fresh.length === 0) return;
-    const step = gov.observe(now, fresh, run.sched.getJobs());
+    const st = run.stats();
+    const pacing: Pacing = {
+      p95Ms: st.p95Ms,
+      targetMs: run.meter.targetMs,
+      missShare: missShare(st.missesPerMin, run.meter.targetMs),
+    };
+    const step = gov.observe(now, fresh, run.sched.getJobs(), pacing);
     signals = step.signals;
     if (settings.auto && shortPolicy(run.sched.policy.name) !== step.policy) {
       const make = factories[step.policy];
@@ -161,7 +174,6 @@ export function createLab(run: SceneRun): Lab {
         kind: "policy",
       });
     }
-    const st = run.stats();
     if (settings.dynRes) {
       const r = res.observe(now, {
         demand: step.signals.demand,
@@ -169,6 +181,7 @@ export function createLab(run: SceneRun): Lab {
         frameP95Ms: st.p95Ms,
         targetMs: run.meter.targetMs,
         cpuMs: st.cpuMs,
+        missShare: pacing.missShare,
       });
       scaleReason = r.reason;
       if (r.changed) {
@@ -277,6 +290,15 @@ export function createLab(run: SceneRun): Lab {
 
 /** Load the governor run uses when the Simulation sliders are at zero. */
 export const BENCH_LOAD = { cpuMs: 4, gpuLoad: 12 } as const;
+/**
+ * The governor run measures each setup twice: at the scene's own load, where
+ * a good governor changes nothing, and with every GPU layer drawn 8 times
+ * over, where the frame no longer fits and the setups differ.
+ */
+export const GOV_LOADS = [
+  { load: "light", pressure: 1, word: "light load" },
+  { load: "heavy", pressure: 8, word: "heavy load (×8)" },
+] as const;
 const GOV_SETTLE_MS = 2000;
 const GOV_MEASURE_MS = 5000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -325,12 +347,14 @@ export async function runLabBench(
   ] as const;
   const rows: BenchRow[] = [];
   const startBudget = run.sched.frameBudgetMs;
+  const steps = GOV_LOADS.flatMap((l) => setups.map((x) => ({ ...x, ...l })));
   try {
     run.mode = "scheduled";
-    for (let i = 0; i < setups.length; i++) {
-      const x = setups[i]!;
-      onStep?.(i, setups.length, x.label);
+    for (let i = 0; i < steps.length; i++) {
+      const x = steps[i]!;
+      onStep?.(i, steps.length, `${x.label}, ${x.word}`);
       run.sched.policy = manual;
+      run.demo.setPressure(x.pressure);
       lab.set({
         ...load,
         powerSave: saved.powerSave,
@@ -358,9 +382,11 @@ export async function runLabBench(
       const rep = lab.report();
       rows.push({
         mode: "scheduled",
-        pressure: 1,
+        pressure: x.pressure,
+        load: x.load,
         quality: run.demo.quality.name,
         budgetMs: run.sched.frameBudgetMs,
+        missTargetMs: run.meter.targetMs,
         fps: run.meter.fps,
         drawnFps: run.meter.drawnFps,
         p95Ms: run.meter.p95Ms,
@@ -384,9 +410,10 @@ export async function runLabBench(
     lab.set({ auto: false, dynRes: false });
     run.sched.policy = manual;
     run.sched.frameBudgetMs = startBudget;
+    run.demo.setPressure(1);
     lab.set(saved);
     lab.reset();
   }
-  onStep?.(setups.length, setups.length, "Done");
+  onStep?.(steps.length, steps.length, "Done");
   return rows;
 }

@@ -1,3 +1,4 @@
+import { frameGpuTime, tapSpans, type PassTime } from './gpu-time';
 import type { Adapter, BatchResult, JobId, PCB } from '@frameslice/core';
 import { InspectorBase, type RenderTarget, type WebGPURenderer } from 'three/webgpu';
 
@@ -368,6 +369,10 @@ export class ThreeAdapter implements Adapter {
   /** Newest GPU time per job, from the last timestamp readback that covered it. */
   private readonly latestMs = new Map<JobId, number>();
   private collecting = false;
+  /** End of the newest timed frame on the GPU clock, per kind of frame. */
+  private readonly lastEnd: Record<'base' | 'sched', number | null> = { base: null, sched: null };
+  /** Plain sum of the newest frame's pass times, before the overlap fix (for comparison). */
+  latestSummedMs: number | null = null;
   /** Passes not read yet: timestamp uid -> job and the frame it ran in. */
   private unread = new Map<string, { id: JobId; frame: number }>();
 
@@ -387,19 +392,29 @@ export class ThreeAdapter implements Adapter {
         // Read right away: the pool replaces its uid map on the next resolve.
         const pool = this.backend.timestampQueryPool?.['render'];
         if (!pool) return;
-        // Sum each job's passes per frame, and drop a frame if any pass of it is missing.
-        const sums = new Map<JobId, Map<number, number>>();
-        const broken = new Set<string>();
+        const spans = tapSpans(pool);
+        // Group the passes by batch (baseline frames and scheduler frames apart),
+        // and drop a batch if any pass of it is missing.
+        const batches = new Map<string, { base: boolean; frame: number; passes: PassTime<JobId>[]; broken: boolean }>();
         for (const [uid, { id, frame: f }] of wanted) {
-          const byFrame = sums.get(id) ?? new Map<number, number>();
-          sums.set(id, byFrame);
-          if (!pool.hasTimestampQuery(uid)) broken.add(`${id}:${f}`);
-          else byFrame.set(f, (byFrame.get(f) ?? 0) + pool.getTimestamp(uid));
+          const base = id === BASELINE_ID;
+          const key = `${base ? 'b' : 's'}${f}`;
+          let b = batches.get(key);
+          if (!b) batches.set(key, (b = { base, frame: f, passes: [], broken: false }));
+          if (!pool.hasTimestampQuery(uid)) {
+            b.broken = true;
+            continue;
+          }
+          const span = spans?.get(uid);
+          b.passes.push(span ? { id, ms: pool.getTimestamp(uid), start: span[0], end: span[1] } : { id, ms: pool.getTimestamp(uid) });
         }
-        for (const [id, byFrame] of sums) {
-          let newest = -Infinity;
-          for (const f of byFrame.keys()) if (f > newest && !broken.has(`${id}:${f}`)) newest = f;
-          if (newest > -Infinity) this.latestMs.set(id, byFrame.get(newest)!);
+        const sorted = [...batches.values()].filter(b => !b.broken && b.passes.length > 0).sort((a, b) => a.frame - b.frame);
+        for (const b of sorted) {
+          const kind = b.base ? 'base' : 'sched';
+          const t = frameGpuTime(b.passes, this.lastEnd[kind]);
+          if (t.end !== null) this.lastEnd[kind] = t.end;
+          for (const [id, ms] of t.perJob) this.latestMs.set(id, ms);
+          this.latestSummedMs = t.summedMs;
         }
       })
       .catch(() => {

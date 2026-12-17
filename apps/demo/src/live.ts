@@ -636,6 +636,12 @@ export interface BenchRow {
   leftOut: number | null;
   /** Pixels drawn per frame (canvas drawing buffer). */
   pixels?: number;
+  /** The frame time misses are counted against (ms); the same for both modes. */
+  missTargetMs?: number;
+  /** GPU time with every pass's time simply added up, as counted before Dec 17 night (ms). */
+  gpuSummedMs?: number | null;
+  /** Governor runs: the scene's own load, or heavy (pressure ×8). */
+  load?: 'light' | 'heavy';
 }
 
 export type BenchKind = 'quick' | 'full' | 'governor';
@@ -660,7 +666,7 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 /** Upper bound on the steps a run takes, for the progress bar. */
 export function benchSteps(o: BenchOptions): number {
-  if (o.kind === 'governor') return 3;
+  if (o.kind === 'governor') return 6;
   return (o.kind === 'full' ? QUALITY_ORDER.length : 1) * BENCH_PRESSURES[o.kind].length * 2;
 }
 
@@ -709,9 +715,12 @@ export async function runBench(
           const m0 = performance.now();
           const f0 = run.sched.getTrace().at(-1)?.frame ?? 0;
           const gpu: number[] = [];
+          const summed: number[] = [];
           const sampler = setInterval(() => {
             const g = mode === 'baseline' ? run.demo.adapter.baselineGpuMs : run.demo.adapter.lastGpuMs;
             if (g !== null && Number.isFinite(g)) gpu.push(g);
+            const raw = run.demo.adapter.latestSummedMs;
+            if (raw !== null && Number.isFinite(raw)) summed.push(raw);
           }, 100);
           await sleep(MEASURE_MS);
           clearInterval(sampler);
@@ -737,6 +746,8 @@ export async function runBench(
             minimapWaitMs: mode === 'scheduled' ? minimapWaitMs(run.sched, m0, performance.now()) : null,
             cpuMs: run.meter.cpuMs,
             gpuMs: gpu.length ? gpu.reduce((a, b) => a + b, 0) / gpu.length : null,
+            gpuSummedMs: summed.length ? summed.reduce((a, b) => a + b, 0) / summed.length : null,
+            missTargetMs: run.meter.targetMs,
             heldBack,
             leftOut,
             pixels: run.demo.drawPixels,

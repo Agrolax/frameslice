@@ -58,6 +58,25 @@ export interface GovernorStep {
   signals: GovernorSignals;
 }
 
+/** How the frames on screen are doing, from the page's frame meter. */
+export interface Pacing {
+  /** Slowest 5% of the gaps between new pictures, ms. */
+  p95Ms: number;
+  /** The frame time being aimed for, ms. */
+  targetMs: number;
+  /** Share of display frames that were missed (0 to 1). */
+  missShare: number;
+}
+
+/** Frames count as on time when the slowest 5% stay within this many targets and almost none are missed. */
+const ON_TIME_P95 = 1.25;
+const ON_TIME_MISS = 0.02;
+
+/** True when the screen is getting its frames on time: no reason to change anything. */
+export function onTime(p: Pacing): boolean {
+  return p.p95Ms <= p.targetMs * ON_TIME_P95 && p.missShare < ON_TIME_MISS;
+}
+
 export interface GovernorOptions {
   /** A ready job waiting this many frames counts as starving. */
   starveFrames?: number;
@@ -166,6 +185,7 @@ export class Governor {
     nowMs: number,
     frames: readonly FrameRecord[],
     jobs: readonly PCB[],
+    pacing?: Pacing,
   ): GovernorStep {
     // The policy it started with counts as just picked: hold it too.
     if (this.lastSwitchMs === Number.NEGATIVE_INFINITY)
@@ -204,7 +224,11 @@ export class Governor {
 
     let want: GovPolicy;
     let why: string;
-    if (starving) {
+    if (!starving && pacing && onTime(pacing)) {
+      // Frames are on time and nobody starves: a switch could only make things worse.
+      want = this.policy;
+      why = `Frames on time (slowest ${Math.round(pacing.p95Ms)} ms against ${Math.round(pacing.targetMs)}), so ${this.policy} stays`;
+    } else if (starving) {
       want = "Priority + aging";
       why = `${s.waiting} waited ${s.maxWaitFrames} frames, so aging lifts it`;
     } else if (this.load === "heavy" && starvedLately) {
@@ -257,6 +281,9 @@ export interface ResolutionInput {
   targetMs: number;
   /** The scene thread's own time per frame, ms. */
   cpuMs: number;
+  /** Share of display frames missed (0 to 1). When given, only frames that
+   * really reach the screen late count as strain, not the scheduler's estimates. */
+  missShare?: number;
 }
 
 export interface ResolutionStep {
@@ -309,10 +336,23 @@ export class ResolutionGovernor {
       this.reason = reason;
       return { scale: this.scale, changed: false, reason };
     };
+    // With the display's own misses to go by, fewer pixels only when frames
+    // really reach the screen late AND the scheduler is out of budget: the
+    // scheduler leaving work out is its job, not a reason to blur the picture.
+    const late =
+      s.missShare !== undefined
+        ? s.missShare > 0.05 || s.frameP95Ms > s.targetMs * 1.5
+        : true;
     const strained =
-      s.demand > 1.15 || s.missRate > 0.1 || s.frameP95Ms > s.targetMs * 1.5;
+      late &&
+      (s.demand > 1.15 ||
+        s.missRate > 0.1 ||
+        s.frameP95Ms > s.targetMs * 1.5);
     const calm =
-      s.demand < 0.7 && s.missRate < 0.02 && s.frameP95Ms < s.targetMs * 1.2;
+      s.demand < 0.7 &&
+      s.missRate < 0.02 &&
+      s.frameP95Ms < s.targetMs * 1.2 &&
+      (s.missShare === undefined || s.missShare < 0.01);
     const cpuBound = s.cpuMs > s.targetMs * 0.6;
 
     // Did the last drop help? If the work did not fall, the load is not in the pixels.

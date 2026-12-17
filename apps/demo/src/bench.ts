@@ -51,6 +51,12 @@ export interface BenchRowData {
   pixels?: number;
   /** Governor runs: the policies that ran, in order. */
   policies?: string[];
+  /** The frame time misses were counted against, for both modes (runs from Dec 17 night on). */
+  missTargetMs?: number;
+  /** GPU time with every pass simply added up, the way it was counted before Dec 17 night. */
+  gpuSummedMs?: number | null;
+  /** Governor runs: the scene's own load, or heavy (pressure ×8). */
+  load?: 'light' | 'heavy';
 }
 
 /** What each governor-run row measured, in plain words. */
@@ -190,7 +196,18 @@ function deviceFindings(r: BenchResult): string[] {
 }
 
 export function findings(r: BenchResult): string[] {
-  return [...deviceFindings(r), ...sceneFindings(r)];
+  return [...deviceFindings(r), ...budgetFindings(r), ...sceneFindings(r)];
+}
+
+/** A run that gave the scheduler less time than a frame is a stress test, not a like-for-like comparison. */
+function budgetFindings(r: BenchResult): string[] {
+  if (r.kind === 'governor') return [];
+  const sched = r.rows.find(x => x.mode === 'scheduled');
+  const target = sched?.missTargetMs ?? FRAME_MS;
+  if (!sched?.budgetMs || sched.budgetMs >= target * 0.75) return [];
+  return [
+    `The scheduler had ${sched.budgetMs} ms a frame here while the no-scheduler rows drew everything, so the scheduler rows draw less on purpose. Misses are counted against ${target.toFixed(1)} ms for both. For a like-for-like comparison, run it with the 8 ms switch off.`,
+  ];
 }
 
 function sceneFindings(r: BenchResult): string[] {
@@ -226,7 +243,7 @@ const pct = (x: number | null | undefined) => (x == null ? '' : (x * 100).toFixe
 
 export function toCsv(results: readonly BenchResult[]): string {
   const head =
-    'finished,backend,timed,quality,thread,browser,screen,cores,run,pressure,budget_ms,display_fps,new_frames_per_s,slowest_frames_ms,slowest_1pct_ms,missed_per_min,minimap_wait_ms,scene_thread_ms,gpu_ms,headroom_ms,frames_held_back,optional_work_left_out,old_work_left_out,setup,policies,switches,pixel_share,gpu,software,pixels';
+    'finished,backend,timed,quality,thread,browser,screen,cores,run,pressure,budget_ms,display_fps,new_frames_per_s,slowest_frames_ms,slowest_1pct_ms,missed_per_min,minimap_wait_ms,scene_thread_ms,gpu_ms,headroom_ms,frames_held_back,optional_work_left_out,old_work_left_out,setup,policies,switches,pixel_share,gpu,software,pixels,miss_target_ms,gpu_ms_passes_added_up,load';
   const lines = results.flatMap(r =>
     r.rows.map(x =>
       [
@@ -260,6 +277,9 @@ export function toCsv(results: readonly BenchResult[]): string {
         r.device.gpu ?? '',
         r.device.software === undefined ? '' : r.device.software ? 'yes' : 'no',
         x.pixels ?? '',
+        x.missTargetMs === undefined ? '' : x.missTargetMs.toFixed(1),
+        x.gpuSummedMs == null ? '' : x.gpuSummedMs.toFixed(2),
+        x.load ?? '',
       ]
         .map(v => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v)))
         .join(','),
@@ -273,7 +293,7 @@ export function helperQuestion(r: BenchResult): string {
   const d = r.device;
   const lines = r.rows.map(
     x =>
-      `${x.quality ?? d.quality}, ${x.setup ? `${SETUP_WORD[x.setup]} (${x.policies?.join(' then ') ?? ''}${x.scale !== undefined && x.scale < 1 ? `, ${Math.round(x.scale * 100)}% pixels` : ''})` : `${x.mode === 'baseline' ? 'no scheduler' : 'scheduler'}, x${x.pressure}`}: ${drawn(x).toFixed(0)} new fps, slowest ${x.p95Ms.toFixed(0)} ms` +
+      `${x.quality ?? d.quality}, ${x.load ? `${x.load} load, ` : ''}${x.setup ? `${SETUP_WORD[x.setup]} (${x.policies?.join(' then ') ?? ''}${x.scale !== undefined && x.scale < 1 ? `, ${Math.round(x.scale * 100)}% pixels` : ''})` : `${x.mode === 'baseline' ? 'no scheduler' : 'scheduler'}, x${x.pressure}`}: ${drawn(x).toFixed(0)} new fps, slowest ${x.p95Ms.toFixed(0)} ms` +
       (x.p99Ms !== undefined ? `, slowest 1% ${x.p99Ms.toFixed(0)} ms` : '') +
       (x.missesPerMin !== undefined ? `, ${x.missesPerMin.toFixed(0)} missed a minute` : '') +
       (x.minimapWaitMs != null ? `, minimap waited up to ${(x.minimapWaitMs / 1000).toFixed(1)} s` : '') +
@@ -287,7 +307,7 @@ export function helperQuestion(r: BenchResult): string {
     'Here are my benchmark results from this page. Explain in plain words what they show about the scheduler on my device, point out anything odd, and suggest one or two things to try next.',
     `Device: ${d.browser}, ${d.backend} (${d.timed}), scene on the ${d.thread}, screen ${d.screen}${d.cores ? `, ${d.cores} CPU threads` : ''}${d.touch ? ', touch screen' : ''}${d.gpu ? `, graphics: ${d.gpu}` : ''}${d.software ? ' (software renderer: the browser draws on the CPU, not the graphics card)' : ''}${r.rows[0]?.pixels ? `, ${(r.rows[0].pixels / 1e6).toFixed(2)} million pixels a frame` : ''}.`,
     r.kind === 'governor'
-      ? 'This run kept an artificial load on (real CPU busy work and extra GPU passes) and compared the policy picked by hand, the automatic governor, and the governor with dynamic resolution. Each setup settles for 2 s, then measures for 5 s.'
+      ? 'This run kept an artificial load on (real CPU busy work and extra GPU passes) and compared the policy picked by hand, the automatic governor, and the governor with dynamic resolution, first at the scene\'s own load and then with every GPU layer drawn 8 times over. Each setup settles for 2 s, then measures for 5 s.'
       : `Each step settles, then measures for a few seconds; the scheduler's budget is ${r.rows.find(x => x.mode === 'scheduled')?.budgetMs ?? 16} ms. Pressure makes every GPU layer draw that many times over.`,
     ...lines,
   ]
@@ -297,28 +317,34 @@ export function helperQuestion(r: BenchResult): string {
 
 /** Plain sentences for a governor run: how the governor compares with the policy picked by hand. */
 export function governorFindings(r: BenchResult): string[] {
-  const row = (k: BenchRowData['setup']) => r.rows.find(x => x.setup === k);
-  const man = row('manual');
-  const auto = row('auto');
-  const res = row('auto-res');
-  if (!man || !auto) return ['This run is missing a row, so there is nothing to compare.'];
+  const loads: Array<BenchRowData['load']> = r.rows.some(x => x.load) ? ['light', 'heavy'] : [undefined];
   const out: string[] = [];
-  const hand = man.policies?.[0] ?? 'the hand-picked policy';
   const miss = (x: BenchRowData) => x.missesPerMin ?? 0;
   const wait = (x: BenchRowData) => (x.minimapWaitMs ?? 0) / 1000;
-  out.push(
-    `${hand} by hand: ${miss(man).toFixed(0)} missed frames a minute, slowest 1% at ${(man.p99Ms ?? man.p95Ms).toFixed(0)} ms, minimap waited up to ${wait(man).toFixed(1)} s.`,
-  );
-  const went = auto.policies?.length ? auto.policies.join(', then ') : 'its pick';
-  out.push(
-    `The governor ran ${went}: ${miss(auto).toFixed(0)} missed frames a minute, slowest 1% at ${(auto.p99Ms ?? auto.p95Ms).toFixed(0)} ms, minimap waited up to ${wait(auto).toFixed(1)} s.`,
-  );
-  if (res) {
+  const slow = (x: BenchRowData) => (x.p99Ms ?? x.p95Ms).toFixed(0);
+  for (const load of loads) {
+    const rows = r.rows.filter(x => x.load === load);
+    const row = (k: BenchRowData['setup']) => rows.find(x => x.setup === k);
+    const man = row('manual');
+    const auto = row('auto');
+    const res = row('auto-res');
+    if (!man || !auto) continue;
+    const at = load === 'light' ? 'Light load' : load === 'heavy' ? `Heavy load (×${man.pressure})` : 'Under load';
+    const hand = man.policies?.[0] ?? 'the hand-picked policy';
     out.push(
-      `With dynamic resolution it drew ${Math.round((res.scale ?? 1) * 100)}% of the pixels on average: ${miss(res).toFixed(0)} missed frames a minute, ${drawn(res).toFixed(0)} new frames a second against ${drawn(auto).toFixed(0)} without it.`,
+      `${at}, ${hand} by hand: ${drawn(man).toFixed(0)} new frames a second, ${miss(man).toFixed(0)} missed a minute, slowest 1% at ${slow(man)} ms, minimap waited up to ${wait(man).toFixed(1)} s.`,
     );
+    const went = auto.policies?.length ? auto.policies.join(', then ') : 'its pick';
+    out.push(
+      `${at}, governor (${went}${auto.switches ? `, ${auto.switches} switch${auto.switches === 1 ? '' : 'es'}` : ', no switch'}): ${drawn(auto).toFixed(0)} new frames a second, ${miss(auto).toFixed(0)} missed a minute, slowest 1% at ${slow(auto)} ms, minimap waited up to ${wait(auto).toFixed(1)} s.`,
+    );
+    if (res) {
+      out.push(
+        `${at}, with dynamic resolution: ${Math.round((res.scale ?? 1) * 100)}% of the pixels on average, ${drawn(res).toFixed(0)} new frames a second, ${miss(res).toFixed(0)} missed a minute.`,
+      );
+    }
   }
-  return out;
+  return out.length ? out : ['This run is missing a row, so there is nothing to compare.'];
 }
 
 export class BenchControl {

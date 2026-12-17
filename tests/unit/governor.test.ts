@@ -106,3 +106,30 @@ describe('dynamic resolution', () => {
     expect(r.observe(3000, strained).scale).toBe(1); // locked for a while
   });
 });
+
+describe('headroom', () => {
+  const heavy = (n: number) => Array.from({ length: n }, (_, f) => ({ frame: f, budgetMs: 16, deferred: false, actualMs: 10, batch: [], decisions: [{ id: 2, name: 'sky', outcome: 'too-big' as const, costEstMs: 26, budgetLeftMs: 12 }] })) as unknown as FrameRecord[];
+
+  it('keeps the policy while frames are on time, even when the estimates look heavy', () => {
+    const g = new Governor('Priority + aging');
+    const onTime = { p95Ms: 17, targetMs: 16.7, missShare: 0 };
+    for (let i = 0; i < 10; i++) g.observe(i * 500, heavy(30), [], onTime);
+    expect(g.policy).toBe('Priority + aging');
+    expect(g.switches).toHaveLength(0);
+    expect(g.reason).toContain('on time');
+  });
+
+  it('acts once frames reach the screen late', () => {
+    const g = new Governor('Priority + aging');
+    const late = { p95Ms: 33, targetMs: 16.7, missShare: 0.3 };
+    for (let i = 0; i < 10; i++) g.observe(i * 500, heavy(30), [], late);
+    expect(g.policy).toBe('SJF');
+  });
+
+  it('keeps full resolution while the screen gets its frames on time', () => {
+    const r = new ResolutionGovernor();
+    const s = r.observe(0, { demand: 1.6, missRate: 0.5, frameP95Ms: 18, targetMs: 16.7, cpuMs: 4, missShare: 0 });
+    expect(s.scale).toBe(1);
+    expect(r.observe(0, { demand: 1.6, missRate: 0.5, frameP95Ms: 30, targetMs: 16.7, cpuMs: 4, missShare: 0.2 }).scale).toBe(0.875);
+  });
+});
