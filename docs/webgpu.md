@@ -248,8 +248,8 @@ with an OpenGL compositor, and a big part of why WebGPU is still behind a flag
 there. The exact cost of each step is our best reading of chrome://gpu, not
 something we measured inside the browser.
 
-What Frameslice does about it: after a 1.5 s warm-up it times the gaps between
-the first eight new pictures on WebGPU. If the middle value is over 100 ms, it
+What Frameslice does about it: after a 3 s warm-up it times the gaps between
+the next twelve new pictures on WebGPU. If the middle value is over 300 ms, it
 restarts on WebGL 2 and the renderer card says "WebGPU too slow in this
 browser, using WebGL 2". `?renderer=webgpu` skips that check, for testing.
 

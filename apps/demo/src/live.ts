@@ -558,9 +558,12 @@ export const TOO_SLOW = 'WebGPU too slow in this browser';
  * over SLOW_MS between new pictures moves the page to WebGL 2.
  */
 export class SlowProbe {
-  static readonly WARMUP_MS = 1500;
-  static readonly GAPS = 8;
-  static readonly SLOW_MS = 100;
+  // A phone can draw a few slow frames while it settles (shaders, uploads,
+  // thermal), so wait 3 s and switch only on a clear stall: 300 ms a picture
+  // over 12 pictures. A real broken path runs near one picture a second.
+  static readonly WARMUP_MS = 3000;
+  static readonly GAPS = 12;
+  static readonly SLOW_MS = 300;
   private start = -1;
   private last = -1;
   private gaps: number[] = [];

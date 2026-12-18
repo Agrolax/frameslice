@@ -70,7 +70,7 @@ flowchart TD
   S["startScene()"] --> K{"WebGPU adapter?"}
   K -->|real GPU| WG["three.js WebGPURenderer<br/>on WebGPU (WGSL)"]
   K -->|software or none| GL["same renderer<br/>on WebGL 2 (GLSL)"]
-  WG --> P{"first pictures<br/>over 100 ms each?"}
+  WG --> P{"pictures after 3 s<br/>over 300 ms each?"}
   P -->|yes| GL
   P -->|no| RUN["scheduler runs the jobs"]
   GL --> RUN

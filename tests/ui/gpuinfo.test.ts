@@ -70,6 +70,19 @@ describe('slow WebGPU probe', () => {
   it('leaves a 60 fps WebGPU alone and stops probing', () => {
     expect(run(16.7, 400).hit).toBe(false);
   });
+  it('leaves a slow start alone: 150 ms pictures for 4 s, then 60 fps', () => {
+    const p = new SlowProbe();
+    let t = 0;
+    let hit = false;
+    for (let i = 0; i < 400 && !hit; i++) {
+      t += t < 4000 ? 150 : 16;
+      hit = p.frame(t, true);
+    }
+    expect(hit).toBe(false);
+  });
+  it('leaves a steady 5 fps alone (slow, but not the broken path)', () => {
+    expect(run(200, 200).hit).toBe(false);
+  });
   it('ignores the warm-up and one long stall', () => {
     const p = new SlowProbe();
     let t = 0;
