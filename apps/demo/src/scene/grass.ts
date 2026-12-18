@@ -29,6 +29,7 @@ import {
   HalfFloatType,
   LinearFilter,
   Mesh,
+  type PerspectiveCamera,
   RGBAFormat,
   RepeatWrapping,
   Sphere,
@@ -70,6 +71,11 @@ import { frost, leafAutumn } from "./snow";
 /** His Terrain.js grass colour, and the dirt end of his terrain gradient. */
 export const BRUNO_GRASS = "#b8b62e";
 export const BRUNO_DIRT = "#ffa94e";
+
+/** A blade further out than where the round fade reaches this is never drawn (his threshold hides it at 0.5). */
+export const GRASS_SHOW_MIN = 0.45;
+/** Metres of slack in the view test, for camera tilt, hills and leaning blades. */
+export const GRASS_VIEW_SLACK = 6;
 
 /** Ground map: MAP x MAP cells of CELL metres, wrapping every SPAN = 64 m. */
 export const GRASS_MAP = 128;
@@ -129,6 +135,9 @@ export class Grass {
   readonly mesh: Mesh;
   /** Field centre (x, z). Uniform in the render group: refreshed every render. */
   readonly center: UniformNode<"vec2", Vector2>;
+  /** The camera's forward direction on the ground, and tan of half its horizontal field of view. */
+  private readonly viewFwd = uniform(new Vector2(0, 1)).setGroup(renderGroup);
+  private readonly viewTan = uniform(1).setGroup(renderGroup);
   readonly size: number;
   readonly blades: number;
   private readonly map: DataTexture;
@@ -232,6 +241,8 @@ export class Grass {
 
     const map = this.map;
     const center = this.center;
+    const viewFwd = this.viewFwd;
+    const viewTan = this.viewTan;
     mat.positionNode = Fn(() => {
       // Wrap around the centre (his).
       const p = attribute("position", "vec2");
@@ -239,6 +250,24 @@ export class Grass {
       const lx = mod(p.x.sub(center.x).add(halfSize), sizeU).sub(halfSize);
       const lz = mod(p.y.sub(center.y).add(halfSize), sizeU).sub(halfSize);
       const xz = vec2(lx, lz).add(center).toVar();
+
+      // Ours: skip the work for blades that cannot show. Nearly half the
+      // square is past the round fade (those blades were already hidden by
+      // the threshold at the end), and about a third is behind the camera or
+      // off the sides. Those collapse to one point before any texture read,
+      // so nothing on screen changes. The side test is loose on purpose
+      // (camera tilt, hills under the camera, blades leaning in).
+      const fade = grassFieldFade(xz, center, size).toVar();
+      const rel = xz.sub(vec2(cameraPosition.x, cameraPosition.z));
+      const ahead = rel.dot(viewFwd);
+      const side = abs(rel.x.mul(viewFwd.y).sub(rel.y.mul(viewFwd.x)));
+      const shows = fade
+        .greaterThan(GRASS_SHOW_MIN)
+        .and(ahead.greaterThan(-GRASS_VIEW_SLACK))
+        .and(side.lessThan(ahead.add(GRASS_VIEW_SLACK).mul(viewTan).mul(1.15).add(1)));
+      const out = vec3(xz.x, -10000, xz.y).toVar();
+      grassAmount.assign(0);
+      If(shows, () => {
 
       // Our ground map: height, grass amount, and whether the cell is baked for this square.
       const ground = texture(map, xz.div(SPAN)).toVar();
@@ -271,7 +300,7 @@ export class Grass {
       });
       const grass = ground.g
         .mul(valid)
-        .mul(grassFieldFade(xz, center, size))
+        .mul(fade)
         .toVar();
       // His terrainNode: the grass lies down where the wheels went.
       if (opts.tracks) grass.mulAssign(opts.tracks(xz).oneMinus());
@@ -325,7 +354,9 @@ export class Grass {
 
       // Hide blades with too little grass (his threshold), by moving them under the hill.
       vertexPosition.y.addAssign(step(grass.sub(0.4), 0.1).mul(-1000));
-      return vertexPosition;
+      out.assign(vertexPosition);
+      });
+      return out;
     })();
 
     this.mesh = new Mesh(geo, mat);
@@ -335,6 +366,20 @@ export class Grass {
     // Main view only: the minimap is drawn from 300 m up.
     this.mesh.layers.set(1);
     group.add(this.mesh);
+  }
+
+  /** Every frame, after the camera moved: what the blade culling needs. */
+  view(camera: PerspectiveCamera): void {
+    const e = camera.matrixWorld.elements;
+    // Camera looks down its -z axis.
+    const fx = -e[8]!;
+    const fz = -e[10]!;
+    const len = Math.hypot(fx, fz);
+    if (len > 1e-3) this.viewFwd.value.set(fx / len, fz / len);
+    else this.viewFwd.value.set(0, 0);
+    const tanY = Math.tan(((camera.fov / 2) * Math.PI) / 180);
+    // Looking straight down there is no forward on the ground: keep every blade.
+    this.viewTan.value = len > 1e-3 ? (tanY * camera.aspect) / len : 1e6;
   }
 
   /** Every frame: move the field and queue the ground cells that came into range. */

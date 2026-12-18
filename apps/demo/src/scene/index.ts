@@ -666,6 +666,8 @@ export async function createDemo(
       vehicle.x + vehicle.forwardX * ahead,
       vehicle.z + vehicle.forwardZ * ahead,
     );
+    camera.updateMatrixWorld();
+    grass.view(camera);
     sun.target.position.set(vehicle.x, vehicle.y, vehicle.z);
     const ld = cycle.lightDir.value;
     sun.position.set(
