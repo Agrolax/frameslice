@@ -8,9 +8,12 @@ import type { Input } from './player';
 const CSS = `
 .bi-hud{position:fixed;inset:0;pointer-events:none;font-family:ui-rounded,'SF Pro Rounded','Nunito','Segoe UI',system-ui,sans-serif;color:#3b2f27;z-index:5;-webkit-user-select:none;user-select:none}
 .bi-card{background:rgba(255,250,240,.92);border-radius:16px;box-shadow:0 2px 10px rgba(80,50,20,.10)}
-.bi-top{position:absolute;left:16px;top:16px;padding:12px 16px;max-width:300px}
+.bi-top{position:absolute;left:16px;top:16px;padding:12px 16px;max-width:300px;min-width:220px}
 .bi-title{font-weight:800;font-size:20px;letter-spacing:.2px;margin:0 0 6px}
 .bi-title a{color:inherit;text-decoration:none}
+.bi-mute{position:absolute;right:10px;top:10px;width:30px;height:30px;border:0;border-radius:50%;background:#f3e3c9;color:#5a4636;display:grid;place-items:center;cursor:pointer;pointer-events:auto;padding:0}
+.bi-mute svg{width:17px;height:17px}
+.bi-mute .off{display:none}.bi-mute.muted .on{display:none}.bi-mute.muted .off{display:block}
 .bi-back{font-size:12px;font-weight:600;color:#9b7b62;text-decoration:none;pointer-events:auto}
 .bi-log{list-style:none;margin:6px 0 0;padding:0;font-size:14px;line-height:1.45}
 .bi-log li{display:flex;gap:8px;align-items:baseline}
@@ -19,6 +22,11 @@ const CSS = `
 .bi-log li.done::before{background:#9bd17c}
 .bi-log li.sub{padding-left:16px;font-size:13px;color:#6d5a4b}
 .bi-log li.sub::before{width:6px;height:6px;background:#d8c2ae}
+.bi-hearts{display:none;gap:4px;margin-top:8px}
+.bi-hearts svg{width:22px;height:20px;transition:transform .2s}
+.bi-hearts svg.lost{opacity:.28;transform:scale(.8)}
+.bi-hearts.hurt{animation:bi-shake .35s}
+@keyframes bi-shake{25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
 .bi-inv{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .bi-inv span{font-size:12px;font-weight:700;padding:3px 8px;border-radius:999px;background:#f3e3c9}
 .bi-prompt{position:absolute;left:50%;bottom:150px;transform:translateX(-50%);padding:8px 14px;font-weight:700;font-size:15px;display:none;align-items:center;gap:8px}
@@ -43,7 +51,8 @@ const CSS = `
  .bi-help{display:none}
  .bi-prompt .bi-key,.bi-desk{display:none}
  .bi-phone{display:inline}
- .bi-top{left:10px;top:48px;padding:8px 12px;max-width:200px}
+ .bi-top{left:10px;top:48px;padding:8px 12px;max-width:200px;min-width:170px}
+ .bi-mute{width:26px;height:26px;right:8px;top:8px}
  .bi-title{font-size:16px;margin-bottom:2px}
  .bi-log{font-size:12px}
  .bi-log li.sub{font-size:11px}
@@ -58,6 +67,26 @@ const CSS = `
 .bi-round{pointer-events:auto;touch-action:none;width:72px;height:72px;border-radius:50%;border:0;font:inherit;font-weight:800;font-size:14px;background:rgba(255,250,240,.9);color:#3b2f27;box-shadow:0 2px 8px rgba(80,50,20,.2)}
 .bi-round.talk{background:#e8833a;color:#fff;width:84px;height:84px}
 .bi-round.talk.idle{opacity:.45}
+.bi-drive{display:none}
+.bi-driving .bi-touch .bi-stick,.bi-driving .bi-touch .bi-btns{display:none}
+.bi-driving .bi-drive{display:block}
+.bi-dash{position:absolute;right:16px;bottom:16px;padding:10px 14px;display:flex;gap:16px;align-items:center}
+.bi-dash b{display:block;font-size:22px;font-weight:800;line-height:1}
+.bi-dash small{display:block;font-size:11px;color:#9b8a7a;margin-top:2px}
+.bi-leave{pointer-events:auto;border:0;border-radius:999px;background:#f3e3c9;color:#5a4636;font:inherit;font-weight:700;font-size:13px;padding:7px 12px;cursor:pointer;margin-top:8px;display:none}
+.bi-driving .bi-leave{display:inline-block}
+.bi-pad{display:none}
+.bi-pad button{pointer-events:auto;touch-action:none;position:absolute;border:0;border-radius:50%;font:inherit;font-weight:800;font-size:15px;background:rgba(255,250,240,.9);color:#3b2f27;box-shadow:0 2px 8px rgba(80,50,20,.2);width:76px;height:76px}
+.bi-pad button.on{background:#f3e3c9;transform:scale(.94)}
+.bi-pad .gas{background:#e8833a;color:#fff;width:92px;height:92px}
+.bi-pad .gas.on{background:#c96a26}
+@media (pointer:coarse){
+ .bi-pad{display:block}
+ .bi-pad .left{left:18px;bottom:34px}.bi-pad .right{left:108px;bottom:34px}
+ .bi-pad .gas{right:18px;bottom:34px}.bi-pad .back{right:124px;bottom:30px;width:64px;height:64px;font-size:13px}
+ .bi-dash{right:12px;bottom:auto;top:56px;padding:6px 12px;gap:12px}
+ .bi-dash b{font-size:17px}
+}
 `;
 
 export interface LogLine {
@@ -82,6 +111,17 @@ export class Hud {
   private toastTimer = 0;
   private lastLog = '';
   private lastInv = '';
+  private readonly hearts: HTMLDivElement;
+  private lastHearts = '';
+  private readonly muteBtn: HTMLButtonElement;
+  /** Called when the sound button is pressed. */
+  onMute: (() => void) | null = null;
+  /** Called by the "Back to the island" button while driving. */
+  onLeave: (() => void) | null = null;
+  private kmh!: HTMLElement;
+  private clock!: HTMLElement;
+  private best!: HTMLElement;
+  private lastDash = '';
 
   constructor(input: Input) {
     const style = document.createElement('style');
@@ -91,10 +131,13 @@ export class Hud {
     root.className = 'bi-hud';
     root.innerHTML = `
       <div class="bi-card bi-top">
+        <button class="bi-mute" aria-label="Sound on or off"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8v4h3l4 3.5v-11L6 8Z" fill="currentColor"/><path class="on" d="M13 7.5a3.5 3.5 0 0 1 0 5M15.2 5.2a6.6 6.6 0 0 1 0 9.6"/><path class="off" d="m13.5 8 4 4m0-4-4 4"/></svg></button>
         <a class="bi-back" href="/">Frameslice demo</a>
         <h1 class="bi-title">Beacon Island</h1>
         <ul class="bi-log"></ul>
+        <div class="bi-hearts"></div>
         <div class="bi-inv"></div>
+        <button class="bi-leave">Back to the island</button>
       </div>
       <canvas class="bi-map" width="300" height="300"></canvas>
       <div class="bi-card bi-prompt"><span class="bi-key">E</span><span></span></div>
@@ -102,6 +145,10 @@ export class Hud {
       <div class="bi-card bi-toast"></div>
       <div class="bi-card bi-help"><b>WASD</b> or arrows to move, <b>Shift</b> to run<br><b>Space</b> to hop, <b>E</b> to talk, wheel to zoom</div>
       <div class="bi-end"><div class="bi-card"><h2>The light is back on</h2><p>Lumen's beam is turning again and the boats can find Beacon Island tonight. Thanks for playing.</p><button class="bi-btn">Keep exploring</button></div></div>
+      <div class="bi-drive">
+        <div class="bi-card bi-dash"><div><b class="kmh">0</b><small>km/h</small></div><div><b class="clock">0:00</b><small class="best">time</small></div></div>
+        <div class="bi-pad"><button class="left" aria-label="Steer left">&#9664;</button><button class="right" aria-label="Steer right">&#9654;</button><button class="back">Back</button><button class="gas">Gas</button></div>
+      </div>
       <div class="bi-touch">
         <div class="bi-stick"><div class="bi-nub"></div></div>
         <div class="bi-btns"><button class="bi-round hop">Hop</button><button class="bi-round talk idle">Talk</button></div>
@@ -111,6 +158,9 @@ export class Hud {
     this.map = q('.bi-map');
     this.log = q('.bi-log');
     this.inv = q('.bi-inv');
+    this.hearts = q('.bi-hearts');
+    this.muteBtn = q('.bi-mute');
+    this.muteBtn.addEventListener('click', () => this.onMute?.());
     this.promptEl = q('.bi-prompt');
     this.talk = q('.bi-talk');
     this.nameEl = q('.bi-name');
@@ -133,6 +183,11 @@ export class Hud {
     });
     q<HTMLButtonElement>('.bi-end .bi-btn').addEventListener('click', () => (this.endEl.style.display = 'none'));
     this.stick(q('.bi-stick'), q('.bi-nub'), input);
+    for (const k of ['gas', 'back', 'left', 'right'] as const) this.hold(q(`.bi-pad .${k}`), input, k);
+    q<HTMLButtonElement>('.bi-leave').addEventListener('click', () => this.onLeave?.());
+    this.kmh = q('.bi-dash .kmh');
+    this.clock = q('.bi-dash .clock');
+    this.best = q('.bi-dash .best');
     window.setTimeout(() => (this.help.style.opacity = '0'), 14000);
   }
 
@@ -168,6 +223,36 @@ export class Hud {
     base.addEventListener('pointercancel', end);
   }
 
+  /** A driving button: held while the finger is on it. */
+  private hold(btn: HTMLButtonElement, input: Input, key: keyof Input['pad']): void {
+    const set = (on: boolean) => {
+      input.pad[key] = on;
+      btn.classList.toggle('on', on);
+    };
+    btn.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      btn.setPointerCapture(e.pointerId);
+      set(true);
+    });
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) btn.addEventListener(ev, () => set(false));
+  }
+
+  /** Shows or hides the driving layout (pad, speed and clock, leave button). */
+  setDriving(on: boolean, input?: Input): void {
+    this.root.classList.toggle('bi-driving', on);
+    if (!on && input) for (const k of Object.keys(input.pad) as (keyof Input['pad'])[]) input.pad[k] = false;
+  }
+
+  dash(kmh: number, seconds: number, best: number): void {
+    const t = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+    const key = `${kmh}|${Math.floor(seconds)}|${best}`;
+    if (key === this.lastDash) return;
+    this.lastDash = key;
+    this.kmh.textContent = String(kmh);
+    this.clock.textContent = t(seconds);
+    this.best.textContent = Number.isFinite(best) ? `best ${t(best)}` : 'time';
+  }
+
   setLog(lines: LogLine[]): void {
     const key = JSON.stringify(lines);
     if (key === this.lastLog) return;
@@ -181,6 +266,33 @@ export class Hud {
         return li;
       }),
     );
+  }
+
+  setMuted(m: boolean): void {
+    this.muteBtn.classList.toggle('muted', m);
+  }
+
+  /** Hearts in the forest; max 0 hides them. */
+  /** The card's heading names the area Pip is in. */
+  setPlace(name: string): void {
+    const h = this.root.querySelector<HTMLElement>('.bi-title');
+    if (h) h.textContent = name;
+  }
+
+  setHearts(n: number, max: number): void {
+    const key = `${n}/${max}`;
+    if (key === this.lastHearts) return;
+    const hurt = this.lastHearts !== '' && n < Number(this.lastHearts.split('/')[0]);
+    this.lastHearts = key;
+    this.hearts.style.display = max > 0 ? 'flex' : 'none';
+    const heart =
+      '<path d="M11 19 2.6 10.6A5 5 0 0 1 11 4.1a5 5 0 0 1 8.4 6.5Z" fill="#e0362b" stroke="#7a1d16" stroke-width="1.5" stroke-linejoin="round"/><path d="M6 6.5a2.4 2.4 0 0 1 3-.6" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round" opacity=".8"/>';
+    this.hearts.innerHTML = Array.from({ length: max }, (_, i) => `<svg viewBox="0 0 22 20" class="${i < n ? '' : 'lost'}">${heart}</svg>`).join('');
+    if (hurt) {
+      this.hearts.classList.remove('hurt');
+      void this.hearts.offsetWidth;
+      this.hearts.classList.add('hurt');
+    }
   }
 
   setInventory(items: string[]): void {
@@ -221,6 +333,15 @@ export class Hud {
     window.clearTimeout(this.toastTimer);
     this.toastTimer = window.setTimeout(() => this.toastEl.classList.remove('on'), 2600);
   }
+
+  /** Shows a help line for a while (desktop only; phones have buttons). */
+  showHelp(html: string, ms = 12000): void {
+    this.help.innerHTML = html;
+    this.help.style.opacity = '1';
+    window.clearTimeout(this.helpTimer);
+    this.helpTimer = window.setTimeout(() => (this.help.style.opacity = '0'), ms);
+  }
+  private helpTimer = 0;
 
   hideHelp(): void {
     this.help.style.opacity = '0';

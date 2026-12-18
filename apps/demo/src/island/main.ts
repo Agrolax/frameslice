@@ -3,57 +3,70 @@
  * package. All per-frame work is a job given to @frameslice/kit; the panel
  * from @frameslice/kit/panel shows and changes the scheduler live.
  *
+ * The look is the main app's port of Bruno Simon's folio-2025 (MIT, see
+ * THIRD_PARTY_NOTICES.md): his shading, trees, bushes, flowers, grass, sea
+ * and sky. Two areas share one scene: Beacon Island around (0, 0) and the
+ * Tanglewood around (1000, 0). Walking through the ruins arch changes area.
+ * Tock's jeep, parked by the start, drives to Ember Pass around (2000, 0):
+ * the driving trial, on the main app's jeep model and driving code.
+ *
  * ?webgl forces the WebGL2 backend. ?panel opens the panel at start.
  */
 import {
-  CanvasTexture,
-  Color,
-  DirectionalLight,
-  Fog,
-  HemisphereLight,
+  Group,
   NeutralToneMapping,
   PCFShadowMap,
   Scene,
-  SRGBColorSpace,
+  Vector2,
+  Vector3,
   WebGPURenderer,
 } from 'three/webgpu';
+import { attribute, positionWorld, renderGroup, uniform } from 'three/tsl';
+import type { Node } from 'three/webgpu';
 import { createScheduler } from '@frameslice/kit';
 import { createPanel } from '@frameslice/kit/panel';
-import { Clouds, Confetti, Sparkles } from './fx';
-import { Grass } from './grass';
+import { defaultMaterial, FolioFoliage } from '../scene/foliage';
+import { JeepModel } from '../scene/jeep';
+import { Grass, grassFieldFade } from '../scene/grass';
+import type { World } from '../scene/terrain';
+import { Sound } from './audio';
+import { Chests } from './chests';
+import { Confetti, Sparkles } from './fx';
 import { Hud } from './hud';
 import { buildLandmarks } from './landmarks';
+import { createLook } from './look';
 import { Minimap, type Marker } from './minimap';
+import { makeIslandVehicle, Pass } from './pass';
 import { FollowCamera, Input, Player } from './player';
 import { Props } from './props';
 import { Quests } from './quests';
+import { brunoShade } from './shade';
 import { Terrain } from './terrain';
+import { Warp, type Area } from './warp';
 import { Water } from './water';
-import { Colliders, SPOTS } from './world';
+import { Woods } from './woods';
+import { Colliders, groundAt, height, inForest, PASS, PASS_X, SPOTS, WOOD } from './world';
 
 const params = new URLSearchParams(location.search);
 const phone = matchMedia('(pointer:coarse)').matches;
 
-function skyTexture(): CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 4;
-  c.height = 256;
-  const g = c.getContext('2d')!;
-  const grad = g.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0, '#7fc3ea');
-  grad.addColorStop(0.55, '#bfe3f2');
-  grad.addColorStop(1, '#fbecd2');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 4, 256);
-  const t = new CanvasTexture(c);
-  t.colorSpace = SRGBColorSpace;
-  return t;
-}
+/** What Bruno's grass and the jeep code need to know about our ground. */
+const world: World = {
+  height,
+  normalY(x: number, z: number, e = 0.8) {
+    const gx = (height(x + e, z) - height(x - e, z)) / (2 * e);
+    const gz = (height(x, z + e) - height(x, z - e)) / (2 * e);
+    return 1 / Math.sqrt(1 + gx * gx + gz * gz);
+  },
+  ground(x: number, z: number) {
+    return groundAt(x, z) === 'grass' ? 'grass' : 'dirt';
+  },
+} as unknown as World;
 
 async function main(): Promise<void> {
   const canvas = document.getElementById('game') as HTMLCanvasElement;
   const forceWebGL = params.has('webgl') || !('gpu' in navigator);
-  const renderer = new WebGPURenderer({ canvas, antialias: true, forceWebGL });
+  const renderer = new WebGPURenderer({ canvas, antialias: !phone, forceWebGL });
   await renderer.init();
   renderer.setPixelRatio(Math.min(devicePixelRatio, phone ? 1.5 : 2));
   renderer.setSize(innerWidth, innerHeight, false);
@@ -63,109 +76,561 @@ async function main(): Promise<void> {
   const backend = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL2';
 
   const scene = new Scene();
-  scene.background = skyTexture();
-  scene.fog = new Fog(new Color(0xf3e6cf), 70, 190);
-  const hemi = new HemisphereLight(0xe4f1ff, 0xc2a57a, 1.55);
-  const sun = new DirectionalLight(0xfff0d6, 2.5);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(phone ? 1024 : 2048, phone ? 1024 : 2048);
-  const sc = sun.shadow.camera;
-  sc.left = sc.bottom = -26;
-  sc.right = sc.top = 26;
-  sc.near = 1;
-  sc.far = 90;
-  sun.shadow.bias = -0.0006;
-  sun.shadow.normalBias = 0.03;
-  scene.add(hemi, sun, sun.target);
+  const look = createLook(scene, phone);
+  const shading = look.shading;
+
+  // ---- ground, shared by both areas ---------------------------------------
+  const grassSize = phone ? 44 : 52;
+  const grassCenter = uniform(new Vector2()).setGroup(renderGroup);
+  const worldXZ = positionWorld.xz as unknown as Node<'vec2'>;
+  const groundMat = defaultMaterial(shading, {
+    colorNode: attribute('color', 'vec3') as unknown as Node<'vec3'>,
+    lightBounce: false,
+    // Bruno's floor: the ground under the blades sits in shade, so the grass reads as a field.
+    shadowNode: attribute('grass', 'float').mul(grassFieldFade(worldXZ, grassCenter, grassSize)) as unknown as Node<'float'>,
+  });
+  const rockMat = defaultMaterial(shading, { colorNode: attribute('color', 'vec3') as unknown as Node<'vec3'>, lightBounce: false });
 
   const colliders = new Colliders();
   const input = new Input(window);
   const hud = new Hud(input);
-  const terrain = new Terrain();
-  const props = new Props(colliders);
-  terrain.onBuilt = t => props.enqueue(t);
+  const sound = new Sound();
+  hud.setMuted(sound.muted);
+  hud.onMute = () => {
+    sound.start();
+    sound.setMuted(!sound.muted);
+    hud.setMuted(sound.muted);
+  };
+  // Each bot chatters at its own pitch.
+  const VOICE: Record<string, number> = { Lumen: 520, Moss: 380, Tock: 680, Kettle: 820, Pip: 600 };
+  const say = hud.say.bind(hud);
+  hud.say = (name, color, text) => {
+    say(name, color, text);
+    sound.play('talk', undefined, VOICE[name] ?? 500);
+  };
+
+  // ---- Beacon Island -------------------------------------------------------
+  const islandArea = new Group();
+  islandArea.name = 'Beacon Island';
+  const islandLeaves = new Group();
+  const islandFoliage = new FolioFoliage(islandLeaves, {
+    ctx: shading,
+    shadows: true,
+    trunkCapacity: { oak: phone ? 420 : 700, birch: 100, cherry: phone ? 160 : 250 },
+    leafCapacity: { oak: phone ? 2520 : 4200, birch: 600, cherry: phone ? 960 : 1500, bush: phone ? 1600 : 2600 },
+    flowerCapacity: phone ? 3000 : 5000,
+  });
+  const islandTerrain = new Terrain({ name: 'island', cx: 0, cz: 0, span: 80, start: SPOTS.spawn }, groundMat);
+  const islandProps = new Props(colliders, islandFoliage, rockMat);
+  islandTerrain.onBuilt = t => islandProps.enqueue(t);
   const land = buildLandmarks(colliders);
-  const water = new Water();
-  const grass = new Grass();
+  const water = new Water(look.cycle, islandFoliage, shading.fogFactor);
+  islandArea.add(islandTerrain.group, islandLeaves, islandProps.group, land.group, water.mesh);
+
+  // ---- Tanglewood ----------------------------------------------------------
+  const forestArea = new Group();
+  forestArea.name = 'Tanglewood';
+  const forestLeaves = new Group();
+  const forestFoliage = new FolioFoliage(forestLeaves, {
+    ctx: shading,
+    shadows: true,
+    trunkCapacity: { oak: phone ? 420 : 650, birch: phone ? 100 : 160, cherry: 70 },
+    leafCapacity: { oak: phone ? 2520 : 3900, birch: phone ? 600 : 960, cherry: 420, bush: phone ? 1000 : 1600 },
+    flowerCapacity: phone ? 1600 : 2600,
+  });
+  const forestTerrain = new Terrain({ name: 'forest', cx: WOOD.entry.x, cz: 0, span: 60, start: WOOD.entry }, groundMat);
+  const forestProps = new Props(colliders, forestFoliage, rockMat);
+  forestTerrain.onBuilt = t => forestProps.enqueue(t);
+  forestArea.add(forestTerrain.group, forestLeaves, forestProps.group);
+  forestArea.visible = false;
+
+  // ---- Ember Pass ------------------------------------------------------------
+  const passArea = new Group();
+  passArea.name = 'Ember Pass';
+  const passLeaves = new Group();
+  const passFoliage = new FolioFoliage(passLeaves, {
+    ctx: shading,
+    shadows: true,
+    trunkCapacity: { oak: phone ? 120 : 200, birch: 40, cherry: 4 },
+    leafCapacity: { oak: phone ? 720 : 1200, birch: 240, cherry: 24, bush: phone ? 700 : 1100 },
+    flowerCapacity: phone ? 400 : 700,
+  });
+  const passTerrain = new Terrain({ name: 'pass', cx: PASS_X, cz: 0, span: 80, start: PASS.start }, groundMat);
+  const passProps = new Props(colliders, passFoliage, rockMat);
+  passTerrain.onBuilt = t => passProps.enqueue(t);
+  passArea.add(passTerrain.group, passLeaves, passProps.group);
+  passArea.visible = false;
+  const regions = [
+    { area: 'island' as Area, t: islandTerrain, p: islandProps, f: islandFoliage },
+    { area: 'forest' as Area, t: forestTerrain, p: forestProps, f: forestFoliage },
+    { area: 'pass' as Area, t: passTerrain, p: passProps, f: passFoliage },
+  ];
+
+  // The main app's jeep: its model (Md's wheels, body built in code) and its driving model.
+  const jeepData = await fetch(new URL('../scene/assets/jeep.bin', import.meta.url))
+    .then(r => (r.ok ? r.arrayBuffer() : null))
+    .catch(() => null);
+  const jeep = new JeepModel(jeepData, shading);
+  const { vehicle, ground: driveGround } = makeIslandVehicle();
+
+  // ---- shared --------------------------------------------------------------
+  const grass = new Grass(world, scene as unknown as Group, {
+    size: grassSize,
+    subdivisions: phone ? 150 : 280,
+    shading,
+    wind: islandFoliage.wind,
+    perlin: islandFoliage.perlin,
+    center: grassCenter,
+  });
   const sparkles = new Sparkles();
   const confetti = new Confetti();
-  const clouds = new Clouds();
   const player = new Player(colliders);
   const cam = new FollowCamera(innerWidth / innerHeight);
+  cam.camera.layers.enable(1);
   const quests = new Quests(scene, land, hud, player, cam, sparkles, confetti, colliders);
   const minimap = new Minimap(hud.map);
-  scene.add(terrain.group, props.group, land.group, water.mesh, grass.group, sparkles.mesh, confetti.mesh, clouds.group, player.bot.root);
+  const warp = new Warp();
+  const startWarp = warp.start.bind(warp);
+  warp.start = to => {
+    if (!warp.busy) sound.play('warp');
+    startWarp(to);
+  };
+  let area: Area = 'island';
+  const sendBack = () => {
+    const s = new Vector3(player.pos.x, player.pos.y + 0.6, player.pos.z).project(cam.camera);
+    warp.cx = (s.x * 0.5 + 0.5) * innerWidth;
+    warp.cy = (0.5 - s.y * 0.5) * innerHeight;
+    warp.start('forest');
+  };
+  const woods = new Woods(colliders, player, {
+    onHit: h => hud.setHearts(h, woods.maxHearts),
+    onDown: () => {
+      hud.setHearts(0, woods.maxHearts);
+      quests.retries++;
+      hud.toast('Pip got too toasty. Back to the arch to try again');
+      sound.play('down');
+      sendBack();
+    },
+    onCore: () => quests.takeCore(),
+    onSound: (kind, at) => sound.play(kind, at),
+  });
+  forestArea.add(woods.group);
+  quests.extraTargets = [woods.corePos];
+  const chests = new Chests(colliders, hud);
+  const chestRoots = [
+    ...SPOTS.chests.map((c, i) => {
+      const r = chests.add(c.x, c.z, i ? -0.9 : 0.4);
+      islandArea.add(r);
+      return r;
+    }),
+    ...WOOD.chests.map((c, i) => {
+      const r = chests.add(c.x, c.z, i ? -2.2 : 1.6);
+      forestArea.add(r);
+      return r;
+    }),
+  ];
+  quests.bolts.total = chests.total;
+  chests.onOpen = (found, total) => {
+    quests.bolts.found = found;
+    sound.play('chest', player.pos);
+    hud.toast(found === total ? `All ${total} bolts! Nice treasure hunting` : `Found a shiny bolt (${found} of ${total})`);
+    quests.refresh();
+  };
+  quests.onSound = kind => sound.play(kind);
+  const clock = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+  const pass = new Pass(vehicle, driveGround, jeep, {
+    onHit: h => hud.setHearts(h, pass.maxHearts),
+    onReset: why => {
+      hud.setHearts(pass.maxHearts, pass.maxHearts);
+      quests.drive.tries++;
+      hud.toast(why === 'fell' ? 'Over the edge! Back to the last checkpoint' : 'Too many hits. Back to the last checkpoint');
+      sound.play('down');
+    },
+    onCheckpoint: n => {
+      hud.toast(`Checkpoint ${n} of 3`);
+      sound.play('checkpoint');
+    },
+    onFinish: sec => {
+      quests.drive.best = Math.min(quests.drive.best, sec);
+      quests.refresh();
+      hud.toast(`Made it to the depot in ${clock(sec)}!`);
+      sound.play('core');
+      confetti.burst(player.pos);
+    },
+    onSound: (kind, at) => sound.play(kind, at),
+  });
+  passArea.add(pass.group);
+  jeep.root.add(pass.driver.root);
+  pass.driver.root.visible = false;
+  // Parked by the start, at an angle to the camera.
+  const parkJeep = () => pass.placeAtPoint(SPOTS.jeep.x, SPOTS.jeep.z, 0.7);
+  parkJeep();
+  colliders.add({ x: SPOTS.jeep.x, z: SPOTS.jeep.z, r: 1.7 });
+  quests.refresh();
+  scene.add(islandArea, forestArea, passArea, jeep.root, sparkles.mesh, confetti.mesh, player.bot.root);
+
+  const shadeModels = () => {
+    brunoShade(shading, land.group);
+    brunoShade(shading, quests.group);
+    brunoShade(shading, player.bot.root);
+    brunoShade(shading, woods.group);
+    brunoShade(shading, pass.group);
+    brunoShade(shading, pass.driver.root);
+    for (const r of chestRoots) brunoShade(shading, r);
+  };
+  shadeModels();
 
   // Ground near the start is built before the first frame, so Pip never
   // stands in the void; the rest streams in through the "tiles" job.
-  for (let i = 0; i < 4; i++) terrain.buildNext();
-  while (props.hasWork()) props.buildNext();
-  grass.follow(player.pos.x, player.pos.z);
-  while (grass.hasWork()) grass.step();
+  for (let i = 0; i < 4; i++) islandTerrain.buildNext();
+  while (islandProps.hasWork()) islandProps.buildNext();
+  grass.focusOn(player.pos.x, player.pos.z - 3);
+  grass.layout(Infinity);
+  water.bake(40);
   cam.update(player.pos, 0, true);
+  look.follow(cam.camera.position, player.pos);
+  look.paintSky(renderer, 0);
 
+  // ---- areas and the scene change -----------------------------------------
+  const here = () => regions.find(r => r.area === area)!;
+  let armed = true;
+  let loadBudget: number | null = null;
+  let walkZoom = 1;
+  const PLACE: Record<Area, string> = { island: 'Beacon Island', forest: 'Tanglewood', pass: 'Ember Pass' };
+  warp.onSwitch = to => {
+    const from = area;
+    area = to;
+    islandArea.visible = to === 'island';
+    quests.group.visible = to === 'island';
+    forestArea.visible = to === 'forest';
+    passArea.visible = to === 'pass';
+    hud.map.style.visibility = to === 'island' ? 'visible' : 'hidden';
+    const hearts = to === 'forest' ? woods.maxHearts : to === 'pass' ? pass.maxHearts : 0;
+    hud.setHearts(hearts, hearts);
+    hud.setPlace(PLACE[to]);
+    const driving = to === 'pass';
+    hud.setDriving(driving, input);
+    player.bot.root.visible = !driving;
+    pass.driver.root.visible = driving;
+    pass.active = false;
+    if (driving) {
+      walkZoom = cam.zoom;
+      // A tall phone screen sees little sideways, so the camera sits further back there.
+      cam.zoom = phone && innerHeight > innerWidth ? 1.7 : 1.45;
+      pass.begin();
+      quests.drive.tries++;
+      player.pos.set(vehicle.x, vehicle.y, vehicle.z);
+      hud.showHelp('<b>W</b> gas, <b>S</b> reverse, <b>A</b> <b>D</b> to steer<br><b>Shift</b> boost, <b>Space</b> brake, <b>Esc</b> back to the island');
+    } else if (from === 'pass') {
+      cam.zoom = walkZoom;
+      parkJeep();
+      const x = SPOTS.jeep.x + 2.4;
+      const z = SPOTS.jeep.z + 1.2;
+      player.pos.set(x, height(x, z), z);
+      player.face = 0;
+    } else if (to === 'forest') {
+      woods.reset();
+      player.pos.set(WOOD.entry.x, height(WOOD.entry.x, WOOD.entry.z), WOOD.entry.z);
+      player.face = Math.PI;
+    } else {
+      const g = land.gate;
+      const x = g.x - g.inX * 2.6;
+      const z = g.z - g.inZ * 2.6;
+      player.pos.set(x, height(x, z), z);
+      player.face = Math.atan2(-g.inX, -g.inZ);
+    }
+    player.vel.set(0, 0, 0);
+    player.bot.root.position.copy(player.pos);
+    armed = false;
+    cam.update(player.pos, 0, true);
+    grass.focusOn(player.pos.x, player.pos.z - 3);
+  };
+  warp.progress = () => {
+    const { t, p } = here();
+    // Ready once the nearest ground tiles and their plants are in, and the grass is baked.
+    const built = t.tiles.length - t.pending;
+    // The jeep covers the whole pass in a minute, so all of it is built before the iris opens.
+    const want = area === 'pass' ? t.tiles.length : Math.min(9, t.tiles.length);
+    const ground = want ? Math.min(1, built / want) : 1;
+    const plants = p.hasWork() ? 0.7 : 1;
+    const blades = grass.pending === 0 ? 1 : 0.6;
+    return ground * plants * blades;
+  };
+  const checkGates = () => {
+    if (warp.busy || quests.talking) return;
+    const p = player.pos;
+    const gate = area === 'island' ? land.gate : WOOD.gate;
+    const d = Math.hypot(p.x - gate.x, p.z - gate.z);
+    if (!armed) {
+      if (d > 2) armed = true;
+      return;
+    }
+    if (d < 0.95) {
+      const s = new Vector3(p.x, p.y + 0.6, p.z).project(cam.camera);
+      warp.cx = (s.x * 0.5 + 0.5) * innerWidth;
+      warp.cy = (0.5 - s.y * 0.5) * innerHeight;
+      warp.start(area === 'island' ? 'forest' : 'island');
+    }
+  };
+
+  const leavePass = () => {
+    if (area !== 'pass' || warp.busy) return;
+    const s = new Vector3(vehicle.x, vehicle.y + 0.8, vehicle.z).project(cam.camera);
+    warp.cx = (s.x * 0.5 + 0.5) * innerWidth;
+    warp.cy = (0.5 - s.y * 0.5) * innerHeight;
+    warp.start('island');
+  };
+  hud.onLeave = leavePass;
+  /** Near the parked jeep: offer a drive. */
+  const checkJeep = () => {
+    if (area !== 'island' || warp.busy || quests.talking || chests.near || quests.nearestName !== null) return;
+    const p = player.pos;
+    if (Math.hypot(p.x - vehicle.x, p.z - vehicle.z) > 3.1) return;
+    hud.prompt('Drive the jeep to Ember Pass');
+    if (input.took('e', 'enter', 'talk')) {
+      const s = new Vector3(vehicle.x, vehicle.y + 0.8, vehicle.z).project(cam.camera);
+      warp.cx = (s.x * 0.5 + 0.5) * innerWidth;
+      warp.cy = (0.5 - s.y * 0.5) * innerHeight;
+      warp.start('pass');
+    }
+  };
+
+  // ---- the scheduler ------------------------------------------------------
   const fs = createScheduler({ budgetMs: 10, policy: 'priority-aging' });
   let time = 0;
   let dt = 0;
+  let frames = 0;
+  const pipScreen = new Vector3();
+  const camTarget = new Vector3();
+
+  // The jeep runs before the player job, so the camera follows where it is this frame.
+  fs.submit({
+    name: 'jeep',
+    mandatory: true,
+    about: "Drives the jeep in Ember Pass: the main app's suspension and jump physics, the canyon walls, falls, checkpoints and the finish.",
+    hasWork: () => area === 'pass',
+    run: ctx => {
+      if (area !== 'pass') return;
+      pass.active = !warp.busy;
+      if (input.took('escape')) leavePass();
+      pass.drive(Math.min(ctx.dt, 0.1), warp.busy ? { throttle: 0, steer: 0, brake: true } : input.drive());
+      player.pos.set(vehicle.x, vehicle.y, vehicle.z);
+      hud.dash(pass.kmh, pass.clock, pass.best);
+    },
+  });
 
   fs.submit({
     name: 'player',
     mandatory: true,
-    about: 'Input, walking, hopping, talking and picking things up.',
+    about: 'Input, walking, hopping, talking, picking things up and the scene change.',
     run: ctx => {
       dt = ctx.dt;
       time += ctx.dt;
-      player.update(input, ctx.dt, time);
-      quests.update(input, ctx.dt);
-      grass.follow(player.pos.x, player.pos.z);
-      cam.update(player.pos, ctx.dt);
-      sun.position.set(player.pos.x + 18, player.pos.y + 32, player.pos.z + 14);
-      sun.target.position.copy(player.pos);
+      frames++;
+      // Loading screen: the picture is hidden, so the scheduler gets a much bigger
+      // budget (like a console game's load screen) and the user's own budget comes back after.
+      if (warp.state === 'loading' && loadBudget === null) {
+        loadBudget = fs.budgetMs;
+        fs.budgetMs = Math.max(loadBudget, 45);
+      } else if (warp.state !== 'loading' && loadBudget !== null) {
+        fs.budgetMs = loadBudget;
+        loadBudget = null;
+      }
+      if (area !== 'pass') {
+        player.update(input, ctx.dt, time);
+        quests.update(input, ctx.dt);
+        chests.check(input, player, quests.talking || warp.busy || quests.nearestName !== null);
+        checkJeep();
+        checkGates();
+      } else hud.prompt(null);
+      warp.update(ctx.dt);
+      if (warp.busy) player.canMove = false;
+      // While driving, the camera looks a little ahead of the jeep.
+      camTarget.copy(player.pos);
+      if (area === 'pass') {
+        const ahead = Math.max(-4, Math.min(9, vehicle.speed * 0.32));
+        camTarget.x += vehicle.forwardX * ahead;
+        camTarget.z += vehicle.forwardZ * ahead;
+      }
+      cam.update(camTarget, ctx.dt);
+      cam.camera.updateMatrixWorld();
+      look.follow(cam.camera.position, player.pos);
+      grass.focusOn(player.pos.x, player.pos.z - 3);
+      grass.view(cam.camera);
+      // Leaves in front of Pip open up so Pip stays in view (Bruno's see-through).
+      pipScreen.set(player.pos.x, player.pos.y + 0.6, player.pos.z);
+      const dist = cam.camera.position.distanceTo(pipScreen);
+      pipScreen.project(cam.camera);
+      const foliage = here().f;
+      foliage.update(ctx.dt, pipScreen.x * 0.5 + 0.5, 0.5 - pipScreen.y * 0.5, dist);
       input.endFrame();
     },
   });
   fs.submit({
     name: 'tiles',
     priority: 3,
-    costHintMs: 2,
+    costHintMs: 3,
     color: '#8cc45a',
-    about: 'Builds island ground, one 20 m tile per turn, nearest first. Idle once all are built.',
-    hasWork: () => terrain.hasWork(),
-    run: ctx => terrain.buildNext(ctx.extra),
+    about: 'Builds ground, one 20 m tile per turn, nearest first: the area Pip is in, then the others in the background.',
+    hasWork: () => regions.some(r => r.t.hasWork()),
+    run: ctx => {
+      const first = here().t;
+      const t = first.hasWork() ? first : regions.find(r => r.t.hasWork())!.t;
+      // Behind the loading screen it takes several tiles per turn.
+      const n = warp.state === 'loading' && t === first ? 4 : 1;
+      for (let i = 0; i < n && t.hasWork(); i++) t.buildNext(ctx.extra);
+    },
   });
   fs.submit({
     name: 'props',
     priority: 2,
-    costHintMs: 2,
+    costHintMs: 3,
     color: '#5f9e44',
-    about: 'Places trees, bushes and rocks on each finished ground tile.',
-    hasWork: () => props.hasWork(),
-    run: ctx => props.buildNext(ctx.extra),
+    about: "Plants Bruno's trees, bushes, flowers and rocks on each finished ground tile.",
+    hasWork: () => regions.some(r => r.p.hasWork()),
+    run: ctx => {
+      const first = here().p;
+      const p = first.hasWork() ? first : regions.find(r => r.p.hasWork())!.p;
+      const n = warp.state === 'loading' && p === first ? 4 : 1;
+      for (let i = 0; i < n && p.hasWork(); i++) p.buildNext(ctx.extra);
+    },
   });
   fs.submit({
     name: 'grass',
-    priority: 2,
-    costHintMs: 2,
+    priority: 3,
+    costHintMs: 1.5,
     color: '#b5d06a',
-    about: 'Re-plants grass and flowers around Pip in slices after Pip walks 3 m.',
-    hasWork: () => grass.hasWork(),
-    run: ctx => grass.step(ctx.extra),
+    about: `Bakes the ground under Bruno's grass field (${grass.blades.toLocaleString()} blades) as Pip walks.`,
+    hasWork: () => grass.pending > 0,
+    // Right after a scene change there is a whole field to bake, so it takes bigger bites.
+    // While the screen is dark nobody sees a slow frame, so it bakes in much bigger bites.
+    // The jeep outruns Pip, so in the pass it bakes faster too.
+    run: ctx => grass.layout(warp.state === 'loading' ? 24 : area === 'pass' ? 8 : ctx.extra || grass.pending > 20 ? 6 : 2),
+  });
+  fs.submit({
+    name: 'sea',
+    priority: 1,
+    costHintMs: 1,
+    color: '#3fb6c8',
+    about: 'Measures how deep the sea is, row by row, for the shore foam and colour.',
+    hasWork: () => water.hasWork(),
+    run: ctx => water.bake(ctx.extra ? 8 : 3, ctx.extra),
   });
   fs.submit({
     name: 'bots',
     priority: 4,
-    costHintMs: 0.3,
+    costHintMs: 0.4,
     color: '#d9a53a',
-    about: 'Animates the four island bots, the items and the lighthouse beam.',
-    run: () => quests.animate(time, dt),
+    about: 'Animates the island bots, the items and the shimmer in the ruins arch.',
+    run: () => {
+      if (area === 'island') quests.animate(time, dt);
+      land.gate.veil.material.opacity = 0.32 + Math.sin(time * 2.2) * 0.1;
+      // Parts that were added or swapped (marks, items) get Bruno's shading too.
+      if (frames % 30 === 0) shadeModels();
+    },
+  });
+  const fighting = () => area === 'forest' && !warp.busy && !quests.talking;
+  fs.submit({
+    name: 'goons',
+    priority: 3,
+    costHintMs: 0.4,
+    color: '#e0362b',
+    about: 'The Clinkers in the Tanglewood: keep their distance, back off, strafe, wind up and fire. Cool down once the core is taken.',
+    hasWork: () => area === 'forest',
+    run: ctx => woods.updateGoons(Math.min(ctx.sinceLastRun, 0.1), time, fighting()),
   });
   fs.submit({
-    name: 'water',
-    priority: 1,
-    costHintMs: 1,
-    color: '#3fb6c8',
-    about: 'Moves the sea waves on the CPU (about 9,400 vertices).',
-    run: ctx => water.update(ctx.sinceLastRun, ctx.extra),
+    name: 'fireballs',
+    priority: 5,
+    costHintMs: 0.3,
+    color: '#ff8a2a',
+    about: 'Moves every fireball in the air, splashes it on the ground and checks if Pip was hit. Uses the time since its last turn, so a skipped frame catches up.',
+    hasWork: () => area === 'forest',
+    run: ctx => woods.updateBalls(Math.min(ctx.sinceLastRun, 0.1), time),
+  });
+  fs.submit({
+    name: 'embers',
+    priority: 0,
+    costHintMs: 0.3,
+    color: '#ffc070',
+    about: 'Hot bits that trail the fireballs and burst on a splash. Pure decoration, first to go when the frame is full.',
+    hasWork: () => area === 'forest',
+    run: ctx => woods.updateEmbers(ctx.sinceLastRun),
+  });
+  const racing = () => area === 'pass';
+  fs.submit({
+    name: 'cannons',
+    priority: 3,
+    costHintMs: 0.3,
+    color: '#c8452f',
+    about: 'The cannon Clinkers on the Ember Pass walls: turn to the jeep, wind up and lob a shell where it is heading.',
+    hasWork: racing,
+    run: ctx => pass.aim(Math.min(ctx.sinceLastRun, 0.1), time),
+  });
+  fs.submit({
+    name: 'shells',
+    priority: 5,
+    costHintMs: 0.3,
+    color: '#ff6a2a',
+    about: 'Moves the cannon shells, bursts them on the ground and checks if the jeep was hit. Uses the time since its last turn, so a skipped frame catches up.',
+    hasWork: racing,
+    run: ctx => pass.updateShells(Math.min(ctx.sinceLastRun, 0.1), time),
+  });
+  fs.submit({
+    name: 'dust',
+    priority: 0,
+    costHintMs: 0.2,
+    color: '#d8b48a',
+    about: 'Dust behind the wheels and sparks from the shells and wall scrapes. Decoration, first to go when the frame is full.',
+    hasWork: racing,
+    run: ctx => pass.updatePuffs(Math.min(ctx.sinceLastRun, 0.25)),
+  });
+  fs.submit({
+    name: 'chests',
+    priority: 2,
+    costHintMs: 0.1,
+    color: '#e0b44a',
+    about: 'Swings chest lids open and pops the bolt out.',
+    run: ctx => chests.animate(ctx.sinceLastRun, time),
+  });
+  // Footsteps, hops and landings come from how Pip moves, worked out in the audio job.
+  let stepDist = 0;
+  let wasUp = false;
+  const lastStep = new Vector3();
+  fs.submit({
+    name: 'audio',
+    priority: 4,
+    costHintMs: 0.3,
+    color: '#7fb8e8',
+    about: 'Sound: plays queued effects panned by where they are on screen, footsteps, the jeep engine, and the sea, wind, leaves and creaks around Pip. No music. Drops a sound that waited over 0.25 s.',
+    hasWork: () => sound.running,
+    run: ctx => {
+      const dt = Math.min(ctx.sinceLastRun, 0.25);
+      const p = player.pos;
+      const up = player.airborne;
+      const driving = area === 'pass';
+      sound.engine.on = driving && !warp.busy;
+      sound.engine.rpm = Math.abs(vehicle.speed) / 24;
+      sound.engine.load = driving ? Math.abs(input.drive().throttle) : 0;
+      if (!driving && up && !wasUp && !warp.busy) sound.play('hop', p);
+      if (!driving && !up && wasUp) sound.play('land', p);
+      wasUp = up;
+      if (!driving && !up && !warp.busy) {
+        stepDist += Math.hypot(p.x - lastStep.x, p.z - lastStep.z);
+        if (stepDist > 50) stepDist = 0;
+        const stride = player.speed > 5 ? 0.95 : 0.7;
+        if (stepDist > stride && player.speed > 0.6) {
+          stepDist = 0;
+          sound.play('step', p, groundAt(p.x, p.z) === 'grass' ? 1 : 0);
+        }
+      }
+      lastStep.copy(p);
+      // How close the sea is: the island edge sits around 60 m from the middle.
+      const r = Math.hypot(p.x, p.z);
+      const sea = area === 'island' ? Math.min(1, Math.max(0.15, (r - 20) / 40)) : 0;
+      const gust = 0.5 + 0.5 * Math.sin(time * 0.31) * Math.sin(time * 0.17 + 2);
+      sound.update(dt, cam.camera, cam.camera.position, { area, sea, gust });
+    },
   });
   fs.submit({
     name: 'sparkles',
@@ -181,8 +646,11 @@ async function main(): Promise<void> {
   const markers = (): Marker[] => [
     { x: player.pos.x, z: player.pos.z, color: '#e8833a', size: 0 },
     ...quests.npcs.map(n => ({ x: n.home.x, z: n.home.z, color: n.color, size: 6 })),
-    ...quests.items.filter(i => !i.taken).map(i => ({ x: i.pos.x, z: i.pos.z, color: '#f6c84c', size: 4 })),
+    ...quests.items.filter(i => !i.taken && !inForest(i.pos.x)).map(i => ({ x: i.pos.x, z: i.pos.z, color: '#f6c84c', size: 4 })),
     { x: SPOTS.lighthouse.x, z: SPOTS.lighthouse.z, color: quests.s.lit ? '#ffd36b' : '#ffffff', size: 8, ring: true },
+    { x: land.gate.x, z: land.gate.z, color: '#7fdc9a', size: 5, ring: true },
+    { x: SPOTS.jeep.x, z: SPOTS.jeep.z, color: '#b8492f', size: 5 },
+    ...chests.list.filter(c => !c.open && !inForest(c.x)).map(c => ({ x: c.x, z: c.z, color: '#a8683a', size: 4 })),
   ];
   fs.submit({
     name: 'minimap',
@@ -191,6 +659,7 @@ async function main(): Promise<void> {
     costHintMs: 1,
     color: '#c59ee6',
     about: 'Paints the round map: the ground a few rows per turn, then markers every 3 frames.',
+    hasWork: () => area === 'island',
     run: ctx => {
       if (!minimap.baked || ctx.extra) minimap.bakeRows(phone ? 6 : 10, ctx.extra && minimap.baked);
       if (!ctx.extra) minimap.draw(markers(), player.face);
@@ -199,27 +668,72 @@ async function main(): Promise<void> {
   fs.submit({
     name: 'sky',
     priority: 0,
-    costHintMs: 0.1,
+    every: 2,
+    costHintMs: 0.3,
     color: '#bfe3f2',
-    about: 'Drifts the clouds.',
-    run: ctx => clouds.update(ctx.sinceLastRun, ctx.extra),
+    about: "Repaints Bruno's sky panorama with drifting clouds on the GPU.",
+    run: () => look.paintSky(renderer, time),
   });
   fs.submit({
     name: 'draw',
     mandatory: true,
     last: true,
-    about: 'Renders the frame. Never skipped.',
-    run: () => renderer.render(scene, cam.camera),
+    about: 'Uploads what changed and renders the frame. Never skipped.',
+    run: () => {
+      islandFoliage.flush();
+      forestFoliage.flush();
+      passFoliage.flush();
+      water.flush();
+      grass.flush();
+      renderer.render(scene, cam.camera);
+    },
   });
 
-  createPanel(fs, {
+  const panel = createPanel(fs, {
     title: `Frameslice · island (${backend})`,
     closed: phone && !params.has('panel'),
     assistant: {
       endpoint: '/api/island',
-      context: () => ({ game: 'Beacon Island', backend, story: quests.summary(), groundTilesLeft: terrain.pending, grassBlades: grass.blades }),
+      context: () => ({
+        game: 'Beacon Island',
+        backend,
+        area,
+        story: quests.summary(),
+        groundTilesLeft: islandTerrain.pending + forestTerrain.pending + passTerrain.pending,
+        grassBlades: grass.blades,
+        trees: islandProps.trees + forestProps.trees + passProps.trees,
+        hearts: area === 'forest' ? woods.hearts : area === 'pass' ? pass.hearts : null,
+        drivingTrial:
+          area === 'pass'
+            ? { kmh: pass.kmh, seconds: Math.round(pass.clock), checkpoint: pass.checkpoint, shellsInAir: pass.flying, hits: pass.hits, falls: pass.falls }
+            : { best: Number.isFinite(quests.drive.best) ? Math.round(quests.drive.best) : null, tries: quests.drive.tries },
+        fireballsInAir: woods.flying,
+        bolts: `${chests.found}/${chests.total}`,
+        sound: sound.running ? (sound.muted ? 'muted' : `on, ${Math.round(sound.volume * 100)}%`) : 'waiting for a tap',
+        soundsPlayed: sound.played,
+        soundsDropped: sound.dropped,
+      }),
     },
   });
+
+  // Sound controls in the panel. The button on the quest card does the same as Mute.
+  const snd = panel.gui.addFolder('Sound');
+  const sctl = { muted: sound.muted, volume: sound.volume };
+  snd.add(sctl, 'muted').name('Mute').onChange((v: boolean) => {
+    sound.start();
+    sound.setMuted(v);
+    hud.setMuted(v);
+  }).listen();
+  snd.add(sctl, 'volume', 0, 1, 0.05).name('Volume').onChange((v: number) => {
+    sound.start();
+    sound.setVolume(v);
+  });
+  const muteFromCard = hud.onMute;
+  hud.onMute = () => {
+    muteFromCard?.();
+    sctl.muted = sound.muted;
+  };
+  snd.close();
 
   addEventListener('resize', () => {
     renderer.setSize(innerWidth, innerHeight, false);
@@ -228,7 +742,35 @@ async function main(): Promise<void> {
   });
 
   // For screenshots and tests: window.island exposes the game objects.
-  Object.assign(window, { island: { fs, player, quests, terrain, props, grass, cam, input, land } });
+  Object.assign(window, {
+    island: {
+      fs,
+      player,
+      quests,
+      cam,
+      input,
+      land,
+      grass,
+      warp,
+      woods,
+      chests,
+      sound,
+      look,
+      terrain: islandTerrain,
+      props: islandProps,
+      forest: { terrain: forestTerrain, props: forestProps },
+      pass,
+      vehicle,
+      jeep,
+      passArea: { terrain: passTerrain, props: passProps },
+      get area() {
+        return area;
+      },
+      goto(to: Area) {
+        warp.start(to);
+      },
+    },
+  });
   renderer.setAnimationLoop(() => fs.tick());
   document.title = 'Beacon Island · Frameslice';
   document.body.dataset.ready = '1';

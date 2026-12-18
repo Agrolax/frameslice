@@ -11,6 +11,8 @@ export class Input {
   readonly keys = new Set<string>();
   /** Thumb stick, -1..1 on both axes (y down is forward). */
   stick = { x: 0, y: 0 };
+  /** On-screen driving buttons, held down. */
+  readonly pad = { gas: false, back: false, left: false, right: false };
   private presses: string[] = [];
 
   constructor(target: Window) {
@@ -40,6 +42,23 @@ export class Input {
 
   endFrame(): void {
     this.presses.length = 0;
+  }
+
+  /** Driving: W/S or arrows for gas and reverse, A/D to steer, Shift to boost, Space to brake. */
+  drive(): { throttle: number; steer: number; brake: boolean; boost: boolean } {
+    const k = this.keys;
+    const p = this.pad;
+    const gas = k.has('w') || k.has('arrowup') || p.gas;
+    const back = k.has('s') || k.has('arrowdown') || p.back;
+    const left = k.has('a') || k.has('arrowleft') || p.left;
+    const right = k.has('d') || k.has('arrowright') || p.right;
+    return {
+      throttle: (gas ? 1 : 0) - (back ? 1 : 0),
+      // The jeep code counts +1 as a left turn (see controls.ts in the main app).
+      steer: (left ? 1 : 0) - (right ? 1 : 0),
+      brake: k.has(' '),
+      boost: k.has('shift'),
+    };
   }
 
   move(): { x: number; z: number; run: boolean } {
@@ -76,6 +95,8 @@ export class Player {
   /** False while a dialogue is open. */
   canMove = true;
   speed = 0;
+  /** Seconds left of a knockback, during which input does not steer. */
+  private knock = 0;
 
   constructor(private readonly colliders: Colliders) {
     this.bot = makeBot('pip');
@@ -88,9 +109,15 @@ export class Player {
   update(input: Input, dt: number, t: number): void {
     const m = this.canMove ? input.move() : { x: 0, z: 0, run: false };
     const target = m.run ? RUN : WALK;
-    const k = 1 - Math.exp(-dt * 10);
-    this.vel.x += (m.x * target - this.vel.x) * k;
-    this.vel.z += (m.z * target - this.vel.z) * k;
+    this.knock = Math.max(0, this.knock - dt);
+    const k = 1 - Math.exp(-dt * (this.knock > 0 ? 2.5 : 10));
+    if (this.knock > 0) {
+      this.vel.x *= 1 - k;
+      this.vel.z *= 1 - k;
+    } else {
+      this.vel.x += (m.x * target - this.vel.x) * k;
+      this.vel.z += (m.z * target - this.vel.z) * k;
+    }
 
     // Move one axis at a time so Pip slides along the shore and walls.
     const nx = this.pos.x + this.vel.x * dt;
@@ -120,6 +147,19 @@ export class Player {
     animateBot(this.bot, t, this.hopY > 0 ? 0 : this.speed, false);
   }
 
+  /** Knocks Pip back (a fireball hit): a shove along (x, z) and a small hop. */
+  push(x: number, z: number, up = 4): void {
+    this.vel.x = x;
+    this.vel.z = z;
+    this.vy = Math.max(this.vy, up);
+    this.knock = 0.45;
+  }
+
+  /** True while Pip is off the ground. */
+  get airborne(): boolean {
+    return this.hopY > 0;
+  }
+
   /** Turns Pip to face a point (used when a talk starts). */
   lookAt(x: number, z: number): void {
     this.face = Math.atan2(x - this.pos.x, z - this.pos.z);
@@ -137,7 +177,7 @@ export class FollowCamera {
   focus: Vector3 | null = null;
 
   constructor(aspect: number) {
-    this.camera = new PerspectiveCamera(38, aspect, 0.1, 400);
+    this.camera = new PerspectiveCamera(38, aspect, 0.3, 1000);
     window.addEventListener(
       'wheel',
       e => {

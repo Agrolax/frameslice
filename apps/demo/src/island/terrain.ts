@@ -1,23 +1,17 @@
 /**
- * The island ground, built one 20 m tile at a time by the "tiles" job, the
- * nearest tiles first. Low-poly: every triangle has one flat colour.
+ * The ground, built one 20 m tile at a time by a job, the nearest tiles
+ * first. Smooth hills (one shared vertex grid per tile with normals from the
+ * height field, so tiles meet without seams) painted with Bruno Simon's
+ * ground colours and shaded with his floor material (folio-2025 Floor.js,
+ * MIT, via the main app's port; see THIRD_PARTY_NOTICES.md): the ground under
+ * the grass field sits in his shade colour, which is what makes the blades
+ * read as a lawn. A `grass` vertex attribute says where grass grows.
  */
-import { BufferGeometry, Color, Float32BufferAttribute, Group, Mesh, MeshStandardMaterial } from 'three/webgpu';
-import { groundAt, height, noise, SPOTS, type Ground } from './world';
+import { BufferAttribute, BufferGeometry, Color, Float32BufferAttribute, Group, Mesh, type Material } from 'three/webgpu';
+import { anyPathDist, fbm, groundFrom, height, inForest, noise, type Ground } from './world';
 
 export const TILE = 20;
-const SEG = 16;
-const SPAN = 80; // tiles cover -SPAN..SPAN on both axes
-
-const BASE: Record<Ground, Color> = {
-  sand: new Color(0xead7a4),
-  grass: new Color(0x8cc45a),
-  path: new Color(0xc9a06a),
-  rock: new Color(0xa49b91),
-  seabed: new Color(0xd9c999),
-};
-const GRASS_DARK = new Color(0x6ea845);
-const GRASS_WARM = new Color(0xb5d06a);
+const SEG = 32;
 
 export interface Tile {
   i: number;
@@ -27,27 +21,41 @@ export interface Tile {
   mesh: Mesh | null;
 }
 
+/** A square area of tiles: the island, or the forest. */
+export interface Region {
+  name: string;
+  cx: number;
+  cz: number;
+  /** Half width in metres. */
+  span: number;
+  /** Tiles are built nearest to this first. */
+  start: { x: number; z: number };
+}
+
 export class Terrain {
   readonly group = new Group();
-  readonly material = new MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95, metalness: 0 });
   readonly tiles: Tile[] = [];
-  private readonly queue: Tile[] = [];
+  private queue: Tile[] = [];
   /** Called with each finished tile (props wait for their tile). */
   onBuilt: ((t: Tile) => void) | null = null;
 
-  constructor() {
-    this.group.name = 'terrain';
-    for (let i = 0; i < (2 * SPAN) / TILE; i++)
-      for (let j = 0; j < (2 * SPAN) / TILE; j++) {
-        const x0 = -SPAN + i * TILE;
-        const z0 = -SPAN + j * TILE;
+  constructor(
+    readonly region: Region,
+    private readonly material: Material,
+  ) {
+    this.group.name = `ground: ${region.name}`;
+    const n = (2 * region.span) / TILE;
+    for (let i = 0; i < n; i++)
+      for (let j = 0; j < n; j++) {
+        const x0 = region.cx - region.span + i * TILE;
+        const z0 = region.cz - region.span + j * TILE;
         // Skip tiles that are deep sea everywhere.
         let max = -Infinity;
         for (let a = 0; a <= 4; a++) for (let b = 0; b <= 4; b++) max = Math.max(max, height(x0 + (a * TILE) / 4, z0 + (b * TILE) / 4));
-        if (max < -2.8) continue;
+        if (max < -3.2) continue;
         this.tiles.push({ i, j, x0, z0, mesh: null });
       }
-    const s = SPOTS.spawn;
+    const s = region.start;
     this.queue = [...this.tiles].sort((a, b) => d2(a, s) - d2(b, s));
   }
 
@@ -70,6 +78,7 @@ export class Terrain {
     }
     const mesh = new Mesh(geo, this.material);
     mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
     mesh.name = `tile ${t.i},${t.j}`;
     t.mesh = mesh;
     this.group.add(mesh);
@@ -81,66 +90,112 @@ function d2(t: Tile, p: { x: number; z: number }): number {
   return (t.x0 + TILE / 2 - p.x) ** 2 + (t.z0 + TILE / 2 - p.z) ** 2;
 }
 
-const tmp = new Color();
+// Bruno's ground colours (folio-2025 Terrain.js and the main app's chunks.ts),
+// a little varied so big lawns do not look flat.
+const C = (hex: number) => new Color(hex);
+const GRASS = C(0xb8b62e);
+const GRASS_COOL = C(0x93a83a);
+const GRASS_WARM = C(0xd2c24a);
+const MOSS = C(0x7f9a34);
+const MOSS_DEEP = C(0x5f7d33);
+const DIRT = C(0xe8b071);
+const DIRT_DARK = C(0xcf9460);
+const SAND = C(0xf3d9a2);
+const SAND_WET = C(0xe0c189);
+const ROCK = C(0xa1978c);
+const ROCK_DARK = C(0x7c736a);
+const SHALLOW = C(0x5bc2b9);
+const DEEP = C(0x13375f);
 
-function faceColor(x: number, z: number, h: number, out: Color): Color {
-  const g = groundAt(x, z, h);
-  out.copy(BASE[g]);
-  if (g === 'grass') {
-    const n = noise(x * 0.08, z * 0.08);
-    out.lerp(GRASS_DARK, smoothClamp(n * 1.4 - 0.3)).lerp(GRASS_WARM, smoothClamp((noise(x * 0.03 + 9, z * 0.03) - 0.55) * 3));
-  } else if (g === 'seabed') {
-    out.lerp(tmp.set(0x6fb2b0), Math.min(1, -h / 3));
+function paint(x: number, z: number, h: number, g: Ground, out: Color): number {
+  const n1 = noise(x * 0.09, z * 0.09);
+  const n2 = noise(x * 0.031 + 9, z * 0.031 - 3);
+  const fine = (noise(x * 0.9, z * 0.9) - 0.5) * 0.05;
+  let grass = 0;
+  switch (g) {
+    case 'grass':
+      if (inForest(x)) {
+        out.copy(MOSS).lerp(MOSS_DEEP, clamp01(n1 * 1.3 - 0.2)).lerp(GRASS, clamp01((n2 - 0.55) * 2.5));
+      } else {
+        out.copy(GRASS).lerp(GRASS_COOL, clamp01(n1 * 1.5 - 0.45)).lerp(GRASS_WARM, clamp01((n2 - 0.55) * 3));
+      }
+      grass = 1;
+      break;
+    case 'path': {
+      const edge = clamp01((anyPathDist(x, z) - 0.6) / 0.8);
+      out.copy(DIRT).lerp(DIRT_DARK, n1 * 0.5).lerp(inForest(x) ? MOSS : GRASS, edge * 0.45);
+      break;
+    }
+    case 'sand':
+      out.copy(SAND).lerp(SAND_WET, clamp01(1 - h * 1.6));
+      break;
+    case 'rock':
+      out.copy(ROCK).lerp(ROCK_DARK, clamp01(fbm(x * 0.2, z * 0.2) * 1.6 - 0.4));
+      if (inForest(x)) out.lerp(MOSS_DEEP, 0.25 * n1);
+      break;
+    case 'seabed': {
+      // His lake floor: dirt at the shore, turquoise, then deep blue by depth.
+      const b = clamp01(-h / 3.6);
+      if (b < 0.3) out.copy(SAND_WET).lerp(SHALLOW, b / 0.3);
+      else out.copy(SHALLOW).lerp(DEEP, (b - 0.3) / 0.7);
+      break;
+    }
   }
-  // Small per-face jitter keeps big flat areas from looking plastic.
-  const j = (noise(x * 1.7, z * 1.7) - 0.5) * 0.06;
-  out.r += j;
-  out.g += j;
-  out.b += j;
-  return out;
+  out.r += fine;
+  out.g += fine;
+  out.b += fine;
+  return grass;
 }
 
-function smoothClamp(v: number): number {
+function clamp01(v: number): number {
   return Math.min(1, Math.max(0, v));
 }
 
 export function buildTileGeometry(x0: number, z0: number): BufferGeometry {
   const step = TILE / SEG;
-  const hs = new Float32Array((SEG + 1) * (SEG + 1));
-  for (let b = 0; b <= SEG; b++) for (let a = 0; a <= SEG; a++) hs[b * (SEG + 1) + a] = height(x0 + a * step, z0 + b * step);
-  const pos = new Float32Array(SEG * SEG * 6 * 3);
-  const col = new Float32Array(SEG * SEG * 6 * 3);
+  // Heights with one extra ring, for normals and slopes at the tile edge.
+  const W = SEG + 3;
+  const hs = new Float32Array(W * W);
+  for (let b = 0; b < W; b++) for (let a = 0; a < W; a++) hs[b * W + a] = height(x0 + (a - 1) * step, z0 + (b - 1) * step);
+  const H = (a: number, b: number) => hs[(b + 1) * W + (a + 1)]!;
+  const V = SEG + 1;
+  const pos = new Float32Array(V * V * 3);
+  const nor = new Float32Array(V * V * 3);
+  const col = new Float32Array(V * V * 3);
+  const grs = new Float32Array(V * V);
   const c = new Color();
+  for (let b = 0; b <= SEG; b++)
+    for (let a = 0; a <= SEG; a++) {
+      const k = b * V + a;
+      const x = x0 + a * step;
+      const z = z0 + b * step;
+      const h = H(a, b);
+      const gx = (H(a + 1, b) - H(a - 1, b)) / (2 * step);
+      const gz = (H(a, b + 1) - H(a, b - 1)) / (2 * step);
+      const len = Math.hypot(gx, 1, gz);
+      pos.set([x, h, z], k * 3);
+      nor.set([-gx / len, 1 / len, -gz / len], k * 3);
+      const g = groundFrom(x, z, h, Math.hypot(gx, gz));
+      grs[k] = paint(x, z, h, g, c);
+      col.set([c.r, c.g, c.b], k * 3);
+    }
+  const idx = new Uint16Array(SEG * SEG * 6);
   let p = 0;
-  const put = (a: number, b: number) => {
-    pos[p] = x0 + a * step;
-    pos[p + 1] = hs[b * (SEG + 1) + a]!;
-    pos[p + 2] = z0 + b * step;
-    p += 3;
-  };
   for (let b = 0; b < SEG; b++)
     for (let a = 0; a < SEG; a++) {
-      // Alternate the diagonal so the facets do not line up in stripes.
-      const flip = (a + b) % 2 === 0;
-      const tris = flip
-        ? [[a, b, a, b + 1, a + 1, b], [a + 1, b, a, b + 1, a + 1, b + 1]]
-        : [[a, b, a, b + 1, a + 1, b + 1], [a, b, a + 1, b + 1, a + 1, b]];
-      for (const t of tris) {
-        const start = p;
-        put(t[0]!, t[1]!);
-        put(t[2]!, t[3]!);
-        put(t[4]!, t[5]!);
-        const cx = (pos[start]! + pos[start + 3]! + pos[start + 6]!) / 3;
-        const cy = (pos[start + 1]! + pos[start + 4]! + pos[start + 7]!) / 3;
-        const cz = (pos[start + 2]! + pos[start + 5]! + pos[start + 8]!) / 3;
-        faceColor(cx, cz, cy, c);
-        for (let k = 0; k < 3; k++) col.set([c.r, c.g, c.b], start + k * 3);
-      }
+      const i0 = b * V + a;
+      const i1 = i0 + 1;
+      const i2 = i0 + V;
+      const i3 = i2 + 1;
+      idx.set([i0, i2, i1, i1, i2, i3], p);
+      p += 6;
     }
   const g = new BufferGeometry();
   g.setAttribute('position', new Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new Float32BufferAttribute(nor, 3));
   g.setAttribute('color', new Float32BufferAttribute(col, 3));
-  g.computeVertexNormals();
+  g.setAttribute('grass', new Float32BufferAttribute(grs, 1));
+  g.setIndex(new BufferAttribute(idx, 1));
   g.computeBoundingSphere();
   return g;
 }

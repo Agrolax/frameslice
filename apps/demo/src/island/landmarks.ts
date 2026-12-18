@@ -17,6 +17,7 @@ import {
   MeshBasicMaterial,
   MeshStandardMaterial,
   OctahedronGeometry,
+  PlaneGeometry,
   Quaternion,
   SphereGeometry,
   TorusGeometry,
@@ -72,6 +73,8 @@ export interface Landmarks {
   chimes: Group;
   /** Where the lighthouse top is, for the camera in the finale. */
   lampPos: Vector3;
+  /** The ruins arch: walking through it goes to the Tanglewood. `in` points into the ruins. */
+  gate: { x: number; z: number; y: number; inX: number; inZ: number; veil: Mesh<PlaneGeometry, MeshStandardMaterial> };
 }
 
 export function buildLandmarks(colliders: Colliders): Landmarks {
@@ -109,6 +112,7 @@ export function buildLandmarks(colliders: Colliders): Landmarks {
   );
   glass.position.set(L.x, ly + 8.88, L.z);
   const lamp = new Mesh(new SphereGeometry(0.42, 14, 10), new MeshStandardMaterial({ color: 0x8a8378, emissive: 0x000000, roughness: 0.3 }));
+  lamp.material.userData.keepShading = true; // lit up in the finale
   lamp.position.set(L.x, ly + 8.85, L.z);
   const lampPos = lamp.position.clone();
   const beam = new Group();
@@ -269,6 +273,16 @@ export function buildLandmarks(colliders: Colliders): Landmarks {
     colliders.add({ x, z, r: 0.4 });
   }
   put(BOX, at(axz.x, ay + 3.0, axz.z, 0.6, 0.45, 3.0, -a1), STONE, 0.1);
+  // the shimmer in the arch: the way to the Tanglewood
+  const veil = new Mesh(
+    new PlaneGeometry(1.7, 2.75),
+    new MeshStandardMaterial({ color: 0x9fe3b0, emissive: 0x7fdc9a, emissiveIntensity: 1.1, transparent: true, opacity: 0.42, side: DoubleSide, depthWrite: false }),
+  );
+  veil.position.set(axz.x, ay + 1.38, axz.z);
+  veil.lookAt(axz.x + Math.cos(a1), ay + 1.38, axz.z + Math.sin(a1));
+  group.add(veil);
+  const inLen = Math.hypot(U.x - axz.x, U.z - 1.5 - axz.z);
+  const gate = { x: axz.x, z: axz.z, y: ay, inX: (U.x - axz.x) / inLen, inZ: (U.z - 1.5 - axz.z) / inLen, veil };
   // pedestal for the spark core
   const C = SPOTS.core;
   const cy = height(C.x, C.z);
@@ -298,7 +312,7 @@ export function buildLandmarks(colliders: Colliders): Landmarks {
   group.add(merged);
 
   // the spark core's glow cradle stays separate so it can be hidden
-  return { group, lamp, beam, sprouts, flowers, chimes, lampPos };
+  return { group, lamp, beam, sprouts, flowers, chimes, lampPos, gate };
 }
 
 /** Small held or found things. */

@@ -69,6 +69,7 @@ export class Confetti {
 
   constructor() {
     this.mesh = new InstancedMesh(new BoxGeometry(0.16, 0.02, 0.1), new MeshStandardMaterial({ roughness: 0.6 }), CONFETTI);
+    (this.mesh.material as MeshStandardMaterial).userData.keepShading = true; // per-piece colours
     const c = new Color();
     for (let i = 0; i < CONFETTI; i++) this.mesh.setColorAt(i, c.set(PAPER[i % PAPER.length]!));
     this.mesh.frustumCulled = false;

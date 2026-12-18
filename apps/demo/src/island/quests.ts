@@ -1,7 +1,8 @@
 /**
  * The story and the four island bots. Lumen's lighthouse went dark in a
  * storm; Pip fetches the lens (Moss), the gear (Tock) and the spark core
- * (Kettle points the way), and the light comes back on.
+ * (Kettle points the way: it rolled through the ruins arch into the
+ * Tanglewood, where the Clinkers guard it), and the light comes back on.
  */
 import { Group, Vector3, type Color, type MeshStandardMaterial, type Scene } from 'three/webgpu';
 import { animateBot, makeBot, marks, type Bot, type BotKind, type Mood } from './bots';
@@ -49,6 +50,16 @@ export class Quests {
   private after: (() => void) | null = null;
   private finaleT = -1;
   private nearest: Npc | null = null;
+  /** Other things to sparkle at (the core in the forest). */
+  extraTargets: Vector3[] = [];
+  /** Bolts from chests, shown in the bag. */
+  bolts = { found: 0, total: 0 };
+  /** Hook for pickup and finale sounds. */
+  onSound: ((kind: 'pickup' | 'finale' | 'core') => void) | null = null;
+  /** Times Pip got singed and sent back to the arch. */
+  retries = 0;
+  /** The driving trial: best time through Ember Pass, and how many tries. */
+  readonly drive = { best: Infinity, tries: 0 };
 
   constructor(
     scene: Scene,
@@ -83,7 +94,6 @@ export class Quests {
     };
     addItem('can', SPOTS.can.x, SPOTS.can.z, Math.max(height(SPOTS.can.x, SPOTS.can.z), 0));
     SPOTS.shells.forEach((p, i) => addItem('glass', p.x, p.z, Math.max(height(p.x, p.z), 0), i));
-    addItem('core', SPOTS.core.x, SPOTS.core.z, height(SPOTS.core.x, SPOTS.core.z) + 0.85);
     scene.add(this.group);
     this.refresh();
   }
@@ -234,13 +244,18 @@ export class Quests {
       case 'kettle':
         s.metKettle = true;
         if (s.lit) return this.say(['Whistle! I can see the beam from here. The boats will be fine tonight.'], n);
-        if (s.has.core) return this.say(["You found the spark core! It's still warm. Hurry back to Lumen."], n);
+        if (s.has.core || s.given.core) return this.say(["You got it back from the Clinkers! It's still warm. Hurry to Lumen."], n);
         return this.say(
           [
             "Whistle! I'm Kettle. I keep an eye on the boats from this dock.",
-            s.metLumen
-              ? "A spark core? Lumen's spare sits on a stone in the old ruins, past Tock's hill to the north-west."
-              : 'Have you met Lumen at the lighthouse? They looked worried after the storm.',
+            ...(s.metLumen
+              ? [
+                  "A spark core? Lumen's spare sat on a stone in the old ruins, past Tock's hill to the north-west.",
+                  'The storm rolled it off, right through the shimmering arch there. That arch leads to the Tanglewood.',
+                  'Careful, Pip. The Clinkers live in there. Grumpy old furnace bots that lob fireballs at anyone who comes near.',
+                  'Keep moving, watch for the red rings on the ground and hop clear of the splash.',
+                ]
+              : ['Have you met Lumen at the lighthouse? They looked worried after the storm.']),
           ],
           n,
         );
@@ -294,18 +309,30 @@ export class Quests {
     this.cam.focus = this.land.lampPos;
     this.finaleT = 0;
     this.player.canMove = false;
+    this.onSound?.('finale');
     this.hud.toast('The lighthouse is shining again');
   }
 
   private give(k: 'lens' | 'gear'): void {
     this.s.has[k] = true;
+    this.onSound?.('pickup');
     this.hud.toast(`Got the ${label(k)}`);
+    this.refresh();
+  }
+
+  /** Pip grabbed the core at the forest shrine. */
+  takeCore(): void {
+    this.s.has.core = true;
+    this.extraTargets = [];
+    this.onSound?.('core');
+    this.hud.toast('Got the spark core! The Clinkers cooled down');
     this.refresh();
   }
 
   private take(it: Item): void {
     it.taken = true;
     it.group.visible = false;
+    this.onSound?.('pickup');
     const s = this.s;
     if (it.kind === 'can') {
       s.hasCan = true;
@@ -335,11 +362,15 @@ export class Quests {
       log.push({ text: 'Gear: help Tock on the hill (north)', done: gear });
       if (!gear) log.push({ text: s.glass >= 3 ? 'Bring the sea glass to Tock' : `Sea glass ${s.glass} of 3, on south and east beaches`, sub: true });
       const core = s.given.core || s.has.core;
-      log.push({ text: s.metKettle ? 'Spark core: the old ruins (north-west)' : 'Spark core: ask Kettle at the dock (south)', done: core });
+      log.push({ text: s.metKettle ? 'Spark core: through the ruins arch, into the Tanglewood' : 'Spark core: ask Kettle at the dock (south)', done: core });
+      if (s.metKettle && !core) log.push({ text: 'Dodge the Clinkers. Hop over the red rings', sub: true });
       const ready = (['lens', 'gear', 'core'] as const).filter(k => s.has[k]).length;
       const given = (['lens', 'gear', 'core'] as const).filter(k => s.given[k]).length;
       log.push({ text: `Bring the parts to Lumen (${given} of 3)${ready ? `, ${ready} in your bag` : ''}` });
     }
+    const d = this.drive;
+    if (Number.isFinite(d.best)) log.push({ text: `Ember Pass cleared in ${Math.floor(d.best / 60)}:${String(Math.floor(d.best % 60)).padStart(2, '0')}`, done: true });
+    else log.push({ text: 'Side trial: drive the jeep through Ember Pass' });
     this.hud.setLog(log);
     const bag: string[] = [];
     if (s.hasCan) bag.push('Watering can');
@@ -347,6 +378,7 @@ export class Quests {
     if (s.has.lens) bag.push('Lens');
     if (s.has.gear) bag.push('Gear');
     if (s.has.core) bag.push('Spark core');
+    if (this.bolts.found) bag.push(`Bolts ${this.bolts.found}/${this.bolts.total}`);
     this.hud.setInventory(bag);
 
     const m = marks();
@@ -361,7 +393,7 @@ export class Quests {
       else if (n.kind === 'tock') mark(n, s.chimed ? 'done' : s.glass >= 3 || !s.metLumen ? 'quest' : 'wait');
       else mark(n, s.metKettle ? (s.has.core || s.given.core ? 'done' : 'wait') : s.metLumen ? 'quest' : null);
     }
-    this.sparkles.targets = this.items.filter(i => !i.taken).map(i => i.pos);
+    this.sparkles.targets = [...this.items.filter(i => !i.taken).map(i => i.pos), ...this.extraTargets];
   }
 
   /** One line for the AI helper about where the story is. */
@@ -370,7 +402,7 @@ export class Quests {
     if (s.lit) return 'Story finished: the lighthouse is lit.';
     if (!s.metLumen) return 'Story start: Pip has not met Lumen yet.';
     const given = (['lens', 'gear', 'core'] as const).filter(k => s.given[k]);
-    return `Pip is collecting lighthouse parts; given to Lumen: ${given.length ? given.join(', ') : 'none'}; sea glass ${s.glass}/3.`;
+    return `Pip is collecting lighthouse parts; given to Lumen: ${given.length ? given.join(', ') : 'none'}; sea glass ${s.glass}/3; spark core ${s.has.core || s.given.core ? 'taken from the Tanglewood' : 'still in the Tanglewood'}; bolts ${this.bolts.found}/${this.bolts.total}; retries ${this.retries}; Ember Pass ${Number.isFinite(this.drive.best) ? `cleared, best ${Math.round(this.drive.best)} s` : `not cleared, ${this.drive.tries} tries`}.`;
   }
 
   get nearestName(): string | null {
