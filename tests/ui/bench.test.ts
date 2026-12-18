@@ -107,6 +107,67 @@ describe('bench sweep', () => {
   });
 });
 
+describe('full run across page loads', () => {
+  function sessionStore() {
+    const m = new Map<string, string>();
+    return {
+      getItem: (k: string) => m.get(k) ?? null,
+      setItem: (k: string, v: string) => void m.set(k, v),
+      removeItem: (k: string) => void m.delete(k),
+    };
+  }
+
+  it('opens the page at each quality in turn and keeps every row', () => {
+    const session = sessionStore();
+    const history = memoryStore();
+    const order = ['low', 'medium', 'high'] as const;
+    const opened: string[] = [];
+    const runs: unknown[] = [];
+    // A page opened at `q`: its own control, as after a reload.
+    const page = (q: (typeof order)[number]) => {
+      const c = new BenchControl(o => runs.push(o), history);
+      c.setDevice({ ...device, quality: q });
+      const resumed = c.useTiers({ current: q, order, open: x => opened.push(x), store: session });
+      return { c, resumed };
+    };
+
+    const first = page('high');
+    expect(first.resumed).toBe(false);
+    first.c.start({ kind: 'full', budgetMs: 8 });
+    expect(opened).toEqual(['low']);
+    expect(runs).toHaveLength(0);
+
+    const low = page('low');
+    expect(low.resumed).toBe(true);
+    expect(runs.at(-1)).toEqual({ kind: 'full', budgetMs: 8, qualities: ['low'] });
+    expect(low.c.finish([{ ...rows[0]!, quality: 'low' }])).toBeNull();
+    expect(opened).toEqual(['low', 'medium']);
+
+    const medium = page('medium');
+    medium.c.finish([{ ...rows[0]!, quality: 'medium' }]);
+    const high = page('high');
+    const done = high.c.finish([{ ...rows[0]!, quality: 'high' }]);
+    expect(done?.rows.map(x => x.quality)).toEqual(['low', 'medium', 'high']);
+    expect(done?.device.quality).toBe('high');
+    expect(done?.kind).toBe('full');
+    // Nothing left to resume, and the result is in the history.
+    expect(page('low').resumed).toBe(false);
+    expect(new BenchControl(() => {}, history).state.history[0]?.id).toBe(done?.id);
+  });
+
+  it('ignores a run waiting for another quality', () => {
+    const session = sessionStore();
+    const order = ['low', 'medium', 'high'] as const;
+    const a = new BenchControl(() => {}, memoryStore());
+    a.setDevice(device);
+    a.useTiers({ current: 'medium', order, open: () => {}, store: session });
+    a.start({ kind: 'full' });
+    const b = new BenchControl(() => {}, memoryStore());
+    b.setDevice(device);
+    expect(b.useTiers({ current: 'high', order, open: () => {}, store: session })).toBe(false);
+  });
+});
+
 describe('touch stick', () => {
   it('has a dead zone, steers left as +1 and reverses when pulled down', () => {
     expect(stickToDrive(2, 2)).toEqual({ throttle: 0, steer: 0 });

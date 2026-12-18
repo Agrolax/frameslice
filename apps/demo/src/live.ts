@@ -699,6 +699,8 @@ export interface BenchOptions {
   kind: BenchKind;
   /** Scheduler budget for the run; 8 imitates a device with half the time per frame. */
   budgetMs?: number;
+  /** Full runs: the qualities to measure on this page (default all). */
+  qualities?: QualityName[];
 }
 
 /** GPU load steps. Each makes every GPU layer draw ceil(weight * x) times. */
@@ -716,7 +718,7 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 /** Upper bound on the steps a run takes, for the progress bar. */
 export function benchSteps(o: BenchOptions): number {
   if (o.kind === 'governor') return 6;
-  return (o.kind === 'full' ? QUALITY_ORDER.length : 1) * BENCH_PRESSURES[o.kind].length * 2;
+  return (o.kind === 'full' ? (o.qualities ?? QUALITY_ORDER).length : 1) * BENCH_PRESSURES[o.kind].length * 2;
 }
 
 /**
@@ -734,7 +736,8 @@ export async function runBench(
   const startQuality = run.demo.quality.name;
   const startBudget = run.sched.frameBudgetMs;
   const budgetMs = opts.budgetMs ?? startBudget;
-  const qualities: QualityName[] = opts.kind === 'full' ? [...QUALITY_ORDER] : [startQuality];
+  const qualities: QualityName[] =
+    opts.kind === 'full' ? [...(opts.qualities ?? QUALITY_ORDER)] : [startQuality];
   const pressures = BENCH_PRESSURES[opts.kind === 'full' ? 'full' : 'quick'];
   let total = benchSteps(opts);
   let done = 0;

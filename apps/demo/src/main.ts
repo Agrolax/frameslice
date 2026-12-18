@@ -33,7 +33,12 @@ import {
   type DeadlockMode,
 } from "./deadlock";
 import { attachControls } from "./controls";
-import { BenchControl, browserName, type BenchDevice } from "./bench";
+import {
+  BenchControl,
+  browserName,
+  type BenchDevice,
+  type BenchTiers,
+} from "./bench";
 import { isTouchScreen } from "./touchpad";
 import { Room } from "./room";
 import { LabStore } from "./lab";
@@ -667,6 +672,20 @@ function showBenchTable(
 }
 
 const qualityParam = params.get("quality");
+
+/** A Full bench run reopens the page at each quality (bench.ts, BenchTiers). */
+function benchTiers(current: QualityName): BenchTiers {
+  return {
+    current,
+    order: QUALITY_ORDER,
+    open(q) {
+      const url = new URL(location.href);
+      url.searchParams.set("quality", q);
+      url.searchParams.delete("bench");
+      location.replace(url.toString());
+    },
+  };
+}
 /** Set by ?quality=low|medium|high. Then the page never changes it by itself. */
 const pinnedQuality: QualityName | null = isQualityName(qualityParam)
   ? qualityParam
@@ -770,11 +789,12 @@ async function tryMainThread(
       r.demo.gpu,
     ),
   );
+  const resumed = bench?.useTiers(benchTiers(r.demo.quality.name)) ?? false;
   const dash =
     loopMode === "scheduled"
       ? mountPanel(panel, r.sched, {
           bench,
-          startTab: benchParam && bench ? "bench" : tabParam,
+          startTab: (benchParam || resumed) && bench ? "bench" : tabParam,
           pressure: 1,
           onPressure: (x) => r.demo.setPressure(x),
           labels: JOB_LABELS,
@@ -847,7 +867,7 @@ async function tryMainThread(
   Object.assign(globalThis, {
     frameslice: { sched: r.sched, demo: r.demo, run: r, lab, tuner },
   });
-  if (benchParam && bench) bench.start();
+  if (benchParam && bench && !resumed) bench.start();
   else if (benchParam) {
     benchBusy = true;
     showBenchRunning();
@@ -989,11 +1009,12 @@ async function tryWorker(
   bench?.setDevice(
     benchDevice(backend, timestamps, first.quality, "worker", gpu),
   );
+  const resumed = bench?.useTiers(benchTiers(first.quality)) ?? false;
   const dash =
     loopMode === "scheduled"
       ? mountPanel(panel, mirror, {
           bench,
-          startTab: benchParam && bench ? "bench" : tabParam,
+          startTab: (benchParam || resumed) && bench ? "bench" : tabParam,
           pressure: 1,
           onPressure: (x) => post({ type: "pressure", x }),
           labels: JOB_LABELS,
@@ -1059,7 +1080,7 @@ async function tryWorker(
     },
     stageEl ?? undefined,
   );
-  if (benchParam && bench) bench.start();
+  if (benchParam && bench && !resumed) bench.start();
   else if (benchParam) {
     showBenchRunning();
     post({ type: "bench", opts: { kind: "quick" } });

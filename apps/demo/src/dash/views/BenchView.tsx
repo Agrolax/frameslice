@@ -139,7 +139,7 @@ function Bench({ bench }: { bench: BenchControl }) {
         )}
         {kind === 'full' && (
           <p className="mt-2 max-w-[62ch] text-[14px] leading-6 text-muted-foreground">
-            Medium and high keep the view distance this page started with. Open the page with ?quality=high to measure high in full.
+            The page reloads once for each quality, so each one is measured with its own grass, shadows and view distance.
           </p>
         )}
         <div className="mt-4 flex flex-wrap items-center gap-4">

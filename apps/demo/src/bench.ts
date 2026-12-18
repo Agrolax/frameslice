@@ -11,6 +11,10 @@
  * the scheduler does about it.
  */
 import type { BenchKind, BenchOptions } from './live';
+import type { QualityName } from './scene/quality';
+
+/** Steps one quality takes in a Full run: five pressures, with and without the scheduler. */
+export const BENCH_FULL_STEPS_PER_QUALITY = 10;
 
 /** One display refresh at 60 Hz (ms): the time a frame has. */
 export const FRAME_MS = 1000 / 60;
@@ -125,6 +129,38 @@ export interface BenchState {
 
 const KEY = 'frameslice.bench.v1';
 const KEEP = 12;
+const SWEEP_KEY = 'frameslice.bench.sweep';
+/** A Full run that has not come back to the next quality within this long is dropped. */
+const SWEEP_MAX_AGE_MS = 10 * 60 * 1000;
+
+/**
+ * How a Full run reaches each quality. The grass field, shadow map size,
+ * edge smoothing and plant density are built once when the page opens, so a
+ * quality switch on a running page only changes view distance and resolution.
+ * A Full run therefore opens the page once per quality and carries its rows
+ * across in sessionStorage.
+ */
+export interface BenchTiers {
+  /** The quality this page was opened at. */
+  current: QualityName;
+  /** Every quality, in the order a Full run measures them. */
+  order: readonly QualityName[];
+  /** Opens this page again at quality q. */
+  open(q: QualityName): void;
+  store?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
+}
+
+interface Sweep {
+  opts: BenchOptions;
+  plan: QualityName[];
+  /** Index in plan of the quality being measured now. */
+  at: number;
+  rows: BenchRowData[];
+  startQuality: string;
+  /** Steps of one quality, for the progress bar. */
+  perTier: number;
+  savedAt: number;
+}
 
 /** Short browser name from the user agent, without the version noise. */
 export function browserName(ua: string): string {
@@ -363,6 +399,8 @@ export class BenchControl {
   private kind: BenchKind = 'quick';
   private listeners = new Set<() => void>();
   private device: BenchDevice | null = null;
+  private tiers: BenchTiers | null = null;
+  private sweep: Sweep | null = null;
 
   constructor(
     private readonly runner: (opts: BenchOptions) => void,
@@ -391,9 +429,43 @@ export class BenchControl {
     return this.device !== null && this.state.status !== 'running';
   }
 
+  /**
+   * Lets a Full run reopen the page at each quality. Call after setDevice;
+   * returns true when this page was opened by a Full run and has taken it up.
+   */
+  useTiers(t: BenchTiers): boolean {
+    this.tiers = t;
+    const s = this.readSweep();
+    if (!s) return false;
+    if (Date.now() - s.savedAt > SWEEP_MAX_AGE_MS || s.plan[s.at] !== t.current) {
+      this.clearSweep();
+      return false;
+    }
+    this.sweep = s;
+    this.kind = 'full';
+    this.emit({ status: 'running', done: s.at * s.perTier, total: s.plan.length * s.perTier, label: `Measuring ${t.current}`, error: null });
+    this.runner({ ...s.opts, qualities: [t.current] });
+    return true;
+  }
+
   start(opts: BenchOptions = { kind: 'quick' }): boolean {
     if (!this.canRun) return false;
     this.kind = opts.kind;
+    const t = this.tiers;
+    if (opts.kind === 'full' && t && t.order.length > 1) {
+      const plan = [...t.order];
+      const perTier = BENCH_FULL_STEPS_PER_QUALITY;
+      this.sweep = { opts, plan, at: 0, rows: [], startQuality: t.current, perTier, savedAt: Date.now() };
+      this.emit({ status: 'running', done: 0, total: plan.length * perTier, label: 'Starting', error: null });
+      if (t.current !== plan[0]) {
+        this.saveSweep();
+        this.emit({ label: `Opening the page at ${plan[0]} quality` });
+        t.open(plan[0]!);
+      } else {
+        this.runner({ ...opts, qualities: [t.current] });
+      }
+      return true;
+    }
     this.emit({ status: 'running', done: 0, label: 'Starting', error: null });
     this.runner(opts);
     return true;
@@ -401,11 +473,32 @@ export class BenchControl {
 
   progress(done: number, label: string, total?: number): void {
     if (this.state.status !== 'running') return;
+    const s = this.sweep;
+    if (s) {
+      this.emit({ done: s.at * s.perTier + Math.min(done, s.perTier), label });
+      return;
+    }
     this.emit(total === undefined ? { done, label } : { done, label, total });
   }
 
   finish(rows: BenchRowData[], device?: Partial<BenchDevice>): BenchResult | null {
     if (!this.device) return null;
+    const s = this.sweep;
+    if (s) {
+      s.rows.push(...rows);
+      const next = s.plan[s.at + 1];
+      if (next !== undefined && this.tiers) {
+        s.at += 1;
+        this.saveSweep();
+        this.emit({ done: s.at * s.perTier, label: `Opening the page at ${next} quality` });
+        this.tiers.open(next);
+        return null;
+      }
+      rows = s.rows;
+      device = { ...device, quality: s.startQuality };
+      this.sweep = null;
+      this.clearSweep();
+    }
     const result: BenchResult = {
       id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
       at: new Date().toISOString(),
@@ -420,7 +513,43 @@ export class BenchControl {
   }
 
   fail(message: string): void {
+    if (this.sweep) {
+      this.sweep = null;
+      this.clearSweep();
+    }
     this.emit({ status: 'error', error: message, label: '' });
+  }
+
+  private sweepStore() {
+    return this.tiers?.store ?? (typeof sessionStorage === 'undefined' ? null : sessionStorage);
+  }
+
+  private readSweep(): Sweep | null {
+    try {
+      const raw = this.sweepStore()?.getItem(SWEEP_KEY);
+      const s = raw ? (JSON.parse(raw) as Sweep) : null;
+      return s && Array.isArray(s.plan) && Array.isArray(s.rows) && typeof s.at === 'number' ? s : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private saveSweep(): void {
+    if (!this.sweep) return;
+    this.sweep.savedAt = Date.now();
+    try {
+      this.sweepStore()?.setItem(SWEEP_KEY, JSON.stringify(this.sweep));
+    } catch {
+      /* private mode: the run stops at this quality */
+    }
+  }
+
+  private clearSweep(): void {
+    try {
+      this.sweepStore()?.removeItem(SWEEP_KEY);
+    } catch {
+      /* nothing kept */
+    }
   }
 
   show(id: string): void {
