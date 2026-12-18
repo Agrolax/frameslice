@@ -62,7 +62,7 @@ export interface BenchRowData {
   /** GPU time with every pass simply added up, the way it was counted before Dec 17 night. */
   gpuSummedMs?: number | null;
   /** Governor runs: the scene's own load, or heavy (pressure ×8). */
-  load?: 'light' | 'heavy';
+  load?: 'light' | 'medium' | 'heavy';
   /**
    * Scheduler rows: mean stretch of the budget from pacing feedback (1 = as
    * set). Rows that have it also count misses over the whole window
@@ -364,7 +364,7 @@ export function helperQuestion(r: BenchResult): string {
 
 /** Plain sentences for a governor run: how the governor compares with the policy picked by hand. */
 export function governorFindings(r: BenchResult): string[] {
-  const loads: Array<BenchRowData['load']> = r.rows.some(x => x.load) ? ['light', 'heavy'] : [undefined];
+  const loads: Array<BenchRowData['load']> = r.rows.some(x => x.load) ? ['light', 'medium', 'heavy'] : [undefined];
   const out: string[] = [];
   const miss = (x: BenchRowData) => x.missesPerMin ?? 0;
   const wait = (x: BenchRowData) => (x.minimapWaitMs ?? 0) / 1000;
@@ -376,7 +376,7 @@ export function governorFindings(r: BenchResult): string[] {
     const auto = row('auto');
     const res = row('auto-res');
     if (!man || !auto) continue;
-    const at = load === 'light' ? 'Light load' : load === 'heavy' ? `Heavy load (×${man.pressure})` : 'Under load';
+    const at = load === 'light' ? 'Light load' : load === 'medium' ? `Medium load (×${man.pressure})` : load === 'heavy' ? `Heavy load (×${man.pressure})` : 'Under load';
     const hand = man.policies?.[0] ?? 'the hand-picked policy';
     out.push(
       `${at}, ${hand} by hand: ${drawn(man).toFixed(0)} new frames a second, ${miss(man).toFixed(0)} missed a minute, slowest 1% at ${slow(man)} ms, minimap waited up to ${wait(man).toFixed(1)} s.`,

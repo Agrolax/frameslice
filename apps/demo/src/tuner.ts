@@ -296,6 +296,8 @@ export function createLab(run: SceneRun): Lab {
  */
 export const GOV_LOADS = [
   { load: "light", pressure: 1, word: "light load" },
+  // Where Round Robin can show: busy enough to leave jobs out, not overloaded.
+  { load: "medium", pressure: 4, word: "medium load (×4)" },
   { load: "heavy", pressure: 8, word: "heavy load (×8)" },
 ] as const;
 const GOV_SETTLE_MS = 2000;

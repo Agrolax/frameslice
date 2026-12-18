@@ -459,7 +459,7 @@ function GovernorTable({ r }: { r: BenchResult }) {
         <TableBody>
           {r.rows.map((x, i) => (
             <TableRow key={i}>
-              <TableCell className="px-4">{x.load === 'heavy' ? `Heavy, ×${x.pressure}` : x.load === 'light' ? 'Light' : '–'}</TableCell>
+              <TableCell className="px-4">{x.load === 'heavy' ? `Heavy, ×${x.pressure}` : x.load === 'medium' ? `Medium, ×${x.pressure}` : x.load === 'light' ? 'Light' : '–'}</TableCell>
               <TableCell className="px-4 font-medium">{x.setup ? SETUP_WORD[x.setup] : x.mode}</TableCell>
               <TableCell className="px-4">
                 <span className="flex flex-wrap items-center gap-x-2 gap-y-1">

@@ -543,7 +543,9 @@ export async function startScene(canvas: HTMLCanvasElement | OffscreenCanvas, op
  */
 export function jobCosts(sched: Scheduler): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const j of sched.getJobs()) if (j.state !== 'TERMINATED') out[j.name] = Math.round(j.costEstMs * 100) / 100;
+  // A job that never ran (the photo, until one is taken) only has its starting guess.
+  for (const j of sched.getJobs())
+    if (j.state !== 'TERMINATED' && j.lastServedFrame >= 0) out[j.name] = Math.round(j.costEstMs * 100) / 100;
   return out;
 }
 
@@ -690,7 +692,7 @@ export interface BenchRow {
   /** GPU time with every pass's time simply added up, as counted before Dec 17 night (ms). */
   gpuSummedMs?: number | null;
   /** Governor runs: the scene's own load, or heavy (pressure ×8). */
-  load?: 'light' | 'heavy';
+  load?: 'light' | 'medium' | 'heavy';
 }
 
 export type BenchKind = 'quick' | 'full' | 'governor';
@@ -717,7 +719,7 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 /** Upper bound on the steps a run takes, for the progress bar. */
 export function benchSteps(o: BenchOptions): number {
-  if (o.kind === 'governor') return 6;
+  if (o.kind === 'governor') return 9;
   return (o.kind === 'full' ? (o.qualities ?? QUALITY_ORDER).length : 1) * BENCH_PRESSURES[o.kind].length * 2;
 }
 
