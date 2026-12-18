@@ -58,3 +58,17 @@ describe('@frameslice/kit', () => {
     expect(fs.stats().jobs[0]!.ran).toBe(10);
   });
 });
+
+describe('@frameslice/kit panel verdict', () => {
+  const row = (mode: 'baseline' | 'scheduled', pressure: number, avgMs: number, workMs: number) =>
+    ({ mode, pressure, fps: 1000 / avgMs, avgMs, p95Ms: avgMs, missesPerMin: 0, workMs });
+  it('says GPU-bound when frames are slow but scheduled work is small (Md PC island run)', async () => {
+    const { verdict } = await import('../packages/kit/src/panel');
+    expect(verdict([row('baseline', 1, 77.9, 8.9)], 10)).toContain('GPU-bound');
+  });
+  it('stays quiet when the frame fits or the work is the cost', async () => {
+    const { verdict } = await import('../packages/kit/src/panel');
+    expect(verdict([row('baseline', 1, 16.7, 6)], 10)).toBe('');
+    expect(verdict([row('baseline', 1, 60, 40)], 10)).toBe('');
+  });
+});

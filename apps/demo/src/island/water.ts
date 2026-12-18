@@ -23,6 +23,8 @@ export class Water {
   private readonly rows: number[];
   private dirty = false;
   sink = 0;
+  /** Where heavy copies re-measure once every row is done, so pressure still costs. */
+  private probe = 0;
 
   constructor(cycle: DayCycle, foliage: FolioFoliage, fogFactor: Node<'float'>) {
     const pos = new Float32Array(N * N * 3);
@@ -63,7 +65,7 @@ export class Water {
   bake(rows: number, extra = false): void {
     const d = this.depth.array as Float32Array;
     for (let r = 0; r < rows; r++) {
-      const j = extra ? this.rows[0] : this.rows.shift();
+      const j = extra ? (this.rows[0] ?? (this.probe = (this.probe + 1) % N)) : this.rows.shift();
       if (j === undefined) break;
       const z = -HALF + j * STEP;
       for (let i = 0; i < N; i++) {

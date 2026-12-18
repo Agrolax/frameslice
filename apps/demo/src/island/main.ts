@@ -10,12 +10,14 @@
  * Tock's jeep, parked by the start, drives to Ember Pass around (2000, 0):
  * the driving trial, on the main app's jeep model and driving code.
  *
- * ?webgl forces the WebGL2 backend. ?panel opens the panel at start.
+ * ?renderer=webgl (or ?webgl) forces WebGL 2, ?renderer=webgpu keeps WebGPU even
+ * when slow, ?quality=low suits weak integrated GPUs. ?panel opens the panel at start.
  */
 import {
   Group,
   NeutralToneMapping,
   PCFShadowMap,
+  RenderTarget,
   Scene,
   Vector2,
   Vector3,
@@ -23,7 +25,7 @@ import {
 } from 'three/webgpu';
 import { attribute, positionWorld, renderGroup, uniform } from 'three/tsl';
 import type { Node } from 'three/webgpu';
-import { createScheduler } from '@frameslice/kit';
+import { createScheduler, type Kit } from '@frameslice/kit';
 import { createPanel } from '@frameslice/kit/panel';
 import { defaultMaterial, FolioFoliage } from '../scene/foliage';
 import { JeepModel } from '../scene/jeep';
@@ -49,6 +51,13 @@ import { Colliders, groundAt, height, inForest, PASS, PASS_X, SPOTS, WOOD } from
 
 const params = new URLSearchParams(location.search);
 const phone = matchMedia('(pointer:coarse)').matches;
+/** ?renderer=webgl (or ?webgl) forces WebGL 2; ?renderer=webgpu keeps WebGPU even when it is slow. Same as the main app. */
+const rendererParam = params.get('renderer');
+const keepWebGPU = rendererParam === 'webgpu';
+/** ?quality=low for weak integrated GPUs: phone-sized scenery, fewer grass blades, smaller shadows, pixel ratio 1. */
+const qualityParam = params.get('quality');
+const lite = phone || qualityParam === 'low';
+const quality = lite ? 'low' : 'high';
 
 /** What Bruno's grass and the jeep code need to know about our ground. */
 const world: World = {
@@ -65,10 +74,11 @@ const world: World = {
 
 async function main(): Promise<void> {
   const canvas = document.getElementById('game') as HTMLCanvasElement;
-  const forceWebGL = params.has('webgl') || !('gpu' in navigator);
-  const renderer = new WebGPURenderer({ canvas, antialias: !phone, forceWebGL });
+  const forceWebGLChosen = params.has('webgl') || rendererParam === 'webgl';
+  const forceWebGL = forceWebGLChosen || !('gpu' in navigator);
+  const renderer = new WebGPURenderer({ canvas, antialias: !lite, forceWebGL });
   await renderer.init();
-  renderer.setPixelRatio(Math.min(devicePixelRatio, phone ? 1.5 : 2));
+  renderer.setPixelRatio(Math.min(devicePixelRatio, phone ? 1.5 : lite ? 1 : 2));
   renderer.setSize(innerWidth, innerHeight, false);
   renderer.toneMapping = NeutralToneMapping;
   renderer.shadowMap.enabled = true;
@@ -76,11 +86,11 @@ async function main(): Promise<void> {
   const backend = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL2';
 
   const scene = new Scene();
-  const look = createLook(scene, phone);
+  const look = createLook(scene, lite);
   const shading = look.shading;
 
   // ---- ground, shared by both areas ---------------------------------------
-  const grassSize = phone ? 44 : 52;
+  const grassSize = lite ? 44 : 52;
   const grassCenter = uniform(new Vector2()).setGroup(renderGroup);
   const worldXZ = positionWorld.xz as unknown as Node<'vec2'>;
   const groundMat = defaultMaterial(shading, {
@@ -116,9 +126,9 @@ async function main(): Promise<void> {
   const islandFoliage = new FolioFoliage(islandLeaves, {
     ctx: shading,
     shadows: true,
-    trunkCapacity: { oak: phone ? 420 : 700, birch: 100, cherry: phone ? 160 : 250 },
-    leafCapacity: { oak: phone ? 2520 : 4200, birch: 600, cherry: phone ? 960 : 1500, bush: phone ? 1600 : 2600 },
-    flowerCapacity: phone ? 3000 : 5000,
+    trunkCapacity: { oak: lite ? 420 : 700, birch: 100, cherry: lite ? 160 : 250 },
+    leafCapacity: { oak: lite ? 2520 : 4200, birch: 600, cherry: lite ? 960 : 1500, bush: lite ? 1600 : 2600 },
+    flowerCapacity: lite ? 3000 : 5000,
   });
   const islandTerrain = new Terrain({ name: 'island', cx: 0, cz: 0, span: 80, start: SPOTS.spawn }, groundMat);
   const islandProps = new Props(colliders, islandFoliage, rockMat);
@@ -134,9 +144,9 @@ async function main(): Promise<void> {
   const forestFoliage = new FolioFoliage(forestLeaves, {
     ctx: shading,
     shadows: true,
-    trunkCapacity: { oak: phone ? 420 : 650, birch: phone ? 100 : 160, cherry: 70 },
-    leafCapacity: { oak: phone ? 2520 : 3900, birch: phone ? 600 : 960, cherry: 420, bush: phone ? 1000 : 1600 },
-    flowerCapacity: phone ? 1600 : 2600,
+    trunkCapacity: { oak: lite ? 420 : 650, birch: lite ? 100 : 160, cherry: 70 },
+    leafCapacity: { oak: lite ? 2520 : 3900, birch: lite ? 600 : 960, cherry: 420, bush: lite ? 1000 : 1600 },
+    flowerCapacity: lite ? 1600 : 2600,
   });
   const forestTerrain = new Terrain({ name: 'forest', cx: WOOD.entry.x, cz: 0, span: 60, start: WOOD.entry }, groundMat);
   const forestProps = new Props(colliders, forestFoliage, rockMat);
@@ -151,9 +161,9 @@ async function main(): Promise<void> {
   const passFoliage = new FolioFoliage(passLeaves, {
     ctx: shading,
     shadows: true,
-    trunkCapacity: { oak: phone ? 120 : 200, birch: 40, cherry: 4 },
-    leafCapacity: { oak: phone ? 720 : 1200, birch: 240, cherry: 24, bush: phone ? 700 : 1100 },
-    flowerCapacity: phone ? 400 : 700,
+    trunkCapacity: { oak: lite ? 120 : 200, birch: 40, cherry: 4 },
+    leafCapacity: { oak: lite ? 720 : 1200, birch: 240, cherry: 24, bush: lite ? 700 : 1100 },
+    flowerCapacity: lite ? 400 : 700,
   });
   const passTerrain = new Terrain({ name: 'pass', cx: PASS_X, cz: 0, span: 80, start: PASS.start }, groundMat);
   const passProps = new Props(colliders, passFoliage, rockMat);
@@ -176,7 +186,7 @@ async function main(): Promise<void> {
   // ---- shared --------------------------------------------------------------
   const grass = new Grass(world, scene as unknown as Group, {
     size: grassSize,
-    subdivisions: phone ? 150 : 280,
+    subdivisions: lite ? 150 : 280,
     shading,
     wind: islandFoliage.wind,
     perlin: islandFoliage.perlin,
@@ -404,6 +414,8 @@ async function main(): Promise<void> {
   const camTarget = new Vector3();
 
   // The jeep runs before the player job, so the camera follows where it is this frame.
+  /** True when the bench or the panel has made this job heavy (pressure above x1). */
+  const heavier = (name: string) => (fs.job(name)?.heavy ?? 1) > 1;
   fs.submit({
     name: 'jeep',
     mandatory: true,
@@ -513,7 +525,7 @@ async function main(): Promise<void> {
     costHintMs: 1,
     color: '#3fb6c8',
     about: 'Measures how deep the sea is, row by row, for the shore foam and colour.',
-    hasWork: () => water.hasWork(),
+    hasWork: () => water.hasWork() || heavier('sea'),
     run: ctx => water.bake(ctx.extra ? 8 : 3, ctx.extra),
   });
   fs.submit({
@@ -661,7 +673,7 @@ async function main(): Promise<void> {
     about: 'Paints the round map: the ground a few rows per turn, then markers every 3 frames.',
     hasWork: () => area === 'island',
     run: ctx => {
-      if (!minimap.baked || ctx.extra) minimap.bakeRows(phone ? 6 : 10, ctx.extra && minimap.baked);
+      if (!minimap.baked || ctx.extra) minimap.bakeRows(lite ? 6 : 10, ctx.extra && minimap.baked);
       if (!ctx.extra) minimap.draw(markers(), player.face);
     },
   });
@@ -673,6 +685,30 @@ async function main(): Promise<void> {
     color: '#bfe3f2',
     about: "Repaints Bruno's sky panorama with drifting clouds on the GPU.",
     run: () => look.paintSky(renderer, time),
+  });
+  // Bench pressure on the GPU, like the main app's GPU pressure: each heavy
+  // copy (x2 and up) renders the scene again, shadows included, into a hidden
+  // half-size target. At x1 it never runs, so normal play is unchanged. It is
+  // synthetic test load, not part of the game.
+  const loadRT = new RenderTarget(1, 1, { depthBuffer: true });
+  const drawn = new Vector2();
+  fs.submit({
+    name: 'gpu load',
+    priority: 0,
+    costHintMs: 1.5,
+    color: '#8a8a8a',
+    about: 'Test load for the bench: each pressure step above x1 renders the scene once more off screen. Synthetic.',
+    hasWork: () => heavier('gpu load'),
+    run: ctx => {
+      if (!ctx.extra) return;
+      renderer.getDrawingBufferSize(drawn);
+      const w = Math.max(1, Math.round(drawn.x / 2));
+      const h = Math.max(1, Math.round(drawn.y / 2));
+      if (loadRT.width !== w || loadRT.height !== h) loadRT.setSize(w, h);
+      renderer.setRenderTarget(loadRT);
+      renderer.render(scene, cam.camera);
+      renderer.setRenderTarget(null);
+    },
   });
   fs.submit({
     name: 'draw',
@@ -692,6 +728,17 @@ async function main(): Promise<void> {
   const panel = createPanel(fs, {
     title: `Frameslice · island (${backend})`,
     closed: phone && !params.has('panel'),
+    info: () => ({
+      page: '/demo-game',
+      backend,
+      quality,
+      screen: `${innerWidth}x${innerHeight}`,
+      pixelRatio: renderer.getPixelRatio(),
+      drawnPixels: `${canvas.width}x${canvas.height}`,
+      phone,
+      grassField: `${grassSize} m`,
+      gpuTime: 'not measured; outsideMs is frame time minus scheduled work (drawing and the browser)',
+    }),
     assistant: {
       endpoint: '/api/island',
       context: () => ({
@@ -700,7 +747,7 @@ async function main(): Promise<void> {
         area,
         story: quests.summary(),
         groundTilesLeft: islandTerrain.pending + forestTerrain.pending + passTerrain.pending,
-        grassBlades: grass.blades,
+        grassField: `${grassSize} m`,
         trees: islandProps.trees + forestProps.trees + passProps.trees,
         hearts: area === 'forest' ? woods.hearts : area === 'pass' ? pass.hearts : null,
         drivingTrial:
@@ -715,6 +762,20 @@ async function main(): Promise<void> {
       }),
     },
   });
+
+  // Quality and renderer. Both apply on reload, since they size the scenery at start.
+  const gfx = panel.gui.addFolder('Graphics');
+  const reloadWith = (key: string, value: string | null) => {
+    const q = new URLSearchParams(location.search);
+    if (value === null) q.delete(key);
+    else q.set(key, value);
+    q.delete('auto');
+    location.search = q.toString();
+  };
+  const gctl = { quality: qualityParam === 'low' ? 'low' : 'auto', renderer: forceWebGLChosen ? 'webgl' : rendererParam === 'webgpu' ? 'webgpu' : 'auto' };
+  gfx.add(gctl, 'quality', { 'Auto (low on phones)': 'auto', 'Low (weak GPUs)': 'low' }).name('Quality').onChange((v: string) => reloadWith('quality', v === 'auto' ? null : v));
+  gfx.add(gctl, 'renderer', { 'Auto (WebGPU, falls back)': 'auto', WebGL2: 'webgl', 'WebGPU (never fall back)': 'webgpu' }).name('Renderer').onChange((v: string) => reloadWith('renderer', v === 'auto' ? null : v));
+  if (!phone) gfx.close();
 
   // Sound controls in the panel. The button on the quest card does the same as Mute.
   const snd = panel.gui.addFolder('Sound');
@@ -772,8 +833,61 @@ async function main(): Promise<void> {
     },
   });
   renderer.setAnimationLoop(() => fs.tick());
+  watchSpeed(backend, hud, fs);
   document.title = 'Beacon Island · Frameslice';
   document.body.dataset.ready = '1';
+}
+
+/**
+ * Same idea as the main app's "WebGPU too slow" check: some integrated GPUs
+ * (Intel UHD 630 on Linux is one) run WebGPU at a few frames a second but
+ * WebGL 2 at full speed. After a short warm-up, take the median frame time; if
+ * WebGPU is that slow, reload once on WebGL 2. If WebGL 2 is still slow on a
+ * desktop at full quality, reload once at low quality. ?renderer=webgpu or a
+ * chosen ?quality turns the matching step off. Each step runs once per tab.
+ */
+function watchSpeed(backend: string, hud: Hud, fs: Kit) {
+  const notes: Record<string, string> = {
+    webgl: 'WebGPU was very slow on this GPU, so the island switched to WebGL 2.',
+    low: 'This GPU struggled, so the island switched to low quality. The Graphics folder in the panel changes it back.',
+  };
+  const auto = params.get('auto');
+  const note = auto ? notes[auto] : undefined;
+  if (note) setTimeout(() => hud.showHelp(note, 7000), 1500);
+  // Let shaders compile and the first bakes finish, then judge the frames the
+  // scheduler itself measured (its last ~2 s). A bench or a hidden tab waits.
+  let start = performance.now();
+  const check = () => {
+    if (document.hidden || fs.isBenching) {
+      start = performance.now();
+      setTimeout(check, 1000);
+      return;
+    }
+    if (performance.now() - start < 9000) {
+      setTimeout(check, 500);
+      return;
+    }
+    const s = fs.stats();
+    if (s.window < 5) {
+      setTimeout(check, 1000);
+      return;
+    }
+    const ms = s.avgMs;
+    const q = new URLSearchParams(location.search);
+    const tried = sessionStorage.getItem('island-speed') ?? '';
+    if (backend === 'WebGPU' && rendererParam !== 'webgpu' && ms > 50 && !tried.includes('webgl')) {
+      sessionStorage.setItem('island-speed', tried + 'webgl');
+      q.set('renderer', 'webgl');
+      q.set('auto', 'webgl');
+      location.search = q.toString();
+    } else if (!lite && !qualityParam && ms > 40 && !tried.includes('low')) {
+      sessionStorage.setItem('island-speed', tried + 'low');
+      q.set('quality', 'low');
+      q.set('auto', 'low');
+      location.search = q.toString();
+    }
+  };
+  setTimeout(check, 500);
 }
 
 main().catch(err => {

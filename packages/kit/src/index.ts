@@ -180,12 +180,25 @@ export interface BenchRow {
   p95Ms: number;
   missesPerMin: number;
   workMs: number;
+  /** The longest frame in the row, in ms. */
+  worstMs?: number;
+  /** Scheduled work in the frame before that gap. Small means the GPU, the browser or garbage collection took the time. */
+  worstWorkMs?: number;
+  /** The costliest jobs in that frame, as "name ms". */
+  worstJobs?: string[];
+}
+
+/** The longest gap between ticks since the last reset, and what ran just before it. */
+export interface WorstFrame {
+  gapMs: number;
+  workMs: number;
+  jobs: string[];
 }
 
 export interface BenchOptions {
   /** Seconds measured per row. Default 4. */
   seconds?: number;
-  /** Seconds to settle before each row. Default 1. */
+  /** Seconds to settle before each row. Default 2; the first scheduled row gets 1 s more, since the switch from no scheduler can hitch. */
   warmup?: number;
   /** Heavy multipliers applied to every optional job. Default [1, 4, 8]. */
   pressures?: number[];
@@ -196,6 +209,9 @@ export class Kit {
   readonly core: Scheduler;
   mode: Mode = 'scheduled';
   paused = false;
+  /** Longest frame since the last resetStats(), with the jobs that ran before it. */
+  worst: WorstFrame = { gapMs: 0, workMs: 0, jobs: [] };
+  private frameJobs: Array<[string, number]> = [];
   private policyName: PolicyName;
   private readonly entries = new Map<string, Entry>();
   private readonly now: () => number;
@@ -295,6 +311,7 @@ export class Kit {
     e.lastRunFrame = this.frameNo;
     e.lastRunAt = t0;
     this.frameWork += ms;
+    this.frameJobs.push([e.job.name, ms]);
     this.ranThisFrame.add(e.job.name);
     return ms;
   }
@@ -306,8 +323,13 @@ export class Kit {
       const gap = t - this.lastTick;
       this.dt = Math.min(gap / 1000, 0.1);
       push(this.intervals, gap, this.windowSize);
+      if (gap > this.worst.gapMs) {
+        const top = [...this.frameJobs].sort((a, b) => b[1] - a[1]).slice(0, 3);
+        this.worst = { gapMs: round(gap, 1), workMs: round(this.frameWork, 2), jobs: top.map(([n, ms]) => `${n} ${round(ms, 2)}`) };
+      }
     }
     this.lastTick = t;
+    this.frameJobs = [];
     this.frameWork = 0;
     this.ranThisFrame = new Set();
     let rec: FrameRecord | null = null;
@@ -352,6 +374,7 @@ export class Kit {
     this.intervals.length = 0;
     this.work.length = 0;
     for (const e of this.entries.values()) e.hist.length = 0;
+    this.worst = { gapMs: 0, workMs: 0, jobs: [] };
     this.core.resetStats();
   }
 
@@ -403,7 +426,7 @@ export class Kit {
     if (this.benching) throw new Error('A bench is already running');
     this.benching = true;
     const seconds = opts.seconds ?? 4;
-    const warmup = opts.warmup ?? 1;
+    const warmup = opts.warmup ?? 2;
     const pressures = opts.pressures ?? [1, 4, 8];
     const saved = { mode: this.mode, paused: this.paused, heavy: [...this.entries.values()].map(e => e.handle.heavy) };
     const rows: BenchRow[] = [];
@@ -415,20 +438,38 @@ export class Kit {
           opts.onProgress?.(`${mode === 'baseline' ? 'No scheduler' : 'Scheduled'}, pressure x${pressure}`, rows.length, total);
           this.mode = mode;
           for (const e of this.entries.values()) e.handle.heavy = e.job.mandatory ? 1 : pressure;
-          await sleep(warmup * 1000);
+          const first = mode === 'scheduled' && pressure === pressures[0];
+          await sleep((warmup + (first && opts.warmup === undefined ? 1 : 0)) * 1000);
           this.resetStats();
-          // The stats window is ~2 s, so sample it and average over the run.
-          const samples: FrameStats[] = [];
+          // The stats window is ~2 s, so collect every frame of the run and
+          // compute all numbers over those same frames: fps is 1000 / avgMs.
+          const gaps: number[] = [];
+          const work: number[] = [];
           const end = this.now() + seconds * 1000;
           while (this.now() < end) {
-            await sleep(Math.min(1000, end - this.now()));
-            samples.push(this.stats());
+            await sleep(Math.min(500, end - this.now()));
+            gaps.push(...this.intervals);
+            work.push(...this.work);
             this.intervals.length = 0;
             this.work.length = 0;
           }
-          const mean = (k: 'fps' | 'avgMs' | 'p95Ms' | 'missesPerMin' | 'workMs') =>
-            round(samples.reduce((a, s) => a + s[k], 0) / Math.max(1, samples.length), 2);
-          rows.push({ mode, pressure, fps: mean('fps'), avgMs: mean('avgMs'), p95Ms: mean('p95Ms'), missesPerMin: mean('missesPerMin'), workMs: mean('workMs') });
+          const span = gaps.reduce((x, g) => x + g, 0);
+          const avg = gaps.length ? span / gaps.length : 0;
+          const sorted = [...gaps].sort((x, y) => x - y);
+          const p95 = sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))]! : 0;
+          const late = gaps.filter(g => g > this.displayMs * 1.5).length;
+          const w = this.worst;
+          rows.push({
+            mode,
+            pressure,
+            fps: avg > 0 ? round(1000 / avg, 2) : 0,
+            avgMs: round(avg, 2),
+            p95Ms: round(p95, 2),
+            missesPerMin: span > 0 ? Math.round((late * 60000) / span) : 0,
+            workMs: round(work.length ? work.reduce((x, v) => x + v, 0) / work.length : 0, 2),
+            worstMs: w.gapMs, worstWorkMs: w.workMs,
+            worstJobs: w.jobs,
+          });
         }
       }
     } finally {

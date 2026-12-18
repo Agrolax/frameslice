@@ -21,6 +21,8 @@ export interface PanelOptions {
   /** Start folded. Default false. */
   closed?: boolean;
   assistant?: AssistantOptions;
+  /** Facts about the device and settings, saved with the bench JSON (backend, quality, screen size...). */
+  info?: () => Record<string, unknown>;
 }
 
 export interface Panel {
@@ -48,6 +50,20 @@ const CSS = `
 .fs-panel .fs-answer { white-space:pre-wrap; max-height:220px; overflow:auto; }
 .fs-panel .fs-q { color:#E8833A; margin-top:6px; }
 `;
+
+/**
+ * One line under the bench table when the scheduler cannot be what limits the frame:
+ * the frame takes far longer than all the scheduled work, so the rest is the GPU
+ * (or the browser) drawing, and no choice of jobs can win that time back.
+ */
+export function verdict(rows: BenchRow[], budgetMs: number): string {
+  const base = rows.find(r => r.mode === 'baseline' && r.pressure === 1);
+  if (!base) return '';
+  const outside = base.avgMs - base.workMs;
+  if (base.avgMs > Math.max(25, budgetMs * 2.5) && outside > base.workMs * 2)
+    return `<div class="fs-muted" style="margin-top:6px"><b>GPU-bound here.</b> A frame takes ${base.avgMs.toFixed(0)} ms but the scheduled work is only ${base.workMs.toFixed(0)} ms, so drawing is the limit and the scheduler cannot help. Try a lower quality or WebGL 2.</div>`;
+  return '';
+}
 
 export function createPanel(kit: Kit, opts: PanelOptions = {}): Panel {
   if (!document.getElementById(STYLE_ID)) {
@@ -137,13 +153,21 @@ export function createPanel(kit: Kit, opts: PanelOptions = {}): Panel {
         lastRows
           .map(r => `<tr><td>${r.mode === 'baseline' ? 'No sched' : 'Sched'} x${r.pressure}</td><td>${r.fps.toFixed(0)}</td><td>${r.p95Ms.toFixed(1)}</td><td>${r.missesPerMin.toFixed(0)}</td></tr>`)
           .join('') +
-        '</table>';
+        '</table>' +
+        verdict(lastRows, kit.budgetMs);
     } finally {
       runBtn.enable();
     }
   }
   async function copyJson() {
-    const data = { when: new Date().toISOString(), userAgent: navigator.userAgent, policy: kit.policy, budgetMs: kit.budgetMs, rows: lastRows };
+    const data = {
+      when: new Date().toISOString(),
+      userAgent: navigator.userAgent,
+      device: opts.info?.() ?? null,
+      policy: kit.policy,
+      budgetMs: kit.budgetMs,
+      rows: lastRows.map(r => ({ ...r, outsideMs: Math.max(0, r.avgMs - r.workMs) })),
+    };
     try {
       await navigator.clipboard.writeText(JSON.stringify(data, null, 2));
       benchBox.insertAdjacentHTML('beforeend', '<div class="fs-muted">Copied.</div>');

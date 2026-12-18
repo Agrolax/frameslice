@@ -27,6 +27,7 @@ export class Minimap {
   private readonly img: ImageData;
   private readonly base: HTMLCanvasElement;
   private row = 0;
+  private probe = 0;
   private scratch = new ImageData(RES, 1);
 
   constructor(private readonly canvas: HTMLCanvasElement) {
@@ -42,8 +43,10 @@ export class Minimap {
 
   /** Paints a few rows of ground colour; extra=true paints into a throwaway row. */
   bakeRows(rows: number, extra = false): void {
-    const end = Math.min(RES, this.row + rows);
-    for (let r = this.row; r < end; r++) {
+    // Once the map is baked, heavy copies repaint rows further down into the scratch row, so pressure still costs.
+    const start = extra && this.row >= RES ? (this.probe = (this.probe + rows) % RES) : this.row;
+    const end = Math.min(RES, start + rows);
+    for (let r = start; r < end; r++) {
       const z = -SPAN + ((r + 0.5) / RES) * 2 * SPAN;
       const out = extra ? this.scratch.data : this.img.data;
       const off = extra ? 0 : r * RES * 4;
