@@ -42,7 +42,7 @@ export const HEALTH: Record<Health, { word: string; icon: typeof Play; cls: stri
   idle: { word: 'No work', icon: MoonStar, cls: 'text-idle bg-idle/12' },
   slow: { word: 'Held back', icon: Snail, cls: 'text-held bg-held/12' },
   starving: { word: 'Starving', icon: Flame, cls: 'text-starve bg-starve/12' },
-  locked: { word: 'Stuck on a lock', icon: Lock, cls: 'text-white bg-starve' },
+  locked: { word: 'Stuck on a lock', icon: Lock, cls: 'text-primary-foreground bg-starve' },
   done: { word: 'Finished', icon: CircleDashed, cls: 'text-muted-foreground bg-muted' },
 };
 

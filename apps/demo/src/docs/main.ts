@@ -1,5 +1,4 @@
 import { Marked, type Tokens } from 'marked';
-import '@fontsource-variable/bricolage-grotesque';
 import '@fontsource/ibm-plex-sans/400.css';
 import '@fontsource/ibm-plex-sans/500.css';
 import '@fontsource/ibm-plex-sans/600.css';
@@ -86,18 +85,18 @@ async function drawDiagrams(article: Element): Promise<void> {
       theme: 'base',
       fontFamily: "'IBM Plex Sans', system-ui, sans-serif",
       themeVariables: {
-        primaryColor: '#eaf0e5',
-        primaryBorderColor: '#1f4a40',
-        primaryTextColor: '#1c2b29',
-        lineColor: '#5b6a64',
-        secondaryColor: '#fde6bd',
-        tertiaryColor: '#ffffff',
-        clusterBkg: '#f3f6f0',
-        clusterBorder: '#d8e0d2',
-        noteBkgColor: '#fde6bd',
-        noteBorderColor: '#f5a524',
-        actorBkg: '#eaf0e5',
-        actorBorder: '#1f4a40',
+        primaryColor: '#3a3a3a',
+        primaryBorderColor: '#8a8a8a',
+        primaryTextColor: '#e6e6e6',
+        lineColor: '#a6a6a6',
+        secondaryColor: '#454545',
+        tertiaryColor: '#2b2b2b',
+        clusterBkg: '#242424',
+        clusterBorder: '#3f3f3f',
+        noteBkgColor: '#454545',
+        noteBorderColor: '#e8833a',
+        actorBkg: '#3a3a3a',
+        actorBorder: '#8a8a8a',
         fontSize: '15px',
       },
     });

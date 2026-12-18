@@ -24,10 +24,10 @@ import {
 import type { BenchKind } from '../../live';
 import { POLICY_COLOR } from './SimulationView';
 
-/** Checked with the dataviz validator on white: blue for no scheduler, marigold for the scheduler. */
+/** Grey for no scheduler, the brand orange for the scheduler. */
 const SERIES = {
-  baseline: { color: '#3e7fc4', word: 'No scheduler' },
-  scheduled: { color: '#e0901a', word: 'Scheduler' },
+  baseline: { color: '#8a8a8a', word: 'No scheduler' },
+  scheduled: { color: '#e8833a', word: 'Scheduler' },
 } as const;
 
 /** The page asks the helper through this event; the helper panel listens for it. */
@@ -465,7 +465,7 @@ function GovernorTable({ r }: { r: BenchResult }) {
                 <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   {(x.policies ?? []).map((p, j) => (
                     <span key={j} className="inline-flex items-center gap-1">
-                      <span aria-hidden className="size-2.5 rounded-sm" style={{ background: POLICY_COLOR[p] ?? '#8a948f' }} />
+                      <span aria-hidden className="size-2.5 rounded-sm" style={{ background: POLICY_COLOR[p] ?? '#8a8a8a' }} />
                       {p}
                     </span>
                   ))}

@@ -1,59 +1,67 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
-@import '@fontsource-variable/bricolage-grotesque';
 @import '@fontsource/ibm-plex-sans/400.css';
 @import '@fontsource/ibm-plex-sans/500.css';
 @import '@fontsource/ibm-plex-sans/600.css';
-@import '@fontsource/caveat/600.css';
 
 /*
- * "Hill station": the colours of the world the jobs build. Sage-white paper,
- * pine for the rail, marigold (the road) for whatever is selected, and one
- * colour per kind of moment that stays the same in every view.
+ * Blender-like greys with one orange. Orange marks the one thing that needs
+ * your eye: the active tab, the selected frame, late frames, the primary
+ * button and the focus ring. Everything else is a step on the grey ramp.
  */
 :root {
-  --radius: 0.6rem;
-  --background: #f3f6f0;
-  --foreground: #1c2b29;
-  --card: #ffffff;
-  --card-foreground: #1c2b29;
-  --popover: #ffffff;
-  --popover-foreground: #1c2b29;
-  --primary: #f5a524;
-  --primary-foreground: #1c2b29;
-  --secondary: #e4ebdf;
-  --secondary-foreground: #1c2b29;
-  --muted: #e7ece3;
-  --muted-foreground: #5b6a64;
-  --accent: #eaf0e5;
-  --accent-foreground: #1c2b29;
-  --destructive: #c8352b;
-  --border: #d8e0d2;
-  --input: #cbd5c5;
-  --ring: #f5a524;
+  color-scheme: dark;
+  --radius: 0.25rem;
+  --background: #1d1d1d;
+  --foreground: #e6e6e6;
+  --card: #2b2b2b;
+  --card-foreground: #e6e6e6;
+  --popover: #2b2b2b;
+  --popover-foreground: #e6e6e6;
+  --primary: #e8833a;
+  --primary-foreground: #1d1d1d;
+  --secondary: #3a3a3a;
+  --secondary-foreground: #e6e6e6;
+  --muted: #3a3a3a;
+  --muted-foreground: #a6a6a6;
+  --accent: #454545;
+  --accent-foreground: #e6e6e6;
+  --destructive: #e8833a;
+  --border: #3f3f3f;
+  --input: #3f3f3f;
+  --ring: #e8833a;
+  --disabled: #727272;
 
-  --rail: #1f3b35;
-  --rail-foreground: #d7e5d3;
-  --pine: #1f4a40;
+  --rail: #2b2b2b;
+  --rail-foreground: #a6a6a6;
+  --pine: #8a8a8a;
 
-  /* One colour per kind of moment, everywhere. */
-  --beat-ran: #3d9a50;
-  --beat-ready: #3e8ed0;
-  --beat-held: #e8743f;
-  --beat-starve: #c8352b;
-  --beat-idle: #8b6cc9;
-  --beat-busy: #9ccfa5;
-  --beat-none: #d3dbce;
+  /* What a job did in one frame. Greys by how much happened; orange when it was blocked or starved. */
+  --beat-ran: #b4b4b4;
+  --beat-ready: #8a8a8a;
+  --beat-held: #6e6e6e;
+  --beat-starve: #e8833a;
+  --beat-idle: #4a4a4a;
+  --beat-busy: #8a8a8a;
+  --beat-none: #333333;
 }
 
 @theme inline {
   --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
-  --font-display: 'Bricolage Grotesque Variable', 'IBM Plex Sans', ui-sans-serif, sans-serif;
-  --font-hand: 'Caveat', 'Comic Sans MS', cursive;
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
+  --font-display: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-hand: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+  --radius-sm: 2px;
+  --radius-md: var(--radius);
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+  --radius-xl: var(--radius);
+  --radius-2xl: var(--radius);
+  --radius-3xl: var(--radius);
+  --shadow-2xs: 0 0 #0000;
+  --shadow-xs: 0 0 #0000;
+  --shadow-sm: 0 0 #0000;
+  --shadow-md: 0 0 #0000;
+  --shadow-lg: 0 0 #0000;
+  --shadow-xl: 0 0 #0000;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -92,6 +100,7 @@
 
 .fsx {
   font-family: var(--font-sans);
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 .fsx .num {
@@ -108,28 +117,28 @@
 
 /* The AI helper keeps its own markup; give it this palette. */
 .fsx-helper {
-  --fs-bg: #ffffff;
-  --fs-ink: #1c2b29;
-  --fs-ink-2: #3f4e49;
-  --fs-ink-3: #5b6a64;
-  --fs-line: #d8e0d2;
-  --fs-line-2: #e7ece3;
-  --fs-accent: #c77d0a;
-  --fs-warn: #a2630f;
-  --fs-bad: #c8352b;
+  --fs-bg: #2b2b2b;
+  --fs-ink: #e6e6e6;
+  --fs-ink-2: #c4c4c4;
+  --fs-ink-3: #a6a6a6;
+  --fs-line: #3f3f3f;
+  --fs-line-2: #3a3a3a;
+  --fs-accent: #e8833a;
+  --fs-warn: #e8833a;
+  --fs-bad: #e8833a;
   color: var(--fs-ink);
-  font-size: 15px;
+  font-size: 13px;
   line-height: 1.5;
 }
 .fsx-helper .fs-card {
-  background: #fff;
+  background: var(--fs-bg);
   border: 1px solid var(--fs-line);
-  border-radius: 14px;
+  border-radius: 4px;
   padding: 16px 18px;
 }
 .fsx-helper .fs-h {
   margin: 0;
-  font: 600 18px/1.2 var(--font-display);
+  font: 600 15px/1.2 var(--font-sans);
 }
 .fsx-helper .fs-h-aside {
   font-size: 13px;
@@ -140,9 +149,9 @@
   font-size: 14px;
   font-weight: 500;
   padding: 7px 14px;
-  border-radius: 8px;
+  border-radius: 4px;
   border: 1px solid var(--fs-line);
-  background: #fff;
+  background: #3a3a3a;
   color: var(--fs-ink);
   cursor: pointer;
 }
@@ -156,11 +165,11 @@
 }
 .fsx-helper .fs-agent-models,
 .fsx-helper .fs-agent-off {
-  background: #fbf3df;
-  border-color: #f0dfb4;
+  background: #2b2b2b;
+  border-color: #3f3f3f;
 }
 .fsx-helper .fs-agent-you {
-  background: #fdebc4;
+  background: #3a3a3a;
 }
 .fsx-helper .fs-agent-log {
   max-height: none;

@@ -293,7 +293,7 @@ function GovernorCard({ lab, onOpen }: { lab: LabStore; onOpen: () => void }) {
         </div>
       </div>
       <p className="flex items-start gap-2 text-[15px]">
-        <span aria-hidden className="mt-[7px] size-2.5 shrink-0 rounded-full" style={{ background: POLICY_COLOR[r.policy] ?? '#8a948f' }} />
+        <span aria-hidden className="mt-[7px] size-2.5 shrink-0 rounded-full" style={{ background: POLICY_COLOR[r.policy] ?? '#8a8a8a' }} />
         <span>
           <b className="font-semibold">{on ? r.policy : 'Off'}</b>
           <span className="text-muted-foreground">

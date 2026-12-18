@@ -34,13 +34,13 @@ import { Stat, frameTone, type Tone } from "./RoomPanel";
 
 /** Policy colours: categorical slots in a fixed order, one per policy, never reused for anything else. */
 export const POLICY_COLOR: Record<string, string> = {
-  FCFS: "#257de0",
-  "Round Robin": "#f47230",
-  SJF: "#00b894",
-  "Priority + aging": "#f2a600",
-  Priority: "#ee7fac",
+  FCFS: "#6e6e6e",
+  "Round Robin": "#a6a6a6",
+  SJF: "#d6d6d6",
+  "Priority + aging": "#e8833a",
+  Priority: "#8a8a8a",
 };
-const policyColor = (p: string) => POLICY_COLOR[p] ?? "#8a948f";
+const policyColor = (p: string) => POLICY_COLOR[p] ?? "#8a8a8a";
 
 export const CPU_MAX_MS = 20;
 export const GPU_MAX_PASSES = 48;

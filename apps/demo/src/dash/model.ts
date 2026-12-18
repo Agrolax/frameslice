@@ -331,9 +331,9 @@ export function buildGraph(jobs: readonly PCB[], trace: readonly FrameRecord[], 
   const budget = rec?.budgetMs ?? 16;
   const used = rec ? rec.predictedMs : 0;
 
-  nodes.push({ id: 'r:budget', kind: 'resource', label: 'Frame budget', sub: `${used.toFixed(1)} of ${budget.toFixed(1)} ms`, x: cx, y: 100, color: '#f5a524', load: Math.min(1, used / budget) });
-  nodes.push({ id: 'r:gpu', kind: 'resource', label: 'GPU queue', sub: `${inFlight ? 'busy' : 'free'}, ${slots} batches max`, x: cx, y: 270, color: '#3d9a50', load: inFlight ? 1 : 0 });
-  nodes.push({ id: 'r:work', kind: 'resource', label: 'New work', sub: 'world sends chunks', x: cx, y: 560, color: '#8b6cc9', load: 0 });
+  nodes.push({ id: 'r:budget', kind: 'resource', label: 'Frame budget', sub: `${used.toFixed(1)} of ${budget.toFixed(1)} ms`, x: cx, y: 100, color: '#e8833a', load: Math.min(1, used / budget) });
+  nodes.push({ id: 'r:gpu', kind: 'resource', label: 'GPU queue', sub: `${inFlight ? 'busy' : 'free'}, ${slots} batches max`, x: cx, y: 270, color: '#8a8a8a', load: inFlight ? 1 : 0 });
+  nodes.push({ id: 'r:work', kind: 'resource', label: 'New work', sub: 'world sends chunks', x: cx, y: 560, color: '#6e6e6e', load: 0 });
 
   const column = (list: MonitorRow[], x: number) => {
     const top = 70;
@@ -404,7 +404,7 @@ function addLocks(
       label: opts.lockLabels?.[l] ?? l,
       sub: holder ? `held by ${opts.labels?.[holder.name] ?? holder.name}` + (waiters ? `, ${waiters} waiting` : '') : 'free',
       ...pos(i, locks.length),
-      color: dl && dl.locks.includes(l) ? '#c8352b' : '#3e8ed0',
+      color: dl && dl.locks.includes(l) ? '#e8833a' : '#8a8a8a',
       load: holder ? 1 : 0,
     });
   });

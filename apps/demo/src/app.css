@@ -1,16 +1,17 @@
 :root {
-  color-scheme: light;
-  --paper: #f3f6f0;
-  --paper-2: #e6ece1;
-  --ink: #1c2b29;
-  --app-muted: #5b6a64;
-  --line: #d8e0d2;
-  --display: 'Bricolage Grotesque Variable', 'IBM Plex Sans', system-ui, sans-serif;
+  color-scheme: dark;
+  --paper: #1d1d1d;
+  --paper-2: #2b2b2b;
+  --ink: #e6e6e6;
+  --app-muted: #a6a6a6;
+  --line: #3f3f3f;
+  --brand: #e8833a;
+  --display: 'IBM Plex Sans', system-ui, sans-serif;
   --sans: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--paper); color: var(--ink);
-  font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+  font: 13px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
 body { display: flex; flex-direction: column; }
 
 /* Header: two rows that never change height. Row one: name and tagline (cut
@@ -19,13 +20,13 @@ body { display: flex; flex-direction: column; }
    nowrap with room kept for its longest value, so changing numbers and labels
    never move the page. */
 .app-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'brand readout' 'controls controls';
-  align-items: center; gap: 4px 24px; padding: 8px 20px 6px; border-bottom: 1px solid var(--line); background: #fbfcf9; }
+  align-items: center; gap: 4px 24px; padding: 8px 20px 6px; border-bottom: 1px solid var(--line); background: var(--paper-2); }
 .app-head .brand { grid-area: brand; display: flex; align-items: baseline; gap: 14px; min-width: 0; }
-.app-head h1 { margin: 0; font: 700 23px/1.1 var(--display); letter-spacing: -0.02em; flex: none; }
+.app-head h1 { margin: 0; font: 600 15px/1.1 var(--display); flex: none; }
 .app-head p { margin: 0; color: var(--app-muted); font-size: 14px; }
 .app-head .tagline { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .app-head .docs-link { flex: none; margin-left: auto; font-size: 14px; font-weight: 500; color: var(--ink); text-decoration: none;
-  padding: 2px 12px; border: 1px solid var(--line); border-radius: 999px; background: #fff; }
+  padding: 2px 12px; border: 1px solid var(--line); border-radius: 4px; background: #3a3a3a; }
 .app-head .docs-link:hover { border-color: var(--ink); }
 .app-head .readout { grid-area: readout; display: flex; gap: 14px; justify-content: flex-end; min-width: 0; height: 26px; }
 .app-head .controls { grid-area: controls; display: flex; gap: 0 18px; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain;
@@ -38,7 +39,7 @@ body { display: flex; flex-direction: column; }
 #daytime button, #weather button, #quality a, #thread a { font: inherit; background: none; border: 0; padding: 1px 6px; cursor: pointer; color: var(--app-muted);
   margin-left: 2px; border-radius: 999px; text-decoration: none; line-height: 20px; }
 #daytime button:hover, #weather button:hover, #quality a:hover, #thread a:hover { color: var(--ink); background: var(--paper-2); }
-#daytime button[aria-pressed='true'], #weather button[aria-pressed='true'], #quality a[aria-current], #thread a[aria-current] { color: var(--ink); background: #fde6bd; }
+#daytime button[aria-pressed='true'], #weather button[aria-pressed='true'], #quality a[aria-current], #thread a[aria-current] { color: var(--ink); background: #454545; }
 .bench { border-collapse: collapse; margin: 12px 0; font-size: 14px; font-variant-numeric: tabular-nums; }
 .bench th, .bench td { text-align: right; padding: 4px 10px; border-bottom: 1px solid var(--line); }
 .bench th:first-child, .bench td:first-child { text-align: left; }
@@ -59,15 +60,15 @@ body.classic .panel { overflow: auto; border-left: 1px solid var(--line); }
 .stage-note h2 { margin: 0 0 10px; font: 600 22px/1.25 var(--display); }
 .stage-note p { margin: 0 0 10px; color: var(--app-muted); }
 .stage-note p.detail { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 14px; }
-.stage-note code { font-size: 13px; background: #e3e9dd; padding: 1px 5px; border-radius: 3px; word-break: break-word; }
-.stage-note.corner { inset: auto; left: 16px; top: 16px; padding: 10px 14px; background: #fbfcf9; border: 1px solid var(--line); border-radius: 10px; }
+.stage-note code { font-size: 13px; background: #3a3a3a; padding: 1px 5px; border-radius: 3px; word-break: break-word; }
+.stage-note.corner { inset: auto; left: 16px; top: 16px; padding: 10px 14px; background: var(--paper-2); border: 1px solid var(--line); border-radius: 4px; }
 .stage-note.corner h2 { font-size: 16px; margin: 0 0 4px; }
 .stage-note.corner p { margin: 0; }
 .baseline-note { padding: 24px; }
 .stage-keys { position: absolute; left: 16px; bottom: 16px; margin: 0; display: flex; flex-wrap: wrap; gap: 8px; max-width: calc(100% - 80px);
   color: #fff; font-size: 13px; line-height: 24px; pointer-events: none; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45); }
-.stage-keys span { display: inline-flex; align-items: center; gap: 8px; padding: 0 8px 0 0; border-radius: 8px; background: rgba(28, 43, 41, 0.5); }
-.stage-keys kbd { font: 600 12px/24px var(--sans); padding: 0 8px; border-radius: 8px; background: rgba(251, 252, 249, 0.92); color: var(--ink); text-shadow: none; }
+.stage-keys span { display: inline-flex; align-items: center; gap: 8px; padding: 0 8px 0 0; border-radius: 4px; background: rgba(29, 29, 29, 0.55); }
+.stage-keys kbd { font: 600 12px/24px var(--sans); padding: 0 8px; border-radius: 4px; background: rgba(230, 230, 230, 0.92); color: #1d1d1d; text-shadow: none; }
 .stage-note:not([hidden]) ~ .stage-keys { display: none; }
 
 @media (max-width: 1100px) {
@@ -88,27 +89,27 @@ body.classic .panel { overflow: auto; border-left: 1px solid var(--line); }
 
 /* Deadlock badge over the scene. */
 .stage-deadlock { position: absolute; top: 12px; left: 12px; right: 12px; margin: 0; width: fit-content; max-width: calc(100% - 24px);
-  padding: 6px 12px; border-radius: 10px; font: 600 13px/1.35 var(--sans); pointer-events: none;
-  background: #c8352b; color: #fff; box-shadow: 0 4px 16px rgba(120, 20, 10, 0.25); }
-.stage-deadlock[data-kind='broken'] { background: #1f3b35; color: #f5f0d8; }
+  padding: 6px 12px; border-radius: 4px; font: 600 13px/1.35 var(--sans); pointer-events: none;
+  background: var(--brand); color: #1d1d1d; }
+.stage-deadlock[data-kind='broken'] { background: #2b2b2b; color: var(--ink); border: 1px solid var(--line); }
 
 /* Md's boards: their link shows while the jeep drives past one. */
 .stage-board { position: absolute; right: 16px; bottom: 72px; display: inline-flex; align-items: center; gap: 8px;
-  padding: 8px 16px; border-radius: 999px; font: 600 14px/24px var(--sans); text-decoration: none;
-  background: #fbf1d9; color: #1f3b35; box-shadow: 0 4px 16px rgba(31, 59, 53, 0.22); }
-.stage-board:hover { background: #fff; }
-.stage-board:focus-visible { outline: 3px solid #f5a524; outline-offset: 2px; }
+  padding: 8px 16px; border-radius: 4px; font: 600 13px/24px var(--sans); text-decoration: none;
+  background: rgba(43, 43, 43, 0.92); color: var(--ink); border: 1px solid var(--line); }
+.stage-board:hover { background: #454545; }
+.stage-board:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .stage-board[hidden] { display: none; }
 
 /* Full screen for the game view (fullscreen.ts). */
 .stage-full { position: absolute; right: 16px; bottom: 16px; width: 40px; height: 40px; display: grid; place-items: center;
-  padding: 0; border: 1px solid rgba(31, 59, 53, 0.18); border-radius: 8px; background: rgba(251, 252, 249, 0.88);
-  color: var(--ink); cursor: pointer; box-shadow: 0 1px 2px rgba(31, 59, 53, 0.12); }
+  padding: 0; border: 1px solid var(--line); border-radius: 4px; background: rgba(43, 43, 43, 0.88);
+  color: var(--ink); cursor: pointer; }
 .stage-full svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .stage-full span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.stage-full:hover { background: #fff; }
+.stage-full:hover { background: #454545; }
 .stage-full:hover svg { transform: scale(1.08); }
-.stage-full:focus-visible { outline: 3px solid #f5a524; outline-offset: 2px; }
+.stage-full:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .stage-note:not([hidden]) ~ .stage-full { display: none; }
 .stage:fullscreen { width: 100vw; height: 100vh; border: 0; background: #000; }
 .stage.is-full { border-left: 0; }
@@ -121,7 +122,7 @@ body.classic .panel { overflow: auto; border-left: 1px solid var(--line); }
 html.stage-pseudo-full, html.stage-pseudo-full body { overflow: hidden; }
 .stage.is-pseudo-full { position: fixed; inset: 0; z-index: 50; width: 100vw; height: 100vh; height: 100dvh; border: 0; background: #000; }
 .stage-turn { display: none; position: absolute; left: 50%; top: 14px; transform: translateX(-50%); margin: 0; padding: 6px 14px; border-radius: 999px;
-  background: rgba(251, 252, 249, 0.9); color: var(--ink); font-size: 13px; white-space: nowrap; pointer-events: none; z-index: 3; }
+  background: rgba(43, 43, 43, 0.9); color: var(--ink); font-size: 13px; white-space: nowrap; pointer-events: none; z-index: 3; }
 @media (orientation: portrait) { .stage.is-full .stage-turn { display: block; } }
 
 /* A phone held sideways: the scene takes the whole screen height. */
@@ -141,27 +142,27 @@ body.has-touchpad .stage-full { right: auto; left: 16px; top: 16px; bottom: auto
 body.has-touchpad .stage-board { right: auto; left: 50%; transform: translateX(-50%); top: 16px; bottom: auto; }
 .touchpad-zone { position: absolute; left: 0; top: 64px; bottom: 0; width: 55%; pointer-events: auto; touch-action: none; }
 .touchpad-ring { position: absolute; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%;
-  background: rgba(255, 255, 255, 0.28); border: 2px solid rgba(255, 255, 255, 0.75); box-shadow: 0 0 0 1px rgba(28, 43, 41, 0.25);
+  background: rgba(255, 255, 255, 0.28); border: 2px solid rgba(255, 255, 255, 0.75); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.3);
   transition: opacity 0.15s; }
 .touchpad-ring.is-resting { left: 84px; top: calc(100% - 84px); opacity: 0.55; }
 .touchpad-knob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; border-radius: 50%;
-  background: rgba(255, 255, 255, 0.85); border: 1px solid rgba(28, 43, 41, 0.35); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2); }
+  background: rgba(255, 255, 255, 0.85); border: 1px solid rgba(0, 0, 0, 0.35); }
 .touchpad-hint { position: absolute; left: 24px; bottom: 154px; margin: 0; padding: 3px 10px; border-radius: 999px;
-  background: rgba(251, 252, 249, 0.85); color: var(--ink); font-size: 12.5px; white-space: nowrap; }
+  background: rgba(43, 43, 43, 0.85); color: var(--ink); font-size: 12.5px; white-space: nowrap; }
 .touchpad-hint[hidden] { display: none; }
 .touchpad-buttons { position: absolute; right: 14px; bottom: 14px; display: grid; grid-template-columns: repeat(2, 64px);
   grid-template-areas: 'auto auto' 'brake boost'; gap: 12px; justify-items: center; pointer-events: auto; }
 .touchpad-btn { width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; align-content: center; gap: 1px; padding: 0;
-  border: 2px solid rgba(255, 255, 255, 0.8); background: rgba(28, 43, 41, 0.42); color: #fff; font: 600 10.5px/1 var(--sans);
+  border: 2px solid rgba(255, 255, 255, 0.8); background: rgba(29, 29, 29, 0.45); color: #fff; font: 600 10.5px/1 var(--sans);
   touch-action: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
 .touchpad-btn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .touchpad-btn.is-auto { grid-area: auto; width: 52px; height: 52px; }
 .touchpad-btn.is-brake { grid-area: brake; }
-.touchpad-btn.is-boost { grid-area: boost; background: rgba(245, 165, 36, 0.85); border-color: #fff4dc; color: #1c2b29; }
-.touchpad-btn.is-down { transform: scale(0.94); background: rgba(28, 43, 41, 0.7); }
-.touchpad-btn.is-boost.is-down { background: #f5a524; }
-.touchpad-btn.is-auto[aria-pressed='true'] { background: #fde6bd; color: #1c2b29; }
-.touchpad-btn:focus-visible { outline: 3px solid #f5a524; outline-offset: 2px; }
+.touchpad-btn.is-boost { grid-area: boost; background: rgba(232, 131, 58, 0.88); border-color: #fff; color: #1d1d1d; }
+.touchpad-btn.is-down { transform: scale(0.94); background: rgba(29, 29, 29, 0.7); }
+.touchpad-btn.is-boost.is-down { background: var(--brand); }
+.touchpad-btn.is-auto[aria-pressed='true'] { background: var(--brand); color: #1d1d1d; }
+.touchpad-btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 
 /* The page outside ?classic: the game on top at every size, the dashboard
    below it filling one screen. The title bar holds the name and nothing else;

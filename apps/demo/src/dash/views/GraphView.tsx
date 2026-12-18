@@ -13,25 +13,26 @@ const JOB_RY = 30;
 const RES_W = 190;
 const RES_H = 70;
 
-const INK = '#1c2b29';
+const INK = '#e6e6e6';
+const PAPER = '#2b2b2b';
 const EDGE: Record<GraphEdge['kind'], { stroke: string; dash?: string; width: number; word: string }> = {
-  holds: { stroke: '#2f7d42', width: 2.2, word: 'holds' },
-  wants: { stroke: '#e8743f', width: 2, dash: '7 6', word: 'asks for' },
-  'waits-work': { stroke: '#8b6cc9', width: 1.6, dash: '3 6', word: 'waits for' },
-  'waits-dep': { stroke: '#c8352b', width: 2, dash: '7 6', word: 'waits for' },
-  dep: { stroke: '#7a8580', width: 1.4, word: 'reads' },
+  holds: { stroke: '#b4b4b4', width: 2.2, word: 'holds' },
+  wants: { stroke: '#e8833a', width: 2, dash: '7 6', word: 'asks for' },
+  'waits-work': { stroke: '#8a8a8a', width: 1.6, dash: '3 6', word: 'waits for' },
+  'waits-dep': { stroke: '#e8833a', width: 2, dash: '7 6', word: 'waits for' },
+  dep: { stroke: '#6e6e6e', width: 1.4, word: 'reads' },
 };
 const HEALTH_FILL: Record<Health, string> = {
-  running: '#bfe3c6',
-  ok: '#cfe3f5',
-  idle: '#e3dbf4',
-  slow: '#fbd7c3',
-  starving: '#f6b9ae',
-  locked: '#f19a8c',
-  done: '#e7ece3',
+  running: '#4a4a4a',
+  ok: '#3a3a3a',
+  idle: '#303030',
+  slow: '#3a3a3a',
+  starving: '#5a3a22',
+  locked: '#6b4022',
+  done: '#2b2b2b',
 };
 
-/** Same seed every redraw, so the sketchy shapes hold still while the data moves. */
+/** Same seed every redraw, so the shapes hold still while the data moves. */
 function seedOf(s: string): number {
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
@@ -68,11 +69,11 @@ export function GraphView() {
   );
 }
 
-/** A graph drawn in the hand-sketched style. Jobs are clickable. */
+/** The graph in plain 1 px lines (roughjs with no roughness). Jobs are clickable. */
 export function Sketch({ graph, minWidth, label }: { graph: Graph; minWidth: number; label?: string }) {
   const store = useDash();
   return (
-    <div className="overflow-x-auto rounded-2xl border bg-[#fbfcf9] shadow-xs">
+    <div className="overflow-x-auto rounded-2xl border bg-card shadow-xs">
       <svg
         viewBox={`0 0 ${graph.width} ${graph.height}`}
         className="block h-auto w-full"
@@ -97,7 +98,7 @@ export function Sketch({ graph, minWidth, label }: { graph: Graph; minWidth: num
   );
 }
 
-const HOT = '#c8352b';
+const HOT = '#e8833a';
 
 function Edges({ graph }: { graph: Graph }) {
   const at = new Map(graph.nodes.map(n => [n.id, n]));
@@ -119,7 +120,7 @@ function Edges({ graph }: { graph: Graph }) {
             [mx, my],
             [p.x2, p.y2],
           ],
-          { seed: seedOf(e.id), roughness: 0.9, stroke: look.stroke, strokeWidth: look.width },
+          { seed: seedOf(e.id), roughness: 0, bowing: 0, stroke: look.stroke, strokeWidth: look.width },
         );
         const [path] = paths(d);
         return (
@@ -134,7 +135,7 @@ function Edges({ graph }: { graph: Graph }) {
               markerEnd={`url(#arrow-${e.hot ? 'hot' : e.kind})`}
             />
             {e.label && (
-              <text x={mx} y={my - 6} textAnchor="middle" className="font-hand" fontSize={17} fill={look.stroke} paintOrder="stroke" stroke="#fbfcf9" strokeWidth={4}>
+              <text x={mx} y={my - 6} textAnchor="middle" fontSize={12} fill={look.stroke} paintOrder="stroke" stroke={PAPER} strokeWidth={4}>
                 {e.label}
               </text>
             )}
@@ -169,11 +170,11 @@ function Job({ n, on }: { n: GraphNode; on: boolean }) {
   const shape = paths(
     gen.ellipse(n.x, n.y, JOB_RX * 2, JOB_RY * 2, {
       seed: seedOf(n.id),
-      roughness: 1.1,
-      stroke: on ? '#c77d0a' : INK,
+      roughness: 0, bowing: 0,
+      stroke: on ? '#e8833a' : INK,
       strokeWidth: on ? 2.6 : 1.4,
       fill,
-      fillStyle: 'hachure',
+      fillStyle: 'solid',
       hachureGap: 6,
       fillWeight: 1.2,
     }),
@@ -183,19 +184,19 @@ function Job({ n, on }: { n: GraphNode; on: boolean }) {
       role="button"
       tabIndex={0}
       aria-label={`${n.label}: ${n.sub}`}
-      className="cursor-pointer outline-none [&:focus-visible>path:last-of-type]:stroke-[#c77d0a]"
+      className="cursor-pointer outline-none [&:focus-visible>path:last-of-type]:stroke-[#e8833a]"
       onClick={() => store.set('selectedJob', n.jobId ?? null)}
       onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), store.set('selectedJob', n.jobId ?? null))}
     >
-      <ellipse cx={n.x} cy={n.y} rx={JOB_RX} ry={JOB_RY} fill="#fbfcf9" />
+      <ellipse cx={n.x} cy={n.y} rx={JOB_RX} ry={JOB_RY} fill={PAPER} />
       {shape.map((p, i) => (
         <path key={i} d={p.d} stroke={p.stroke} strokeWidth={p.strokeWidth} fill={p.fill ?? 'none'} />
       ))}
       <circle cx={n.x - JOB_RX + 18} cy={n.y - 6} r={5} fill={n.color} stroke={INK} strokeWidth={1} />
-      <text x={n.x + 6} y={n.y - 2} textAnchor="middle" className="font-hand" fontSize={21} fontWeight={600} fill={INK}>
+      <text x={n.x + 6} y={n.y - 2} textAnchor="middle" fontSize={14} fontWeight={500} fill={INK}>
         {n.label}
       </text>
-      <text x={n.x + 6} y={n.y + 17} textAnchor="middle" fontSize={11.5} fill="#3f4e49">
+      <text x={n.x + 6} y={n.y + 17} textAnchor="middle" fontSize={11.5} fill="#a6a6a6">
         {n.sub}
       </text>
     </g>
@@ -205,9 +206,9 @@ function Job({ n, on }: { n: GraphNode; on: boolean }) {
 function Resource({ n }: { n: GraphNode }) {
   const x = n.x - RES_W / 2;
   const y = n.y - RES_H / 2;
-  const box = paths(gen.rectangle(x, y, RES_W, RES_H, { seed: seedOf(n.id), roughness: 1.2, stroke: INK, strokeWidth: 1.8, fill: '#ffffff', fillStyle: 'solid' }));
+  const box = paths(gen.rectangle(x, y, RES_W, RES_H, { seed: seedOf(n.id), roughness: 0, bowing: 0, stroke: INK, strokeWidth: 1.8, fill: PAPER, fillStyle: 'solid' }));
   const load = Math.max(0, Math.min(1, n.load ?? 0));
-  const bar = load > 0 ? paths(gen.rectangle(x + 12, y + RES_H - 18, (RES_W - 24) * load, 8, { seed: seedOf(n.id + 'b'), roughness: 0.6, stroke: 'none', fill: n.color, fillStyle: 'solid' })) : [];
+  const bar = load > 0 ? paths(gen.rectangle(x + 12, y + RES_H - 18, (RES_W - 24) * load, 8, { seed: seedOf(n.id + 'b'), roughness: 0, bowing: 0, stroke: 'none', fill: n.color, fillStyle: 'solid' })) : [];
   return (
     <g aria-label={`${n.label}: ${n.sub}`}>
       {box.map((p, i) => (
@@ -217,10 +218,10 @@ function Resource({ n }: { n: GraphNode }) {
       {bar.map((p, i) => (
         <path key={i} d={p.d} fill={n.color} stroke="none" />
       ))}
-      <text x={n.x} y={y + 25} textAnchor="middle" className="font-hand" fontSize={23} fontWeight={600} fill={INK}>
+      <text x={n.x} y={y + 25} textAnchor="middle" fontSize={14} fontWeight={600} fill={INK}>
         {n.label}
       </text>
-      <text x={n.x} y={y + 42} textAnchor="middle" fontSize={11.5} fill="#3f4e49">
+      <text x={n.x} y={y + 42} textAnchor="middle" fontSize={11.5} fill="#a6a6a6">
         {n.sub}
       </text>
     </g>

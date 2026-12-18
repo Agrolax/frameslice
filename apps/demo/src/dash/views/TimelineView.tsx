@@ -22,27 +22,27 @@ import { BEAT_VAR, BEAT_WORD, Dot, H, HealthPill, KindTag, Tip, useDash } from '
 import { buildJobStory, buildMonitorRows, jobBeats, type Beat, type TraceEntry } from '../model';
 
 const THEME: Partial<GanttTheme> = {
-  INK: '#1c2b29',
-  INK_2: '#3f4e49',
-  INK_3: '#5b6a64',
-  LINE: '#dfe6da',
-  ROW_ALT: '#f6f8f3',
-  ABSENT: '#e3e9df',
-  DEFERRED: 'rgba(139, 108, 201, 0.16)',
-  SKIP: '#e8743f',
-  SKIP_FILL: 'rgba(232, 116, 63, 0.16)',
-  WAIT: 'rgba(232, 116, 63, 0.3)',
-  IDLE: '#c9c0de',
-  ACTUAL: '#3e8ed0',
-  MISS: '#c8352b',
-  BUDGET: '#c8352b',
+  INK: '#e6e6e6',
+  INK_2: '#c4c4c4',
+  INK_3: '#a6a6a6',
+  LINE: '#3f3f3f',
+  ROW_ALT: '#262626',
+  ABSENT: '#303030',
+  DEFERRED: 'rgba(166, 166, 166, 0.12)',
+  SKIP: '#8a8a8a',
+  SKIP_FILL: 'rgba(138, 138, 138, 0.18)',
+  WAIT: 'rgba(232, 131, 58, 0.3)',
+  IDLE: '#4a4a4a',
+  ACTUAL: '#a6a6a6',
+  MISS: '#e8833a',
+  BUDGET: '#a6a6a6',
   FONT: '"IBM Plex Sans", system-ui, sans-serif',
-  HOVER: 'rgba(28, 43, 41, 0.07)',
-  SELECTED: 'rgba(245, 165, 36, 0.22)',
-  SELECTED_LINE: '#c77d0a',
-  DEFER_MARK: '#8b6cc9',
-  HATCH_BG: '#efeaf8',
-  HATCH_LINE: '#8b6cc9',
+  HOVER: 'rgba(255, 255, 255, 0.05)',
+  SELECTED: 'rgba(232, 131, 58, 0.18)',
+  SELECTED_LINE: '#e8833a',
+  DEFER_MARK: '#8a8a8a',
+  HATCH_BG: '#2b2b2b',
+  HATCH_LINE: '#5a5a5a',
 };
 
 const FAST_MS = 66;
@@ -215,14 +215,14 @@ function Gantt() {
 
 function Legend() {
   const items: [string, React.ReactNode][] = [
-    ['ran (in the job’s colour)', <span className="inline-block h-3 w-4 rounded-[2px] bg-[linear-gradient(90deg,#c08a52,#6fa8dc,#b07fc9)]" />],
+    ['ran (in the job’s colour)', <span className="inline-block h-3 w-4 rounded-[2px] bg-[linear-gradient(90deg,#8a8a8a,#b4b4b4,#6e6e6e)]" />],
     ['did not fit the budget', <span className="inline-block h-3 w-4 rounded-[2px] border-y-2 border-held bg-held/15" />],
     ['ready, waited', <span className="inline-block h-2 w-4 rounded-[2px] bg-held/30" />],
-    ['nothing to do', <span className="inline-block h-[2px] w-4 bg-[#c9c0de]" />],
+    ['nothing to do', <span className="inline-block h-[2px] w-4 bg-idle" />],
     ['still on the GPU', <span className="inline-block h-2 w-4 rounded-[2px] bg-pine/25" />],
     ['measured time', <span className="inline-block h-3 w-1.5 bg-ready" />],
     ['over budget', <span className="inline-block h-3 w-1.5 bg-starve" />],
-    ['budget', <span className="inline-block w-4 border-t-2 border-dashed border-starve" />],
+    ['budget', <span className="inline-block w-4 border-t-2 border-dashed border-muted-foreground" />],
   ];
   return (
     <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12.5px] text-muted-foreground">

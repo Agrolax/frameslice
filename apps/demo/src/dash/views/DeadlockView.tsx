@@ -81,7 +81,7 @@ export function DeadlockView() {
                 <span
                   className={cn(
                     'grid size-9 shrink-0 place-items-center rounded-lg',
-                    on ? (o.id === 'opposite' ? 'bg-starve text-white' : 'bg-primary text-primary-foreground') : 'bg-muted text-pine',
+                    on ? (o.id === 'opposite' ? 'bg-starve text-primary-foreground' : 'bg-primary text-primary-foreground') : 'bg-muted text-pine',
                   )}
                 >
                   <Icon className="size-[18px]" aria-hidden />
@@ -140,7 +140,7 @@ export function DeadlockView() {
                   onClick={() => (store.control.selectFrame(e.from), store.set('tab', 'timeline'))}
                   className="flex w-full items-center gap-4 rounded-lg border bg-card px-4 py-2 text-left text-[14px] hover:bg-accent"
                 >
-                  <span className={cn('grid size-7 place-items-center rounded-md', e.broken === undefined ? 'bg-starve text-white' : 'bg-ran/15 text-ran')}>
+                  <span className={cn('grid size-7 place-items-center rounded-md', e.broken === undefined ? 'bg-starve text-primary-foreground' : 'bg-ran/15 text-ran')}>
                     {e.broken === undefined ? <OctagonX className="size-4" aria-hidden /> : <Unlink className="size-4" aria-hidden />}
                   </span>
                   <span className="font-medium tabular-nums">Frame {e.from.toLocaleString()}</span>
@@ -167,7 +167,7 @@ export function DeadlockView() {
 function Status(p: { live: boolean; order: LockOrder; stuckFor: number; broken: number; cycle: string[]; onBreak(): void }) {
   if (p.live)
     return (
-      <section className="flex flex-wrap items-center gap-4 rounded-2xl bg-starve p-4 text-white shadow-sm" aria-live="polite">
+      <section className="flex flex-wrap items-center gap-4 rounded-2xl bg-starve p-4 text-primary-foreground shadow-sm" aria-live="polite">
         <OctagonX className="size-9 shrink-0" aria-hidden />
         <div className="min-w-0 flex-1">
           <p className="font-display text-[22px] leading-tight font-semibold">Deadlock</p>
@@ -175,7 +175,7 @@ function Status(p: { live: boolean; order: LockOrder; stuckFor: number; broken: 
             {p.cycle.join(' and ')} each hold a lock the other needs. Stuck for {p.stuckFor} frames.
           </p>
         </div>
-        <Button onClick={p.onBreak} className="bg-white text-starve hover:bg-white/90">
+        <Button onClick={p.onBreak} variant="outline">
           <Unlink />
           Break it now
         </Button>

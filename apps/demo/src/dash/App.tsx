@@ -67,7 +67,7 @@ function Shell() {
                 onClick={() => store.set('tab', t.id)}
                 className={cn(
                   'relative flex w-[64px] flex-col items-center gap-1 rounded-lg py-2 text-center text-[11.5px] leading-tight max-[760px]:w-auto max-[760px]:min-w-0 max-[760px]:flex-1 max-[760px]:text-[10.5px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary',
-                  on ? 'bg-primary text-primary-foreground' : 'hover:bg-white/10',
+                  on ? 'bg-primary text-primary-foreground' : 'hover:bg-accent',
                 )}
               >
                 <Icon className="size-5" aria-hidden />
@@ -85,7 +85,7 @@ function Shell() {
                   <span className="absolute top-1 right-2 size-2.5 animate-pulse rounded-full bg-starve ring-2 ring-rail" aria-label="Deadlocked now" />
                 )}
                 {t.id === 'monitor' && starving > 0 && (
-                  <span className="absolute top-1 right-2 grid size-4 place-items-center rounded-full bg-starve text-[10px] font-semibold text-white">
+                  <span className="absolute top-1 right-2 grid size-4 place-items-center rounded-full bg-starve text-[10px] font-semibold text-primary-foreground">
                     {starving}
                   </span>
                 )}
@@ -96,7 +96,7 @@ function Shell() {
         <Tip text="How WebGL 2 and WebGPU work, and the code guide" side="right">
           <a
             href="/docs"
-            className="mt-auto flex w-[64px] flex-col items-center gap-1 rounded-lg py-2 text-center text-[11.5px] leading-tight font-medium outline-none transition-colors hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-primary max-[760px]:hidden"
+            className="mt-auto flex w-[64px] flex-col items-center gap-1 rounded-lg py-2 text-center text-[11.5px] leading-tight font-medium outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-primary max-[760px]:hidden"
           >
             <BookOpen className="size-5" aria-hidden />
             Docs
@@ -155,7 +155,7 @@ function TopBar() {
           <button
             type="button"
             onClick={() => store.set('tab', 'deadlock')}
-            className="ml-1 inline-flex items-center gap-1 rounded-full bg-starve px-2 py-1 text-xs font-semibold text-white"
+            className="ml-1 inline-flex items-center gap-1 rounded-full bg-starve px-2 py-1 text-xs font-semibold text-primary-foreground"
           >
             <OctagonX className="size-3" aria-hidden /> Deadlock
           </button>
