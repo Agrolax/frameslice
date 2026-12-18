@@ -3,7 +3,7 @@
  *
  * Ported from Bruno Simon's folio-2025 (MIT):
  * - World/RainLines.js: thin quads that fall in a looping square around the
- *   view, his tangent and incline from the wind, his length and speed for rain
+ *   view, his incline from the wind (ours leans along the wind the grass shows), his length and speed for rain
  *   and for snow, and his visible ratio (rain squared).
  * - World/Lightnings.js: rising "anticipation" sparks for a few seconds, then
  *   a camera-facing arc (Geometries/LineGeometry.js) that drifts out and thins,
@@ -103,6 +103,8 @@ export class RainLines {
     private readonly world: World,
     group: Group,
     tint: Node<"vec3">,
+    /** Which way the wind blows on the ground (Wind.direction), shared with the grass and trees. */
+    private readonly windDir: Node<"vec2">,
   ) {
     // His geometry: four corners with an offset (x across, y along the line).
     const g = new BufferGeometry();
@@ -142,7 +144,6 @@ export class RainLines {
     m.fog = true;
     m.positionNode = Fn(() => {
       const offset = attribute<"vec2">("corner", "vec2");
-      const tangent = vec2(0.707, -0.707);
       const random = drop.w;
       const p = vec3(drop.x, 0, drop.z).toVar();
       // Snow flakes are wider than rain lines so they read at our distance (ours).
@@ -153,16 +154,31 @@ export class RainLines {
       );
       // Hidden drops get no width at all (his move them 99 m up, which our low camera would see).
       const visible = step(this.visibleRatio, fract(random.mul(99))).oneMinus();
-      p.xz.addAssign(tangent.mul(offset.x.mul(thick).mul(visible)));
       // His elevation: from the top, the bottom end trails by the length, clamped to the ground.
       const progress = this.localTime.add(random).mod(1);
       const y = this.elevation.add(this.length).toVar();
       y.subAssign(this.length.mul(offset.y.oneMinus()));
       y.subAssign(progress.mul(this.elevation.add(this.length)));
       y.assign(y.clamp(0, this.elevation));
-      // His incline from the wind.
-      p.xz.addAssign(tangent.mul(y.mul(this.incline).mul(-1)));
+      // His incline from the wind. His tangent is a fixed diagonal, which suits
+      // his fixed camera; ours turns with the jeep, so the drops lean with the
+      // wind that moves the grass and trees. His wind gusts travel along
+      // -Wind.direction (the noise is read at p + direction x time), so that is
+      // downwind: a drop falls downwind, and the higher part of it sits upwind.
+      const down = this.windDir.normalize().negate();
+      p.xz.addAssign(down.mul(y.mul(this.incline).mul(-1)));
       p.y.assign(y.add(drop.y));
+      // The line's width is turned square to the view, so a drop seen end-on
+      // along the wind is still a line (his tangent only faced his own camera).
+      const along = vec3(
+        down.x.mul(this.incline).mul(-1),
+        1,
+        down.y.mul(this.incline).mul(-1),
+      ).normalize();
+      const toCamera = cameraPosition.sub(p);
+      const across = cross(along, toCamera).toVar();
+      across.addAssign(vec3(1e-4, 0, 0));
+      p.addAssign(across.normalize().mul(offset.x.mul(thick).mul(visible)));
       return p;
     })() as unknown as Node<"vec3">;
     m.colorNode = mix(

@@ -536,6 +536,7 @@ export async function createDemo(
     world,
     scene as unknown as Group,
     mix(cycle.horizon, vec3(0.85, 0.9, 1), 0.4) as unknown as Node<"vec3">,
+    props.foliage.wind.direction as unknown as Node<"vec2">,
   );
   const lightnings = new Lightnings(world, scene as unknown as Group);
 
