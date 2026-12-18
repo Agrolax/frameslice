@@ -41,6 +41,7 @@ import {
   InstancedBufferAttribute,
   LinearFilter,
   Matrix4,
+  CircleGeometry,
   Mesh,
   MeshLambertNodeMaterial,
   NearestFilter,
@@ -592,6 +593,11 @@ function yaw(p: Node<"vec3">, a: Node<"float">): Node<"vec3"> {
 }
 
 /** Leaf colours of his trees and bushes (Trees.js callers, Bushes.js). */
+/** Object layer seen by the main view and the sun's shadow, not by the minimap. */
+export const MAIN_VIEW_LAYER = 1;
+/** Object layer seen only by the minimap. */
+export const MAP_LAYER = 2;
+
 export const FOLIAGE_COLORS = {
   oak: ["#b4b536", "#d8cf3b"],
   birch: ["#ff4f2b", "#ff903f"],
@@ -624,6 +630,16 @@ export class FolioFoliage {
   readonly leaves: Record<FoliageKind, InstancePool>;
   readonly trunks: Record<TreeKind, InstancePool>;
   readonly flowers: InstancePool;
+  /**
+   * Ours: what the minimap draws for the trees and bushes, one flat disc per
+   * leaf cluster (8 triangles instead of 160). From 300 m up a cluster is a
+   * few pixels wide, and the full clusters made the minimap the most
+   * expensive job on a phone.
+   */
+  private readonly mapDiscs: Mesh[] = [];
+  private readonly discGeometry = new CircleGeometry(1.1, 8).rotateX(
+    -Math.PI / 2,
+  );
 
   readonly perlin = perlinTexture();
   private readonly sdf = foliageTexture();
@@ -645,8 +661,19 @@ export class FolioFoliage {
       );
       pool.mesh.castShadow = opts.shadows;
       pool.mesh.receiveShadow = true;
+      pool.mesh.layers.set(MAIN_VIEW_LAYER);
       group.add(pool.mesh);
       this.leaves[kind] = pool;
+      const disc = new Mesh(
+        this.discGeometry,
+        this.discMaterial(pool, FOLIAGE_COLORS[kind]),
+      );
+      disc.count = 0;
+      disc.frustumCulled = false;
+      disc.matrixAutoUpdate = false;
+      disc.layers.set(MAP_LAYER);
+      group.add(disc);
+      this.mapDiscs.push(disc);
     }
 
     this.trunks = {} as Record<TreeKind, InstancePool>;
@@ -658,6 +685,8 @@ export class FolioFoliage {
       pool.mesh.material = this.trunkMaterial(ctx, pool);
       pool.mesh.castShadow = opts.shadows;
       pool.mesh.receiveShadow = true;
+      // Under the leaves from above, so the minimap leaves them out.
+      pool.mesh.layers.set(MAIN_VIEW_LAYER);
       group.add(pool.mesh);
       this.trunks[kind] = pool;
     }
@@ -666,7 +695,39 @@ export class FolioFoliage {
     this.flowers.mesh.material = this.flowerMaterial(ctx, this.flowers);
     this.flowers.mesh.castShadow = opts.shadows;
     this.flowers.mesh.receiveShadow = true;
+    // Smaller than a minimap pixel.
+    this.flowers.mesh.layers.set(MAIN_VIEW_LAYER);
     group.add(this.flowers.mesh);
+  }
+
+  /** Flat, lit disc on top of each leaf cluster, for the minimap only. */
+  private discMaterial(
+    pool: InstancePool,
+    colors: readonly [string, string],
+  ): MeshLambertNodeMaterial {
+    const inst = pool.instNode();
+    const centre = inst.xyz;
+    const m = new MeshLambertNodeMaterial();
+    m.colorNode = seasonal(
+      mix(color(colors[0]), color(colors[1]), 0.6),
+      centre.x
+        .mul(12.9898)
+        .add(centre.z.mul(78.233))
+        .sin()
+        .mul(43758.5453)
+        .fract(),
+    );
+    m.positionNode = centre.add(
+      positionLocal.add(vec3(0, 0.6, 0)).mul(inst.w),
+    );
+    this.materials.push(m);
+    return m;
+  }
+
+  /** Before the minimap draws: as many discs as there are leaf clusters. */
+  syncMap(): void {
+    const leaves = Object.values(this.leaves);
+    this.mapDiscs.forEach((d, i) => (d.count = leaves[i]!.mesh.count));
   }
 
   private foliageMaterial(
@@ -830,6 +891,8 @@ export class FolioFoliage {
       p.mesh.removeFromParent();
       geos.add(p.geometry);
     }
+    for (const d of this.mapDiscs) d.removeFromParent();
+    geos.add(this.discGeometry);
     for (const g of geos) g.dispose();
     for (const m of this.materials) m.dispose();
     this.perlin.dispose();

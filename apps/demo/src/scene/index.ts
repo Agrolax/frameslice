@@ -76,7 +76,12 @@ import { Decals, markKind } from "./decals";
 import { SnowCover } from "./snow";
 import { SeasonClock, SEASON_LENGTH, type SeasonName } from "./seasons";
 import { rampLift, SPEED_LIMIT_KMH } from "./road";
-import { defaultMaterial, type ShadingContext } from "./foliage";
+import {
+  MAIN_VIEW_LAYER,
+  MAP_LAYER,
+  defaultMaterial,
+  type ShadingContext,
+} from "./foliage";
 import { QUALITY, type Quality } from "./quality";
 import { createSky } from "./sky";
 import { Track, Tracks } from "./tracks";
@@ -402,6 +407,9 @@ export async function createDemo(
     sc.far = 320;
     sun.shadow.bias = -0.0006;
     sun.shadow.normalBias = 0.05;
+    // Fixed, so the shadow is the same whichever camera asks for it first.
+    sc.layers.set(0);
+    sc.layers.enable(MAIN_VIEW_LAYER);
   }
   scene.add(sun, sun.target);
 
@@ -551,6 +559,9 @@ export async function createDemo(
     1,
     600,
   );
+  // The minimap leaves out grass, flowers and trunks and draws each leaf
+  // cluster as a flat disc (foliage.ts, MAP_LAYER).
+  mapCam.layers.enable(MAP_LAYER);
 
   const placeCamera = (dt: number) => {
     const fx = vehicle.forwardX;
@@ -924,8 +935,14 @@ export async function createDemo(
         mapCam.up.set(vehicle.forwardX, 0, vehicle.forwardZ);
         mapCam.lookAt(vehicle.x, vehicle.y, vehicle.z);
         props.foliage.seeThrough.value = 0;
+        props.foliage.syncMap();
+        // three redraws the sun's shadow map once per camera per frame; the
+        // minimap reuses the main view's instead of paying for its own.
+        const shadowWas = sun.shadow.autoUpdate;
+        sun.shadow.autoUpdate = false;
         for (let i = 0; i < repeats * loads.minimap; i++)
           renderPass(r, scene, mapCam, mapRT, true, fogColor.getHex(), 1);
+        sun.shadow.autoUpdate = shadowWas;
         props.foliage.seeThrough.value = 1;
       },
       (r) => compileInto(r, scene, mapCam, mapRT),
