@@ -66,6 +66,7 @@ describe("synth without Web Audio", () => {
         contacts: 4,
         vy: 0,
         flips: 0,
+        rolls: 0,
         muddy: false,
         rain: 0,
         strikes: 0,

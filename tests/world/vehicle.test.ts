@@ -93,3 +93,76 @@ describe('vehicle physics', () => {
     }
   });
 });
+
+describe('barrel roll', () => {
+  it('does nothing on the ground', () => {
+    const w = new World(1337);
+    const v = new Vehicle(w);
+    v.placeOnRoad(0);
+    for (let i = 0; i < 30; i++) v.update(DT, idle);
+    v.update(DT, { ...idle, roll: true });
+    expect(v.barrelRolls).toBe(0);
+    expect(v.rollLeft).toBe(0);
+  });
+
+  it('turns all the way over in the air, adds speed and lands on its wheels', () => {
+    const w = new World(1337);
+    const v = new Vehicle(w);
+    v.placeOnRoad(0);
+    v.y += 7;
+    let lowest = 1;
+    let pressed = false;
+    let speedAfter = 0;
+    for (let i = 0; i < 5 * 60; i++) {
+      const press = !pressed && v.airTime > 0.15;
+      v.update(DT, { ...idle, roll: press });
+      if (press) {
+        pressed = true;
+        speedAfter = v.speed;
+      }
+      if (v.airborne) lowest = Math.min(lowest, v.upright);
+    }
+    expect(v.barrelRolls).toBe(1);
+    expect(speedAfter).toBeGreaterThan(2.5);
+    // Upside down halfway through the roll.
+    expect(lowest).toBeLessThan(-0.8);
+    // Back on its wheels without the self-righting hop.
+    expect(v.upright).toBeGreaterThan(0.9);
+    expect(v.flips).toBe(0);
+  });
+
+  it('chains a second roll when pressed again', () => {
+    const w = new World(1337);
+    const v = new Vehicle(w);
+    v.placeOnRoad(0);
+    v.y += 14;
+    let n = 0;
+    for (let i = 0; i < 6 * 60; i++) {
+      const press = v.airborne && v.airTime > 0.15 && n < 2 && i % 20 === 0;
+      if (press) n++;
+      v.update(DT, { ...idle, roll: press });
+      if (!press) v.update(0, idle);
+    }
+    expect(v.barrelRolls).toBe(2);
+    expect(v.upright).toBeGreaterThan(0.9);
+  });
+
+  it('on a short hop, mashing the button still lands on its wheels', () => {
+    const w = new World(1337);
+    const v = new Vehicle(w);
+    v.placeOnRoad(0);
+    v.y += 2.5;
+    let held = false;
+    let landed = false;
+    for (let i = 0; i < 4 * 60; i++) {
+      // Press every other frame until it first lands.
+      if (!v.airborne && v.barrelRolls > 0) landed = true;
+      held = !landed && v.airTime > 0.1 && !held;
+      v.update(DT, { ...idle, roll: held });
+    }
+    expect(v.barrelRolls).toBeGreaterThan(0);
+    expect(v.barrelRolls).toBeLessThan(4);
+    expect(v.upright).toBeGreaterThan(0.9);
+    expect(v.flips).toBe(0);
+  });
+});

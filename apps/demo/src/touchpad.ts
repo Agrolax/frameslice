@@ -15,6 +15,7 @@ export interface PadState {
   steer: number;
   brake: boolean;
   boost: boolean;
+  roll: boolean;
 }
 
 export interface PadSink {
@@ -49,6 +50,7 @@ export function stickToDrive(dx: number, dy: number): { throttle: number; steer:
 
 const BOLT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>';
 const STOP = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>';
+const ROLL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v4h-4"/></svg>';
 const AUTO = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.2"/><path d="M12 3.5v6.3M5 15l5.2-2M19 15l-5.2-2"/></svg>';
 
 export function mountTouchPad(stage: HTMLElement, sink: PadSink): { show(): void; dispose(): void } {
@@ -85,10 +87,11 @@ export function mountTouchPad(stage: HTMLElement, sink: PadSink): { show(): void
   const auto = make('is-auto', 'Autopilot', AUTO);
   const brake = make('is-brake', 'Brake', STOP);
   const boost = make('is-boost', 'Boost', BOLT);
+  const roll = make('is-roll', 'Roll', ROLL);
   root.append(zone, buttons);
   stage.append(root);
 
-  const state: PadState = { throttle: 0, steer: 0, brake: false, boost: false };
+  const state: PadState = { throttle: 0, steer: 0, brake: false, boost: false, roll: false };
   const emit = () => sink.change({ ...state });
 
   // ---- the stick
@@ -152,7 +155,7 @@ export function mountTouchPad(stage: HTMLElement, sink: PadSink): { show(): void
   zone.addEventListener('pointercancel', end);
 
   // ---- hold buttons
-  const hold = (b: HTMLButtonElement, key: 'brake' | 'boost') => {
+  const hold = (b: HTMLButtonElement, key: 'brake' | 'boost' | 'roll') => {
     const on = (e: PointerEvent) => {
       e.preventDefault();
       b.setPointerCapture(e.pointerId);
@@ -181,6 +184,7 @@ export function mountTouchPad(stage: HTMLElement, sink: PadSink): { show(): void
   };
   hold(brake, 'brake');
   hold(boost, 'boost');
+  hold(roll, 'roll');
   auto.setAttribute('aria-pressed', 'true');
   auto.addEventListener('click', () => {
     auto.setAttribute('aria-pressed', 'true');

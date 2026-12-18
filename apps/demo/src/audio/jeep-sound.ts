@@ -11,6 +11,7 @@
  * - Air and landings: wind rises with speed and in the air; landing is a
  *   thud, a crunch and a spring creak, louder after a longer flight.
  * - Self-righting: a whoosh then a bump.
+ * - Barrel roll: a whoosh that swings across, one per roll.
  * - Weather: rain on the ground, thunder after each strike, cold wind in snow,
  *   and a faint breeze over the fields the rest of the time.
  */
@@ -29,6 +30,8 @@ export interface SoundState {
   /** Vertical speed, m/s (negative falling). */
   vy: number;
   flips: number;
+  /** Barrel rolls so far. */
+  rolls: number;
   muddy: boolean;
   /** 0..1 */
   rain: number;
@@ -67,6 +70,7 @@ export class JeepSound {
   private fallSpeed = 0;
   private airTime = 0;
   private flips = -1;
+  private rolls = -1;
   private strikes = -1;
   private splashIn = 0;
   private clock = 0;
@@ -146,6 +150,12 @@ export class JeepSound {
       synth.tone({ freq: 95, freqEnd: 45, level: 0.3, decay: 0.3, delay: 0.7 });
     }
     this.flips = s.flips;
+    // Barrel roll: a whoosh that swings from one ear to the other as it turns.
+    if (this.rolls >= 0 && s.rolls > this.rolls) {
+      synth.burst({ colour: "pink", type: "bandpass", freq: 700, freqEnd: 2600, q: 1.6, level: 0.2, attack: 0.08, decay: 0.28, pan: -0.7 });
+      synth.burst({ colour: "white", type: "bandpass", freq: 2400, freqEnd: 600, q: 1.4, level: 0.16, attack: 0.06, decay: 0.3, delay: 0.2, pan: 0.7 });
+    }
+    this.rolls = s.rolls;
 
     // --- Weather ----------------------------------------------------------------
     b.rain.set(s.rain * 0.2, 2600, 0.4);

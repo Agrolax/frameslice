@@ -12,13 +12,19 @@
  *
  * Ours: his ground is flat and its "terrain data" is a painted texture. Our
  * ground is endless hills, so the "grass" job bakes a ground map around the
- * view instead: 128 x 128 cells of 0.5 m holding height, grass amount and a
- * key saying which 64 m square the cell was baked for. The map wraps like the
+ * view instead: 320 x 320 cells of 0.5 m holding height, grass amount and a
+ * key saying which 160 m square the cell was baked for. The map wraps like the
  * blades do, so moving on only re-bakes the strip of cells that came into
  * range. A blade is hidden until the four cells its height is filtered from
  * are baked (the job was starved, or the jeep outran it).
  * Blades shrink away towards the edge of the field because our camera looks
  * at the horizon, where his looks down.
+ *
+ * Two fields share the map: the near one (the Dec 18 afternoon look, 44 to
+ * 60 m across by quality) and a wide one (96 to 156 m) with more blades of
+ * the same size, so the field just reaches further. The live scene draws the
+ * wide one; bench runs switch back to the near one so their numbers match
+ * runs recorded before it.
  */
 import {
   Box3,
@@ -77,8 +83,8 @@ export const GRASS_SHOW_MIN = 0.45;
 /** Metres of slack in the view test, for camera tilt, hills and leaning blades. */
 export const GRASS_VIEW_SLACK = 6;
 
-/** Ground map: MAP x MAP cells of CELL metres, wrapping every SPAN = 64 m. */
-export const GRASS_MAP = 128;
+/** Ground map: MAP x MAP cells of CELL metres, wrapping every SPAN = 160 m (room for the wide field). */
+export const GRASS_MAP = 320;
 export const GRASS_CELL = 0.5;
 const MAP = GRASS_MAP;
 const CELL = GRASS_CELL;
@@ -97,6 +103,12 @@ export interface GrassOptions {
   subdivisions: number;
   /** Field width in metres (his `size`). At most SPAN - 4. */
   size: number;
+  /** Ours: width of the wide field, in metres (at most SPAN - 4). Same blades, much further. */
+  reach?: number;
+  /** Blades per side of the wide field. */
+  reachSubdivisions?: number;
+  /** Uniform for the width on show, shared with the floor shading. Made here when not given. */
+  fieldSize?: UniformNode<"float", number>;
   shading: ShadingContext;
   wind: Wind;
   perlin: Texture;
@@ -114,8 +126,16 @@ export interface GrassOptions {
 export function grassFieldFade(
   xz: Node<"vec2">,
   center: Node<"vec2">,
-  size: number,
+  size: number | Node<"float">,
 ): Node<"float"> {
+  if (typeof size !== "number") {
+    const sz = size as unknown as ReturnType<typeof float>;
+    return smoothstep(
+      sz.mul(0.5).sub(1),
+      sz.mul(0.5).sub(9).max(sz.mul(0.3)),
+      distance(xz, center),
+    ) as unknown as Node<"float">;
+  }
   const fadeIn = size / 2 - 1;
   const fadeOut = Math.max(size / 2 - 9, size * 0.3);
   return smoothstep(
@@ -125,21 +145,39 @@ export function grassFieldFade(
   ) as unknown as Node<"float">;
 }
 
-/** Which 64 m square a cell belongs to, folded to 0..15 (stored with the cell). */
+/** Which 160 m square a cell belongs to, folded to 0..15 (stored with the cell). */
 export const grassKey = (cx: number, cz: number) =>
   (Math.floor(cx / MAP) & 3) + 4 * (Math.floor(cz / MAP) & 3);
 
 const wrap = (i: number) => ((i % MAP) + MAP) % MAP;
 
 export class Grass {
-  readonly mesh: Mesh;
+  /** The near field (his size, used by bench runs) and the wide one (ours, much further). */
+  private readonly near: Mesh;
+  private readonly far: Mesh | null;
+  private readonly nearSize: number;
+  private readonly wideSize: number;
+  /** Width of the field on show, for the floor's shading under it. */
+  readonly fieldSize: UniformNode<"float", number>;
+  /** True while the wide field shows. */
+  wide = false;
   /** Field centre (x, z). Uniform in the render group: refreshed every render. */
   readonly center: UniformNode<"vec2", Vector2>;
   /** The camera's forward direction on the ground, and tan of half its horizontal field of view. */
   private readonly viewFwd = uniform(new Vector2(0, 1)).setGroup(renderGroup);
   private readonly viewTan = uniform(1).setGroup(renderGroup);
-  readonly size: number;
-  readonly blades: number;
+  /** The field on show. */
+  get mesh(): Mesh {
+    return this.wide && this.far ? this.far : this.near;
+  }
+  /** Width of the field on show, in metres. */
+  get size(): number {
+    return this.wide && this.far ? this.wideSize : this.nearSize;
+  }
+  /** Blades in the field on show. */
+  get blades(): number {
+    return (this.mesh.geometry.getAttribute("position").count / 3) | 0;
+  }
   private readonly map: DataTexture;
   /** Half floats: R = whole metres of height, G = grass, B = rest of the height, A = key. */
   readonly data: Uint16Array;
@@ -155,7 +193,7 @@ export class Grass {
   private wx0 = Number.NaN;
   private wz0 = Number.NaN;
   private uploadPending = false;
-  private readonly half: number;
+  private half: number;
 
   constructor(
     private readonly world: World,
@@ -164,8 +202,9 @@ export class Grass {
   ) {
     this.center = opts.center ?? uniform(new Vector2()).setGroup(renderGroup);
     const size = Math.min(opts.size, SPAN - 4);
-    this.size = size;
+    this.nearSize = size;
     this.half = size / 2 + 1;
+    this.fieldSize = opts.fieldSize ?? uniform(size).setGroup(renderGroup);
 
     this.data = new Uint16Array(MAP * MAP * 4);
     this.map = new DataTexture(this.data, MAP, MAP, RGBAFormat, HalfFloatType);
@@ -179,9 +218,25 @@ export class Grass {
     for (let i = 0; i < MAP * MAP; i++) this.data[i * 4 + 3] = none;
     this.map.needsUpdate = true;
 
+    this.near = this.field(size, opts.subdivisions, opts, size);
+    group.add(this.near);
+    // Ours: the same grass reaching much further. The ground map holds it all.
+    const reach = Math.min(opts.reach ?? size, SPAN - 4);
+    this.wideSize = reach;
+    this.far =
+      reach > size
+        ? this.field(reach, opts.reachSubdivisions ?? Math.round((opts.subdivisions * reach) / size), opts, size)
+        : null;
+    if (this.far) {
+      this.far.visible = false;
+      group.add(this.far);
+    }
+    this.setWide(true);
+  }
+
+  /** One field of blades: `size` metres wide, `n` blades a side. */
+  private field(size: number, n: number, opts: GrassOptions, bladeFor: number): Mesh {
     // --- his setGeometry: a jittered grid, three vertices per blade, all at the blade's centre.
-    const n = opts.subdivisions;
-    this.blades = n * n;
     const frag = size / n;
     const position = new Float32Array(n * n * 3 * 2);
     const heightRandomness = new Float32Array(n * n * 3);
@@ -215,7 +270,9 @@ export class Grass {
     );
 
     // --- his setMaterial
-    const surfaceOverflow = Math.max(0, size * size - 2000) / 2000;
+    // Blade size from his formula, always for the near field's size, so the
+    // wide field keeps the same blades (his formula would make them huge).
+    const surfaceOverflow = Math.max(0, bladeFor * bladeFor - 2000) / 2000;
     const bladeWidth = 0.1 * (1 + surfaceOverflow * 0.5);
     const bladeHeight = 0.6 * (1 + surfaceOverflow * 0.5);
     const bladeHeightRandomness = 0.6;
@@ -273,9 +330,9 @@ export class Grass {
       const ground = texture(map, xz.div(SPAN)).toVar();
       // The height above is filtered from the 2 x 2 cells around the blade, so
       // all four must be baked for this square. A neighbour still holding a
-      // cell from another square (64 m away, at another height) would pull the
+      // cell from another square (160 m away, at another height) would pull the
       // blade up into the sky until the job reached it.
-      // Inside one 64 m square all four cells share one key, so the filtered
+      // Inside one 160 m square all four cells share one key, so the filtered
       // key we already read equals it only when all four are baked (an
       // unbaked cell holds 255, a stale one another key). Only blades on the
       // square's last row or column, where two keys meet, read the four cells
@@ -359,13 +416,31 @@ export class Grass {
       return out;
     })();
 
-    this.mesh = new Mesh(geo, mat);
-    this.mesh.frustumCulled = false;
-    this.mesh.receiveShadow = true;
-    this.mesh.matrixAutoUpdate = false;
+    const mesh = new Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
     // Main view only: the minimap is drawn from 300 m up.
-    this.mesh.layers.set(1);
-    group.add(this.mesh);
+    mesh.layers.set(1);
+    return mesh;
+  }
+
+
+  /**
+   * Shows the wide field (true) or only the near one (false, as before the
+   * wide field: bench runs use it so their numbers match earlier runs).
+   */
+  setWide(on: boolean): void {
+    const wide = on && !!this.far;
+    if (wide === this.wide && this.half === this.size / 2 + 1) return;
+    this.wide = wide;
+    this.near.visible = !wide;
+    if (this.far) this.far.visible = wide;
+    this.half = this.size / 2 + 1;
+    this.fieldSize.value = this.size;
+    // Look at the whole window again next frame; cells already baked stay.
+    this.wx0 = Number.NaN;
+    this.wz0 = Number.NaN;
   }
 
   /** Every frame, after the camera moved: what the blade culling needs. */
@@ -475,9 +550,12 @@ export class Grass {
   }
 
   dispose(): void {
-    this.mesh.removeFromParent();
-    this.mesh.geometry.dispose();
-    (this.mesh.material as { dispose(): void }).dispose();
+    for (const m of [this.near, this.far]) {
+      if (!m) continue;
+      m.removeFromParent();
+      m.geometry.dispose();
+      (m.material as { dispose(): void }).dispose();
+    }
     this.map.dispose();
   }
 }

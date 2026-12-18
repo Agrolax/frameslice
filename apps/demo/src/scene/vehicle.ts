@@ -24,6 +24,8 @@ export interface DriveInput {
   brake: boolean;
   /** Bruno's boost (Shift): pulls harder and raises the top speed. */
   boost?: boolean;
+  /** Ours: held for a barrel roll. Each press in the air rolls once more. */
+  roll?: boolean;
 }
 
 /** Wheel positions in the jeep's frame: x right, z forward (metres). FL, FR, RL, RR. */
@@ -94,6 +96,16 @@ const AIR_DAMP = 1.8;
 const AIR_LEVEL = 8;
 /** His flip.force: the upward kick, in m/s. */
 const FLIP_KICK = 5.5;
+/** Ours: one barrel roll takes this long (seconds). */
+export const ROLL_TIME = 0.5;
+const ROLL_RATE = (2 * Math.PI) / ROLL_TIME;
+/** Each roll adds this much forward speed (m/s) and a little lift, so it feels like flying. */
+export const ROLL_SPEED = 3;
+const ROLL_LIFT = 1.4;
+/** Fastest a roll spins when it has to finish before the landing (rad/s). */
+const ROLL_MAX_RATE = 3 * ROLL_RATE;
+/** Fastest the rolls can push it (m/s). */
+export const ROLL_MAX_SPEED = 52;
 
 type V3 = [number, number, number];
 type Quat = [number, number, number, number];
@@ -175,6 +187,13 @@ export class Vehicle {
   flips = 0;
   /** Seconds since the last self-righting hop (Infinity before any). */
   sinceFlip = Infinity;
+  /** Barrel rolls started so far, and seconds since the last one began. */
+  barrelRolls = 0;
+  sinceRoll = Infinity;
+  /** Radians of barrel roll still to turn (0 when not rolling). */
+  rollLeft = 0;
+  private rollDir = 1;
+  private rollHeld = false;
   /**
    * Extra height on top of the ground at (x, z): the jump ramps. Set by the
    * scene; ramps the landmarks job has not built yet give 0.
@@ -262,6 +281,10 @@ export class Vehicle {
 
   /** Advances by dt seconds (in fixed steps, so the result does not depend on the frame rate). */
   update(dt: number, input: DriveInput): void {
+    const roll = !!input.roll;
+    if (roll && !this.rollHeld) this.barrelRoll(input.steer);
+    this.rollHeld = roll;
+    this.sinceRoll += Math.min(dt, 0.25);
     this.acc += Math.min(dt, 0.25);
     while (this.acc >= STEP) {
       this.step(STEP, input);
@@ -456,6 +479,26 @@ export class Vehicle {
       nwy += -3.5 * nwy * dt;
       nwz += (k * cz - 3.5 * nwz) * dt;
       if (wheels && U[1] > 0.85) this.righting = 0;
+    } else if (this.rollLeft > 0 && !wheels && hullTouch === 0) {
+      // Ours: a barrel roll. The spin about the nose axis is set to the roll's
+      // rate; the rest of the spin dies down so it rolls cleanly.
+      // Arcade touch: speed the roll up (to 3x) so it ends before the landing.
+      const rate =
+        Math.max(ROLL_RATE, Math.min(ROLL_MAX_RATE, this.rollLeft / Math.max(0.05, this.timeToLand() * 0.85))) *
+        this.rollDir;
+      const s = nwx * F[0] + nwy * F[1] + nwz * F[2];
+      const k = 1 - 4 * dt;
+      nwx = (nwx - F[0] * s) * k + F[0] * rate;
+      nwy = (nwy - F[1] * s) * k + F[1] * rate;
+      nwz = (nwz - F[2] * s) * k + F[2] * rate;
+      this.rollLeft -= Math.abs(rate) * dt;
+      if (this.rollLeft <= 0) {
+        // Done: stop the roll, keep the rest.
+        nwx -= F[0] * rate;
+        nwy -= F[1] * rate;
+        nwz -= F[2] * rate;
+        this.rollLeft = 0;
+      }
     } else if (!wheels && hullTouch === 0) {
       // In the air: the spin dies down a little and the jeep is pulled gently
       // towards level, so an ordinary jump lands on its wheels (an arcade
@@ -483,6 +526,7 @@ export class Vehicle {
     if (!wheels) {
       this.airTime += dt;
     } else {
+      this.rollLeft = 0;
       if (this.airTime > 0.25) this.sinceLanding = 0;
       this.airTime = 0;
     }
@@ -501,6 +545,40 @@ export class Vehicle {
       this.y < this.world.height(this.x, this.z) - 4
     )
       this.placeOnRoad(Number.isFinite(this.z) ? this.z : 0);
+  }
+
+  /**
+   * Ours: a barrel roll, only in the air. Steering left rolls left, otherwise
+   * right. Each roll adds forward speed and a little lift; pressing again
+   * mid-roll adds another turn.
+   */
+  barrelRoll(steer = 0): boolean {
+    if (!this.airborne || this.airTime < 0.08 || this.righting > 0) return false;
+    // A fresh roll lifts a little; queued ones don't, so mashing can't fly forever.
+    // A roll that can't finish before the landing, even at full spin, is refused,
+    // so mashing the button doesn't end on the roof.
+    if (this.rollLeft + 2 * Math.PI > 0.7 * ROLL_MAX_RATE * this.timeToLand(this.rollLeft <= 0 ? ROLL_LIFT : 0)) return false;
+    if (this.rollLeft <= 0) {
+      this.rollDir = steer > 0.2 ? 1 : -1;
+      this.vy += ROLL_LIFT;
+    }
+    this.rollLeft += 2 * Math.PI;
+    const hfx = Math.sin(this.heading);
+    const hfz = Math.cos(this.heading);
+    const add = Math.max(0, Math.min(ROLL_SPEED, ROLL_MAX_SPEED - this.speed));
+    this.speed += add;
+    this.vx += hfx * add;
+    this.vz += hfz * add;
+    this.barrelRolls++;
+    this.sinceRoll = 0;
+    return true;
+  }
+
+  /** Seconds until the body falls to riding height over the ground below it (a guess: flat ground, no drag). */
+  private timeToLand(extraVy = 0): number {
+    const h = Math.max(0, this.y - this.ground(this.x, this.z) - (WHEEL_RADIUS - WHEEL_REST_Y));
+    const vy = this.vy + extraVy;
+    return (vy + Math.sqrt(vy * vy + 2 * G * h)) / G;
   }
 
   /** Bruno's flip.jump: an upward kick, and a turn about the axis that brings the roof up. */

@@ -1,7 +1,7 @@
 /**
  * Driving controls on the page: arrow keys or WASD, Space to brake, Shift
  * to boost (Bruno's; it also works while the autopilot drives), P to
- * hand the wheel back to the autopilot. On a touch screen, a stick and
+ * hand the wheel back to the autopilot, R for a barrel roll in the air. On a touch screen, a stick and
  * buttons float over the scene (touchpad.ts). Without them (no stage given),
  * holding the left or right half of the scene steers that way while driving
  * forward, and both halves brake. Any key or touch turns the autopilot off.
@@ -14,7 +14,7 @@ export interface DriveSink {
   autopilot(on: boolean): void;
 }
 
-const KEYS: Record<string, 'up' | 'down' | 'left' | 'right' | 'brake' | 'boost'> = {
+const KEYS: Record<string, 'up' | 'down' | 'left' | 'right' | 'brake' | 'boost' | 'roll'> = {
   ArrowUp: 'up',
   KeyW: 'up',
   ArrowDown: 'down',
@@ -26,13 +26,14 @@ const KEYS: Record<string, 'up' | 'down' | 'left' | 'right' | 'brake' | 'boost'>
   Space: 'brake',
   ShiftLeft: 'boost',
   ShiftRight: 'boost',
+  KeyR: 'roll',
 };
 
 /** Starts listening; returns a function that stops. */
 export function attachControls(target: HTMLElement, sink: DriveSink, stage?: HTMLElement): () => void {
   const held = new Set<string>();
   const touches = new Map<number, 'left' | 'right'>();
-  const pad: PadState = { throttle: 0, steer: 0, brake: false, boost: false };
+  const pad: PadState = { throttle: 0, steer: 0, brake: false, boost: false, roll: false };
 
   const send = () => {
     let throttle = 0;
@@ -53,7 +54,13 @@ export function attachControls(target: HTMLElement, sink: DriveSink, stage?: HTM
     }
     throttle = Math.max(-1, Math.min(1, throttle + pad.throttle));
     steer = Math.max(-1, Math.min(1, steer + pad.steer));
-    sink.input({ throttle, steer, brake: brake || pad.brake, boost: held.has('boost') || pad.boost });
+    sink.input({
+      throttle,
+      steer,
+      brake: brake || pad.brake,
+      boost: held.has('boost') || pad.boost,
+      roll: held.has('roll') || pad.roll,
+    });
   };
 
   // Touch screens get the floating stick and buttons; a touch on any other

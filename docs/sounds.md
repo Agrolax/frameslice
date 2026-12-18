@@ -21,6 +21,7 @@ into levels and pitches, and `page-sound.ts` ties it to the page.
 | Wind | Pink noise through a band-pass whose level and pitch rise with speed and in the air. |
 | Landing | A falling sine thud, a noise crunch and two short spring creaks, louder after a longer fall. |
 | Self-righting | A rising whoosh of noise, then a bump. |
+| Barrel roll | Two noise whooshes, one sweeping up on the left and one sweeping down on the right, so it swings across as the jeep turns over. |
 | Rain | Two layers of white and pink noise, high and low. |
 | Thunder | A long burst of brown noise with a falling filter, a moment after each lightning strike. |
 | Snow wind | Pink noise in slow gusts. |

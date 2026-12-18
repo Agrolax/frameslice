@@ -240,6 +240,8 @@ export interface Demo {
   renderAll(): void;
   /** Keys or touch: throttle and steer in -1..1. Any input turns the autopilot off. */
   setInput(input: DriveInput): void;
+  /** The wide grass field (true, the default) or the near one bench runs measured with (false). */
+  setGrassWide(on: boolean): void;
   setAutopilot(on: boolean): void;
   readonly autopilot: boolean;
   /** Camera angle around the jeep in degrees, or null for the chase camera. */
@@ -443,6 +445,8 @@ export async function createDemo(
   // Bruno's floor (folio-2025 Floor.js): his shading, with the ground under the grass in shade.
   // Ours: only inside the grass field, so the hills beyond it read as lit grass.
   const grassCenter = uniform(new Vector2()).setGroup(renderGroup);
+  // Width of the grass field on show: the wide one, or the near one in bench runs.
+  const grassWidth = uniform(quality.grassReach).setGroup(renderGroup);
   // Bruno's wheel tracks (Tracks.js): one ribbon per wheel, drawn by the "tracks" job.
   const tracks = new Tracks();
   const wheelTracks = WHEELS.map(() => tracks.add(new Track(0.5)));
@@ -468,7 +472,7 @@ export async function createDemo(
     ) as unknown as Node<"vec3">,
     lightBounce: false,
     shadowNode: floorGrass.mul(
-      grassFieldFade(worldXZ, grassCenter, quality.grassSize),
+      grassFieldFade(worldXZ, grassCenter, grassWidth),
     ) as unknown as Node<"float">,
   });
   scene.add(ground);
@@ -519,6 +523,9 @@ export async function createDemo(
   const grass = new Grass(world, scene as unknown as Group, {
     size: quality.grassSize,
     subdivisions: quality.grassSubdivisions,
+    reach: quality.grassReach,
+    reachSubdivisions: quality.grassReachSubdivisions,
+    fieldSize: grassWidth,
     shading,
     wind: props.foliage.wind,
     perlin: props.foliage.perlin,
@@ -621,7 +628,9 @@ export async function createDemo(
     lastT = t;
     vehicle.update(
       dt,
-      autopilot ? pilot.input(vehicle, !!manual.boost) : manual,
+      autopilot
+        ? { ...pilot.input(vehicle, !!manual.boost), roll: manual.roll }
+        : manual,
     );
     // The weather's state moves every frame (cheap); its drops and strikes are the weather job.
     const w = weather.advance(dt);
@@ -685,7 +694,8 @@ export async function createDemo(
     field.focus(vehicle.x, vehicle.z);
     boards.update(vehicle.x, vehicle.z);
     // The field sits a little ahead of the jeep, where the camera looks.
-    const ahead = grass.size * 0.18;
+    // The wide field leans further ahead: little of it is behind the camera.
+    const ahead = grass.size * (grass.wide ? 0.3 : 0.18);
     grass.focusOn(
       vehicle.x + vehicle.forwardX * ahead,
       vehicle.z + vehicle.forwardZ * ahead,
@@ -964,6 +974,7 @@ export async function createDemo(
         contacts: vehicle.contact.reduce((n, c) => n + (c ? 1 : 0), 0),
         vy: vehicle.verticalSpeed,
         flips: vehicle.flips,
+        rolls: vehicle.barrelRolls,
         muddy: muddy(),
         rain: weather.state.rain,
         strikes: lightnings.strikes,
@@ -1221,6 +1232,9 @@ export async function createDemo(
     },
     setAutopilot(on) {
       autopilot = on;
+    },
+    setGrassWide(on) {
+      grass.setWide(on);
     },
     setView(deg) {
       viewAngle = deg;

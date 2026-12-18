@@ -641,6 +641,7 @@ function benchDevice(
     gpu: gpu.name,
     software: gpu.software,
     fallback: backendFallback,
+    grass: "near field (same as runs before Dec 18 evening; the live scene's wider grass is off while the bench runs)",
   };
 }
 
@@ -879,6 +880,7 @@ async function tryMainThread(
   else if (benchParam) {
     benchBusy = true;
     showBenchRunning();
+    r.demo.setGrassWide(false);
     void runBench(r, { kind: "quick" })
       .then((rows) =>
         showBenchTable(
@@ -888,7 +890,10 @@ async function tryMainThread(
           false,
         ),
       )
-      .finally(() => (benchBusy = false));
+      .finally(() => {
+        r.demo.setGrassWide(true);
+        benchBusy = false;
+      });
   }
 
   let stopped = false;

@@ -330,6 +330,8 @@ export async function runLabBench(
   run.demo.setWeather("clear");
   run.demo.setTimeOfDay("day", false);
   run.demo.setSeason("summer");
+  // The grass field the earlier bench runs measured (the wide one came later).
+  run.demo.setGrassWide(false);
   // The weather eases over a few seconds; let it settle before the first row.
   await new Promise((r) => setTimeout(r, 3000));
   try {
@@ -338,6 +340,7 @@ export async function runLabBench(
     run.demo.setWeather(before.weatherMode);
     run.demo.setTimeOfDay(before.dayProgress, true);
     run.demo.setSeason(before.seasonMode);
+    run.demo.setGrassWide(true);
   }
 }
 

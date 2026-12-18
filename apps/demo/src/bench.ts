@@ -109,6 +109,8 @@ export interface BenchDevice {
   software?: boolean;
   /** Why the page moved from WebGPU to WebGL 2 on its own, or null (runs from Dec 18 on). */
   fallback?: string | null;
+  /** Grass the bench draws (runs from Dec 18 evening on): always the near field, same as earlier runs, though the live scene now reaches further. */
+  grass?: string;
 }
 
 export interface BenchResult {
