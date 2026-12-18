@@ -8,21 +8,32 @@ import type { Input } from './player';
 const CSS = `
 .bi-hud{position:fixed;inset:0;pointer-events:none;font-family:ui-rounded,'SF Pro Rounded','Nunito','Segoe UI',system-ui,sans-serif;color:#3b2f27;z-index:5;-webkit-user-select:none;user-select:none}
 .bi-card{background:rgba(255,250,240,.92);border-radius:16px;box-shadow:0 2px 10px rgba(80,50,20,.10)}
-.bi-top{position:absolute;left:16px;top:16px;padding:12px 16px;max-width:300px;min-width:220px}
-.bi-title{font-weight:800;font-size:20px;letter-spacing:.2px;margin:0 0 6px}
-.bi-title a{color:inherit;text-decoration:none}
-.bi-mute{position:absolute;right:10px;top:10px;width:30px;height:30px;border:0;border-radius:50%;background:#f3e3c9;color:#5a4636;display:grid;place-items:center;cursor:pointer;pointer-events:auto;padding:0}
+.bi-tl{position:absolute;left:16px;top:16px;display:flex;flex-direction:column;align-items:flex-start;gap:8px;max-width:300px}
+.bi-top{position:relative;padding:8px 46px 8px 10px;width:300px;box-sizing:border-box;pointer-events:auto}
+.bi-head{display:flex;align-items:center;gap:8px;width:100%;border:0;background:none;padding:2px 0;font:inherit;color:inherit;text-align:left;cursor:pointer;min-height:30px}
+.bi-chev{flex:none;width:18px;height:18px;border-radius:50%;background:#f3e3c9;display:grid;place-items:center;transition:transform .2s}
+.bi-chev::before{content:'';width:5px;height:5px;border-right:2px solid #5a4636;border-bottom:2px solid #5a4636;transform:translateY(-1px) rotate(45deg)}
+.bi-top:not(.closed) .bi-chev{transform:rotate(180deg)}
+.bi-headtext{display:flex;flex-direction:column;min-width:0}
+.bi-title{font-weight:800;font-size:17px;letter-spacing:.2px;line-height:1.2}
+.bi-now{font-size:13px;color:#6d5a4b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.3}
+.bi-top:not(.closed) .bi-now{display:none}
+.bi-top.closed .bi-body{display:none}
+.bi-top.fresh{animation:bi-pop .5s}
+@keyframes bi-pop{40%{transform:scale(1.04)}}
+.bi-body{padding:2px 0 4px 26px}
+.bi-mute{position:absolute;right:8px;top:8px;width:30px;height:30px;border:0;border-radius:50%;background:#f3e3c9;color:#5a4636;display:grid;place-items:center;cursor:pointer;pointer-events:auto;padding:0}
 .bi-mute svg{width:17px;height:17px}
 .bi-mute .off{display:none}.bi-mute.muted .on{display:none}.bi-mute.muted .off{display:block}
-.bi-back{font-size:12px;font-weight:600;color:#9b7b62;text-decoration:none;pointer-events:auto}
-.bi-log{list-style:none;margin:6px 0 0;padding:0;font-size:14px;line-height:1.45}
+.bi-back{display:inline-block;margin-top:8px;font-size:12px;font-weight:600;color:#9b7b62;text-decoration:none;pointer-events:auto}
+.bi-log{list-style:none;margin:4px 0 0;padding:0;font-size:14px;line-height:1.45}
 .bi-log li{display:flex;gap:8px;align-items:baseline}
 .bi-log li::before{content:'';flex:none;width:8px;height:8px;border-radius:50%;background:#e8833a;transform:translateY(-1px)}
 .bi-log li.done{color:#9b8a7a;text-decoration:line-through}
 .bi-log li.done::before{background:#9bd17c}
 .bi-log li.sub{padding-left:16px;font-size:13px;color:#6d5a4b}
 .bi-log li.sub::before{width:6px;height:6px;background:#d8c2ae}
-.bi-hearts{display:none;gap:4px;margin-top:8px}
+.bi-hearts{display:none;gap:3px;padding:5px 8px;border-radius:999px;background:rgba(255,250,240,.75)}
 .bi-hearts svg{width:22px;height:20px;transition:transform .2s}
 .bi-hearts svg.lost{opacity:.28;transform:scale(.8)}
 .bi-hearts.hurt{animation:bi-shake .35s}
@@ -51,11 +62,20 @@ const CSS = `
  .bi-help{display:none}
  .bi-prompt .bi-key,.bi-desk{display:none}
  .bi-phone{display:inline}
- .bi-top{left:10px;top:48px;padding:8px 12px;max-width:200px;min-width:170px}
- .bi-mute{width:26px;height:26px;right:8px;top:8px}
- .bi-title{font-size:16px;margin-bottom:2px}
+ .bi-tl{left:10px;top:48px;gap:6px;max-width:calc(100vw - 124px)}
+ .bi-top{width:auto;max-width:calc(100vw - 124px);padding:6px 40px 6px 8px;border-radius:14px}
+ .bi-top.closed{width:auto}
+ .bi-top:not(.closed){width:min(280px,calc(100vw - 124px))}
+ .bi-head{min-height:26px;gap:6px}
+ .bi-mute{width:26px;height:26px;right:7px;top:6px}
+ .bi-title{font-size:14px}
+ .bi-now{font-size:12px}
+ .bi-body{padding-left:24px}
  .bi-log{font-size:12px}
  .bi-log li.sub{font-size:11px}
+ .bi-hearts{padding:4px 7px}
+ .bi-hearts svg{width:17px;height:15px}
+ .bi-toast{top:auto;bottom:240px;max-width:calc(100vw - 40px);text-align:center;font-size:14px}
  .bi-prompt{bottom:auto;top:40%;}
  .bi-map{width:92px;height:92px;left:auto;right:10px;top:48px;bottom:auto}
  .bi-talk{bottom:180px}
@@ -112,6 +132,10 @@ export class Hud {
   private lastLog = '';
   private lastInv = '';
   private readonly hearts: HTMLDivElement;
+  /** The quest card: folds to one line (place and current task), tap to open. */
+  private readonly top: HTMLDivElement;
+  private readonly nowEl: HTMLSpanElement;
+  private lastNow = '';
   private lastHearts = '';
   private readonly muteBtn: HTMLButtonElement;
   /** Called when the sound button is pressed. */
@@ -130,14 +154,18 @@ export class Hud {
     const root = (this.root = document.createElement('div'));
     root.className = 'bi-hud';
     root.innerHTML = `
+      <div class="bi-tl">
+      <div class="bi-hearts" aria-label="Hearts"></div>
       <div class="bi-card bi-top">
+        <button class="bi-head" aria-expanded="true"><span class="bi-chev"></span><span class="bi-headtext"><b class="bi-title">Beacon Island</b><span class="bi-now"></span></span></button>
         <button class="bi-mute" aria-label="Sound on or off"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8v4h3l4 3.5v-11L6 8Z" fill="currentColor"/><path class="on" d="M13 7.5a3.5 3.5 0 0 1 0 5M15.2 5.2a6.6 6.6 0 0 1 0 9.6"/><path class="off" d="m13.5 8 4 4m0-4-4 4"/></svg></button>
-        <a class="bi-back" href="/">Frameslice demo</a>
-        <h1 class="bi-title">Beacon Island</h1>
-        <ul class="bi-log"></ul>
-        <div class="bi-hearts"></div>
-        <div class="bi-inv"></div>
+        <div class="bi-body">
+          <ul class="bi-log"></ul>
+          <div class="bi-inv"></div>
+          <a class="bi-back" href="/">Frameslice demo</a>
+        </div>
         <button class="bi-leave">Back to the island</button>
+      </div>
       </div>
       <canvas class="bi-map" width="300" height="300"></canvas>
       <div class="bi-card bi-prompt"><span class="bi-key">E</span><span></span></div>
@@ -159,6 +187,16 @@ export class Hud {
     this.log = q('.bi-log');
     this.inv = q('.bi-inv');
     this.hearts = q('.bi-hearts');
+    this.top = q('.bi-top');
+    this.nowEl = q('.bi-now');
+    const head = q<HTMLButtonElement>('.bi-head');
+    const fold = (closed: boolean) => {
+      this.top.classList.toggle('closed', closed);
+      head.setAttribute('aria-expanded', String(!closed));
+    };
+    // Folded by default on phones and small windows, open on a desktop.
+    fold(matchMedia('(pointer:coarse), (max-width: 700px), (max-height: 500px)').matches);
+    head.addEventListener('click', () => fold(!this.top.classList.contains('closed')));
     this.muteBtn = q('.bi-mute');
     this.muteBtn.addEventListener('click', () => this.onMute?.());
     this.promptEl = q('.bi-prompt');
@@ -257,6 +295,15 @@ export class Hud {
     const key = JSON.stringify(lines);
     if (key === this.lastLog) return;
     this.lastLog = key;
+    const now = lines.find(l => !l.done && !l.sub) ?? lines.find(l => !l.done);
+    const nowText = now ? now.text : 'All done';
+    this.nowEl.textContent = nowText;
+    if (this.lastNow && nowText !== this.lastNow && this.top.classList.contains('closed')) {
+      this.top.classList.remove('fresh');
+      void this.top.offsetWidth;
+      this.top.classList.add('fresh');
+    }
+    this.lastNow = nowText;
     this.log.replaceChildren(
       ...lines.map(l => {
         const li = document.createElement('li');
