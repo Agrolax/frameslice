@@ -45,6 +45,22 @@ const policyColor = (p: string) => POLICY_COLOR[p] ?? "#8a8a8a";
 export const CPU_MAX_MS = 20;
 export const GPU_MAX_PASSES = 48;
 
+/** The governor's frame chart and switch log, for the Bench workspace. */
+export function LabCharts() {
+  const { opts } = useDash();
+  const lab = opts.lab;
+  const r = useSyncExternalStore(lab?.subscribe ?? noSub, lab?.getState ?? noState);
+  if (!lab?.live || !r) return null;
+  return (
+    <div className="grid gap-4">
+      <FrameChart r={r} />
+      <SwitchLog r={r} />
+    </div>
+  );
+}
+const noSub = () => () => {};
+const noState = () => null;
+
 export function SimulationView() {
   const { opts } = useDash();
   if (!opts.lab)
@@ -356,7 +372,7 @@ function useWidth<T extends HTMLElement>(fallback: number) {
   return [ref, w] as const;
 }
 
-function FrameChart({ r }: { r: LabReport }) {
+export function FrameChart({ r }: { r: LabReport }) {
   const [hover, setHover] = useState<number | null>(null);
   const [box, W] = useWidth<HTMLDivElement>(640);
   const samples = r.samples.filter((x) => x.frameMs > 0 && x.t >= r.now - 30);
@@ -606,7 +622,7 @@ function niceTicks(max: number): number[] {
   return out;
 }
 
-function SwitchLog({ r }: { r: LabReport }) {
+export function SwitchLog({ r }: { r: LabReport }) {
   const items = [...r.switches].reverse();
   return (
     <section aria-label="Changes" className="rounded-2xl border bg-card p-4">

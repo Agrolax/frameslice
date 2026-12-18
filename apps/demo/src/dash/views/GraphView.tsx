@@ -266,7 +266,7 @@ function Picked({ n }: { n: GraphNode }) {
       <div className="mt-1">{!row.mandatory && <HealthPill health={row.health} />}</div>
       <p className="mt-2 text-[13.5px] text-muted-foreground">{n.sub}.</p>
       {store.opts.effects?.[row.name] && <p className={cn('mt-2 text-[13.5px]')}>When it does not run, {store.opts.effects[row.name]}.</p>}
-      <Button size="sm" variant="outline" className="mt-4" onClick={() => store.set('tab', 'timeline')}>
+      <Button size="sm" variant="outline" className="mt-4" onClick={() => store.go('timeline')}>
         <ChartGantt />
         Open its trace
       </Button>

@@ -186,3 +186,31 @@ body.has-room .app-head .readout, body.has-room .app-head .controls { display: n
   body.has-room .app-head .tagline { display: none; }
   body:not(.classic) .stage { height: calc(100vh - 36px); height: calc(100svh - 36px); min-height: 0; }
 }
+
+/* The dashboard owns the whole screen (outside ?classic): React draws the top
+   bar, moves the game's stage into its layout and keeps the page from
+   scrolling. Only panels scroll. */
+body.has-room .app-head { display: none; }
+body.has-room .app-main { display: block; height: 100vh; height: 100dvh; }
+body.has-room .panel { height: 100vh; height: 100dvh; overflow: hidden; border: 0; }
+body.has-room .fsx-stage-host .stage { position: absolute; inset: 0; height: 100%; min-height: 0; border: 0; }
+body.has-room .stage.is-pseudo-full { position: fixed; }
+
+/* Ask the helper: a quiet chip on the game, next to the full-screen button. */
+.stage-ask { position: absolute; right: 64px; bottom: 16px; z-index: 3; height: 40px; display: inline-flex; align-items: center; gap: 8px;
+  padding: 0 12px; border: 1px solid var(--line); border-radius: 4px; background: rgba(43, 43, 43, 0.9); color: var(--ink);
+  font: 500 13px/1 var(--sans); cursor: pointer; }
+.stage-ask svg { width: 16px; height: 16px; }
+.stage-ask:hover { background: #454545; }
+.stage-ask:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+body.has-touchpad .stage-ask { right: auto; left: 64px; top: 16px; bottom: auto; padding: 0 10px; }
+body.has-touchpad .touchpad-hint { bottom: auto; top: 72px; }
+.stage.is-full ~ .stage-ask, .stage.is-pseudo-full ~ .stage-ask { display: none; }
+
+/* A phone held sideways: the game fills the screen under the bar, and the
+   panels sit below it, one swipe down. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .fsx-phone { overflow-y: auto; }
+  .fsx-phone > .fsx-stage-host { height: calc(100dvh - 44px); }
+  .fsx-phone > .fsx-phone-panels { min-height: calc(100dvh - 44px); flex: none; }
+}

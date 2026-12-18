@@ -137,7 +137,7 @@ export function DeadlockView() {
               <li key={e.from}>
                 <button
                   type="button"
-                  onClick={() => (store.control.selectFrame(e.from), store.set('tab', 'timeline'))}
+                  onClick={() => (store.control.selectFrame(e.from), store.go('timeline'))}
                   className="flex w-full items-center gap-4 rounded-lg border bg-card px-4 py-2 text-left text-[14px] hover:bg-accent"
                 >
                   <span className={cn('grid size-7 place-items-center rounded-md', e.broken === undefined ? 'bg-starve text-primary-foreground' : 'bg-ran/15 text-ran')}>

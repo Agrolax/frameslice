@@ -98,12 +98,12 @@ export function Tip({ text, children, side }: { text: ReactNode; children: React
   );
 }
 
-/** Section heading: display face, no label above it. */
+/** Section heading: 15 px, no label above it. */
 export function H({ icon: Icon, children, aside }: { icon?: typeof Play; children: ReactNode; aside?: ReactNode }) {
   return (
-    <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-      <h3 className="flex items-center gap-2 font-display text-[17px] font-semibold tracking-[-0.01em]">
-        {Icon && <Icon className="size-[18px] text-pine" aria-hidden />}
+    <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+      <h3 className="flex items-center gap-2 text-[15px] font-semibold">
+        {Icon && <Icon className="size-4 text-muted-foreground" aria-hidden />}
         {children}
       </h3>
       {aside && <div className="text-[13px] text-muted-foreground">{aside}</div>}

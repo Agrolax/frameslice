@@ -90,7 +90,7 @@ function Bench({ bench }: { bench: BenchControl }) {
   };
   const ask = () => {
     if (!r) return;
-    store.set('tab', 'helper');
+    store.go('helper');
     // After the helper tab is on screen.
     setTimeout(() => window.dispatchEvent(new CustomEvent(ASK_EVENT, { detail: helperQuestion(r) })), 50);
   };

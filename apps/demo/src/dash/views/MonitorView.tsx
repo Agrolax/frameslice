@@ -38,7 +38,7 @@ export function MonitorView() {
 
   const open = (r: MonitorRow) => {
     store.selectedJob = r.id;
-    store.set('tab', 'timeline');
+    store.go('timeline');
   };
 
   return (
@@ -60,8 +60,11 @@ export function MonitorView() {
         <div className="rounded-lg border bg-card px-4 py-2">
           <div className="text-[13px] font-medium text-muted-foreground">GPU time so far</div>
           <div className="num font-display text-[26px] leading-tight font-semibold">
-            {totalMs >= 1000 ? (totalMs / 1000).toFixed(1) : totalMs.toFixed(0)}
-            <span className="ml-1 text-[13px] font-normal text-muted-foreground">{totalMs >= 1000 ? 's' : 'ms'}</span>
+            {/* A broken GPU timer can report a huge number; show nothing rather than garbage. */}
+            {!Number.isFinite(totalMs) || totalMs > 1e9 ? '–' : totalMs >= 1000 ? (totalMs / 1000).toFixed(1) : totalMs.toFixed(0)}
+            {Number.isFinite(totalMs) && totalMs <= 1e9 && (
+              <span className="ml-1 text-[13px] font-normal text-muted-foreground">{totalMs >= 1000 ? 's' : 'ms'}</span>
+            )}
           </div>
         </div>
       </div>

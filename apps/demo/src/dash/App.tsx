@@ -1,33 +1,47 @@
-import { useLayoutEffect, useMemo } from 'react';
-import { Activity, BookOpen, Bot, ChartGantt, FlaskConical, Gauge, Info, Lock, OctagonX, Pause, Play, SlidersHorizontal, StepForward, Waypoints } from 'lucide-react';
+/**
+ * The dashboard as one screen, laid out like a profiler in Blender's greys:
+ * a top bar with workspaces (Live, Bench, Learn), the game with an inspector
+ * beside it, and a dock below for the job views. Desktop never scrolls the
+ * page; the phone keeps the game on top and scrolls only the panel under it.
+ */
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Activity, Bot, BookOpen, ChartGantt, CircleHelp, Info, Lock, OctagonX, Pause, Play, StepForward, Waypoints } from 'lucide-react';
 import { findDeadlock } from '@frameslice/core';
+import { fmtMs } from '@frameslice/dashboard';
 import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { fmtMs } from '@frameslice/dashboard';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Sheet, SheetContent } from '@/components/ui/sheet';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import { StoreContext, Tip, useDash } from './bits';
 import { buildMonitorRows } from './model';
-import type { DashStore, Tab } from './store';
-import { ControlView } from './views/ControlView';
+import type { DashStore, DockTab, Focus, InspectorTab, Workspace } from './store';
 import { MonitorView } from './views/MonitorView';
 import { TimelineView } from './views/TimelineView';
 import { GraphView } from './views/GraphView';
 import { DeadlockView } from './views/DeadlockView';
 import { HelperView, AboutView } from './views/MiscViews';
 import { BenchView } from './views/BenchView';
-import { SimulationView } from './views/SimulationView';
+import { LabCharts } from './views/SimulationView';
+import { LoadPanel, SchedulerPanel, ScenePanel } from './views/Inspector';
 
-/** `short` is the label in the phone's bottom bar, where nine tabs share the width. */
-const TABS: { id: Tab; label: string; short?: string; icon: typeof Play; hint: string }[] = [
-  { id: 'control', label: 'Control room', icon: SlidersHorizontal, hint: 'Live numbers, the scene’s settings, and the scheduler’s controls' },
-  { id: 'sim', label: 'Simulation', short: 'Sim', icon: FlaskConical, hint: 'Real extra load, the governor and dynamic resolution' },
-  { id: 'monitor', label: 'Monitor', icon: Activity, hint: 'Every job, like a task manager' },
-  { id: 'timeline', label: 'Timeline', icon: ChartGantt, hint: 'Frame by frame, and one job’s whole story' },
-  { id: 'graph', label: 'Graph', icon: Waypoints, hint: 'Who holds what, and who is waiting' },
-  { id: 'deadlock', label: 'Deadlock', icon: Lock, hint: 'Two jobs, two locks, and what happens when they wait on each other' },
-  { id: 'bench', label: 'Bench', icon: Gauge, hint: 'Measure this device with and without the scheduler' },
-  { id: 'helper', label: 'Ask', icon: Bot, hint: 'Ask the AI helper' },
-  { id: 'about', label: 'About', icon: Info, hint: 'What is real and what is simulated' },
+const WORKSPACES: { id: Workspace; label: string; hint: string }[] = [
+  { id: 'live', label: 'Live', hint: 'The scheduler at work, frame by frame' },
+  { id: 'bench', label: 'Bench', hint: 'Measure this device with and without the scheduler' },
+  { id: 'learn', label: 'Learn', hint: 'What is real, what is made up, and the docs' },
+];
+const INSPECTOR: { id: InspectorTab; label: string }[] = [
+  { id: 'scheduler', label: 'Scheduler' },
+  { id: 'load', label: 'Load' },
+  { id: 'scene', label: 'Scene' },
+];
+const DOCK: { id: DockTab; label: string; icon: typeof Activity }[] = [
+  { id: 'monitor', label: 'Jobs', icon: Activity },
+  { id: 'timeline', label: 'Timeline', icon: ChartGantt },
+  { id: 'graph', label: 'Graph', icon: Waypoints },
+  { id: 'deadlock', label: 'Deadlock', icon: Lock },
 ];
 
 export function App({ store }: { store: DashStore }) {
@@ -40,137 +54,470 @@ export function App({ store }: { store: DashStore }) {
   );
 }
 
+const PHONE = '(max-width: 760px), (orientation: landscape) and (max-height: 520px)';
+
+function usePhone(): boolean {
+  const [phone, setPhone] = useState(() => matchMedia(PHONE).matches);
+  useEffect(() => {
+    const mq = matchMedia(PHONE);
+    const on = () => setPhone(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  return phone;
+}
+
 function Shell() {
   const store = useDash();
   useLayoutEffect(() => store.committed());
-  const starving = useMemo(
-    () => buildMonitorRows(store.sched.getJobs(), store.sched.getTrace(), { window: 60 }).filter(r => r.health === 'starving').length,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [store.version],
-  );
-  const stuck = findDeadlock(store.sched.getJobs()) !== null;
+  const phone = usePhone();
   return (
-    <div className="fsx flex h-full min-h-0 bg-background text-foreground max-[760px]:flex-col-reverse">
-      <nav
-        aria-label="Dashboard sections"
-        className="flex w-[76px] shrink-0 flex-col items-center gap-1 bg-rail py-4 text-rail-foreground max-[760px]:sticky max-[760px]:bottom-0 max-[760px]:z-20 max-[760px]:w-full max-[760px]:flex-row max-[760px]:justify-around max-[760px]:py-1"
-      >
-        {TABS.map(t => {
-          const on = store.tab === t.id;
-          const Icon = t.icon;
-          return (
-            <Tip key={t.id} text={t.hint} side="right">
-              <button
-                type="button"
-                aria-current={on ? 'page' : undefined}
-                aria-label={t.short ? t.label : undefined}
-                onClick={() => store.set('tab', t.id)}
-                className={cn(
-                  'relative flex w-[64px] flex-col items-center gap-1 rounded-lg py-2 text-center text-[11.5px] leading-tight max-[760px]:w-auto max-[760px]:min-w-0 max-[760px]:flex-1 max-[760px]:text-[10.5px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary',
-                  on ? 'bg-primary text-primary-foreground' : 'hover:bg-accent',
-                )}
-              >
-                <Icon className="size-5" aria-hidden />
-                {t.short ? (
-                  <>
-                    <span className="max-[760px]:hidden">{t.label}</span>
-                    <span className="hidden max-[760px]:inline" aria-hidden>
-                      {t.short}
-                    </span>
-                  </>
-                ) : (
-                  t.label
-                )}
-                {t.id === 'deadlock' && stuck && (
-                  <span className="absolute top-1 right-2 size-2.5 animate-pulse rounded-full bg-starve ring-2 ring-rail" aria-label="Deadlocked now" />
-                )}
-                {t.id === 'monitor' && starving > 0 && (
-                  <span className="absolute top-1 right-2 grid size-4 place-items-center rounded-full bg-starve text-[10px] font-semibold text-primary-foreground">
-                    {starving}
-                  </span>
-                )}
-              </button>
-            </Tip>
-          );
-        })}
-        <Tip text="How WebGL 2 and WebGPU work, and the code guide" side="right">
-          <a
-            href="/docs"
-            className="mt-auto flex w-[64px] flex-col items-center gap-1 rounded-lg py-2 text-center text-[11.5px] leading-tight font-medium outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-primary max-[760px]:hidden"
-          >
-            <BookOpen className="size-5" aria-hidden />
-            Docs
-          </a>
-        </Tip>
-      </nav>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <TopBar />
-        <main className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-6 pt-4 pb-12 max-[760px]:px-4">
-          {store.tab === 'control' && <ControlView />}
-          {store.tab === 'sim' && <SimulationView />}
-          {store.tab === 'monitor' && <MonitorView />}
-          {store.tab === 'timeline' && <TimelineView />}
-          {store.tab === 'graph' && <GraphView />}
-          {store.tab === 'deadlock' && <DeadlockView />}
-          {store.tab === 'bench' && <BenchView />}
-          {store.tab === 'helper' && <HelperView />}
-          {store.tab === 'about' && <AboutView />}
-        </main>
-      </div>
+    <div className="fsx dark flex h-full min-h-0 flex-col bg-background text-foreground">
+      <TopBar phone={phone} />
+      {phone ? <PhoneBody /> : <DesktopBody />}
+      <Sheet open={store.askOpen} onOpenChange={v => store.set('askOpen', v)}>
+        <SheetContent title="Ask the helper">
+          <HelperView />
+        </SheetContent>
+      </Sheet>
     </div>
   );
 }
 
-function TopBar() {
+// ------------------------------------------------------------ top bar
+
+function TopBar({ phone }: { phone: boolean }) {
   const store = useDash();
   const { sched, control } = store;
   const trace = sched.getTrace();
   const last = trace.length ? trace[trace.length - 1]! : null;
-  const frame = last?.frame ?? 0;
   const paused = store.paused;
   const used = last ? last.predictedMs : 0;
   const budget = sched.frameBudgetMs;
-  const pct = Math.min(100, (100 * used) / budget);
   const over = last?.actualMs != null && last.actualMs > last.budgetMs;
+  const stuck = findDeadlock(sched.getJobs()) !== null;
+  const policy = control.policy() ?? '';
   return (
-    <header className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b bg-card/70 px-6 py-2 backdrop-blur max-[760px]:px-4">
-      <div className="flex items-baseline gap-2">
-        <span className="num inline-block min-w-[6.6em] font-display text-[22px] leading-none font-semibold tracking-tight">Frame {frame.toLocaleString()}</span>
-        <span className="text-[13px] text-muted-foreground">{control.policy() ?? sched.policy.name}</span>
-      </div>
-      <div className="flex items-center gap-2">
-        <Button size="sm" variant={paused ? 'default' : 'outline'} onClick={() => control.setPaused(!paused)} aria-label={paused ? 'Resume' : 'Pause'}>
-          {paused ? <Play /> : <Pause />}
-          {paused ? 'Resume' : 'Pause'}
-        </Button>
-        <Tip text={paused ? 'Run exactly one frame' : 'Pause first, then step one frame at a time'}>
-          <span>
-            <Button size="sm" variant="outline" disabled={!paused || !store.opts.onStep} onClick={() => control.step()}>
-              <StepForward />
-              Step
-            </Button>
-          </span>
-        </Tip>
-        {findDeadlock(sched.getJobs()) && (
+    <header className="flex h-12 shrink-0 items-center gap-4 border-b bg-card px-4 max-[760px]:h-11 max-[760px]:gap-2 max-[760px]:px-2">
+      <a href="/" className="text-[15px] font-semibold tracking-tight">
+        Frameslice
+      </a>
+      {!phone && (
+        <nav aria-label="Workspaces" className="flex h-full items-stretch">
+          {WORKSPACES.map(w => {
+            const on = store.workspace === w.id;
+            return (
+              <Tip key={w.id} text={w.hint} side="bottom">
+                <button
+                  type="button"
+                  aria-current={on ? 'page' : undefined}
+                  onClick={() => store.set('workspace', w.id)}
+                  className={cn(
+                    'relative px-3 text-[13px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
+                    on ? 'text-foreground after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:bg-primary' : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {w.label}
+                </button>
+              </Tip>
+            );
+          })}
+        </nav>
+      )}
+      <div className="ml-auto flex items-center gap-2">
+        {stuck && (
           <button
             type="button"
-            onClick={() => store.set('tab', 'deadlock')}
-            className="ml-1 inline-flex items-center gap-1 rounded-full bg-starve px-2 py-1 text-xs font-semibold text-primary-foreground"
+            onClick={() => store.go('deadlock')}
+            className="inline-flex h-7 items-center gap-1 rounded bg-primary px-2 text-[12px] font-semibold text-primary-foreground"
           >
-            <OctagonX className="size-3" aria-hidden /> Deadlock
+            <OctagonX className="size-3.5" aria-hidden /> Deadlock
           </button>
         )}
-      </div>
-      <Tip text="The newest frame: what the picked jobs were expected to cost, against the budget">
-        <div className="ml-auto flex min-w-[180px] items-center gap-2 text-[13px]">
-          <div className="h-2 w-28 overflow-hidden rounded-full bg-muted">
-            <div className={cn('h-full rounded-full', over ? 'bg-starve' : 'bg-ran')} style={{ width: `${pct}%` }} />
-          </div>
-          <span className="num text-muted-foreground">
-            <b className="font-semibold text-foreground">{fmtMs(used)}</b> of {fmtMs(budget)} ms
+        <Select value={policy} onValueChange={v => control.setPolicy(v)}>
+          <SelectTrigger aria-label="Scheduling policy" className="h-8 w-[168px] text-[13px] max-[760px]:w-[136px]">
+            <SelectValue placeholder="Policy" />
+          </SelectTrigger>
+          <SelectContent>
+            {control.policies().map(k => (
+              <SelectItem key={k} value={k}>
+                {k}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Tip text={paused ? 'Run again' : 'Freeze the scheduler on this frame'}>
+          <Button size="icon-sm" variant={paused ? 'default' : 'secondary'} onClick={() => control.setPaused(!paused)} aria-label={paused ? 'Resume' : 'Pause'}>
+            {paused ? <Play /> : <Pause />}
+          </Button>
+        </Tip>
+        {!phone && (
+          <Tip text={paused ? 'Run exactly one frame' : 'Pause first, then step one frame at a time'}>
+            <span>
+              <Button size="icon-sm" variant="secondary" disabled={!paused || !store.opts.onStep} onClick={() => control.step()} aria-label="Step one frame">
+                <StepForward />
+              </Button>
+            </span>
+          </Tip>
+        )}
+        <Tip text="The newest frame: what the picked jobs were expected to cost, against the budget">
+          <span className="num inline-flex min-w-[112px] items-baseline justify-end gap-1 text-[13px] max-[760px]:hidden">
+            <b className={cn('font-semibold', over ? 'text-primary' : 'text-foreground')}>{fmtMs(used)}</b>
+            <span className="text-muted-foreground">/ {fmtMs(budget)} ms</span>
           </span>
-        </div>
-      </Tip>
+        </Tip>
+        <HelpMenu />
+      </div>
     </header>
+  );
+}
+
+function HelpMenu() {
+  const store = useDash();
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="icon-sm" variant="ghost" aria-label="Help and docs">
+          <CircleHelp />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem onSelect={() => store.go('about')}>
+          <Info />
+          What is real
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <a href="/docs">
+            <BookOpen />
+            Docs
+          </a>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => store.go('helper')}>
+          <Bot />
+          Ask the helper
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+// ------------------------------------------------------------ the game
+
+/**
+ * The game's <section class="stage"> lives in index.html, outside React. This
+ * moves it into the layout, and puts it back when the dashboard is unmounted
+ * (the page remounts the dashboard when the live scene takes over).
+ */
+function StageHost({ className }: { className?: string }) {
+  const store = useDash();
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const host = ref.current;
+    const stage = document.querySelector<HTMLElement>('.stage');
+    if (!host || !stage) return;
+    const home = stage.parentElement;
+    host.prepend(stage);
+    return () => {
+      if (home && home.isConnected) home.prepend(stage);
+      else document.body.append(stage);
+    };
+  }, []);
+  return (
+    <div ref={ref} className={cn('fsx-stage-host relative min-h-0 min-w-0 overflow-hidden bg-black', className)}>
+      <button type="button" className="stage-ask" onClick={() => store.set('askOpen', true)} aria-label="Ask the AI helper">
+        <Bot aria-hidden />
+        <span>Ask</span>
+      </button>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------ desktop
+
+function useStored(key: string, fallback: number): [number, (v: number) => void] {
+  const [v, setV] = useState(() => {
+    const s = Number(localStorage.getItem(key));
+    return Number.isFinite(s) && s > 0 ? s : fallback;
+  });
+  return [
+    v,
+    (x: number) => {
+      setV(x);
+      localStorage.setItem(key, String(x));
+    },
+  ];
+}
+
+/** A 4 px handle between two panels. Drag it, or focus it and use the arrow keys. */
+function Splitter({ dir, onDrag, label }: { dir: 'x' | 'y'; onDrag(d: number): void; label: string }) {
+  return (
+    <div
+      role="separator"
+      aria-orientation={dir === 'x' ? 'vertical' : 'horizontal'}
+      aria-label={label}
+      tabIndex={0}
+      onKeyDown={e => {
+        const step = e.shiftKey ? 64 : 16;
+        if (dir === 'x' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) onDrag(e.key === 'ArrowLeft' ? -step : step);
+        if (dir === 'y' && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) onDrag(e.key === 'ArrowUp' ? -step : step);
+      }}
+      onPointerDown={e => {
+        const el = e.currentTarget;
+        el.setPointerCapture(e.pointerId);
+        let last = dir === 'x' ? e.clientX : e.clientY;
+        const move = (m: PointerEvent) => {
+          const now = dir === 'x' ? m.clientX : m.clientY;
+          onDrag(now - last);
+          last = now;
+        };
+        const up = () => {
+          el.removeEventListener('pointermove', move);
+          el.removeEventListener('pointerup', up);
+          el.removeEventListener('pointercancel', up);
+        };
+        el.addEventListener('pointermove', move);
+        el.addEventListener('pointerup', up);
+        el.addEventListener('pointercancel', up);
+      }}
+      className={cn(
+        'shrink-0 touch-none bg-border outline-none transition-colors hover:bg-primary focus-visible:bg-primary',
+        dir === 'x' ? 'w-1 cursor-col-resize' : 'h-1 cursor-row-resize',
+      )}
+    />
+  );
+}
+
+function DesktopBody() {
+  const store = useDash();
+  const box = useRef<HTMLDivElement>(null);
+  const [side, setSide] = useStored('fs-inspector-w', 380);
+  const [topFrac, setTopFrac] = useStored('fs-top-frac', 0.56);
+  const sideW = Math.min(560, Math.max(300, side));
+  const frac = Math.min(0.8, Math.max(0.3, topFrac));
+  // Drags arrive faster than React commits, so keep the running values in refs.
+  const live = useRef({ sideW, frac });
+  live.current = { sideW, frac };
+  return (
+    <div ref={box} className="flex min-h-0 flex-1 flex-col">
+      <div className="flex min-h-0" style={{ flex: `0 0 ${frac * 100}%` }}>
+        <StageHost className="flex-1" />
+        <Splitter
+          dir="x"
+          label="Resize the inspector"
+          onDrag={dx => {
+            live.current.sideW = Math.min(560, Math.max(300, live.current.sideW - dx));
+            setSide(live.current.sideW);
+          }}
+        />
+        <aside aria-label="Inspector" className="flex min-h-0 shrink-0 flex-col bg-card" style={{ width: sideW }}>
+          <Tabs value={store.inspector} onValueChange={v => store.show(v as InspectorTab)} className="flex-1">
+            <TabsList>
+              {INSPECTOR.map(t => (
+                <TabsTrigger key={t.id} value={t.id}>
+                  {t.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+            <TabsContent value="scheduler" className="overflow-y-auto">
+              <SchedulerPanel />
+            </TabsContent>
+            <TabsContent value="load" className="overflow-y-auto">
+              <LoadPanel />
+            </TabsContent>
+            <TabsContent value="scene" className="overflow-y-auto">
+              <ScenePanel />
+            </TabsContent>
+          </Tabs>
+        </aside>
+      </div>
+      <Splitter
+        dir="y"
+        label="Resize the dock"
+        onDrag={dy => {
+          const h = box.current?.clientHeight ?? 800;
+          live.current.frac = Math.min(0.8, Math.max(0.3, live.current.frac + dy / h));
+          setTopFrac(live.current.frac);
+        }}
+      />
+      <section aria-label="Dock" className="flex min-h-0 flex-1 flex-col bg-card">
+        {store.workspace === 'live' && <LiveDock />}
+        {store.workspace === 'bench' && (
+          <Scroll>
+            <BenchPane />
+          </Scroll>
+        )}
+        {store.workspace === 'learn' && (
+          <Scroll>
+            <LearnView />
+          </Scroll>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function Scroll({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={cn('min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] p-4 max-[760px]:p-2', className)}>{children}</div>;
+}
+
+function BenchPane() {
+  return (
+    <div className="grid gap-6">
+      <BenchView />
+      <LabCharts />
+    </div>
+  );
+}
+
+function useStarving(): number {
+  const store = useDash();
+  return useMemo(
+    () => buildMonitorRows(store.sched.getJobs(), store.sched.getTrace(), { window: 60 }).filter(r => r.health === 'starving').length,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [store.version],
+  );
+}
+
+function DockTabs({ extra }: { extra?: ReactNode }) {
+  const store = useDash();
+  const starving = useStarving();
+  const stuck = findDeadlock(store.sched.getJobs()) !== null;
+  return (
+    <TabsList>
+      {DOCK.map(t => (
+        <TabsTrigger key={t.id} value={t.id}>
+          <t.icon aria-hidden />
+          {t.label}
+          {t.id === 'monitor' && starving > 0 && (
+            <span className="num rounded-sm bg-primary px-1 text-[11px] font-semibold text-primary-foreground" aria-label={`${starving} starving`}>
+              {starving}
+            </span>
+          )}
+          {t.id === 'deadlock' && stuck && <span className="size-2 rounded-full bg-primary" aria-label="Deadlocked now" />}
+        </TabsTrigger>
+      ))}
+      {extra}
+    </TabsList>
+  );
+}
+
+function DockView({ tab }: { tab: DockTab }) {
+  return (
+    <>
+      {tab === 'monitor' && <MonitorView />}
+      {tab === 'timeline' && <TimelineView />}
+      {tab === 'graph' && <GraphView />}
+      {tab === 'deadlock' && <DeadlockView />}
+    </>
+  );
+}
+
+function LiveDock() {
+  const store = useDash();
+  return (
+    <Tabs value={store.dock} onValueChange={v => store.show(v as DockTab)} className="flex-1">
+      <DockTabs />
+      <Scroll>
+        <DockView tab={store.dock} />
+      </Scroll>
+    </Tabs>
+  );
+}
+
+function LearnView() {
+  return (
+    <div className="grid max-w-[1100px] gap-6">
+      <AboutView />
+      <section className="grid gap-2">
+        <h3 className="text-[15px] font-semibold">Docs</h3>
+        <p className="text-[13px] text-muted-foreground">How WebGL 2 and WebGPU work, side by side, and a guide to the code.</p>
+        <div>
+          <Button asChild variant="secondary" size="sm">
+            <a href="/docs">
+              <BookOpen />
+              Open the docs
+            </a>
+          </Button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------ phone
+
+type PhoneTab = 'monitor' | 'scheduler' | 'load' | 'more';
+const MORE: { id: Focus; label: string }[] = [
+  { id: 'timeline', label: 'Timeline' },
+  { id: 'graph', label: 'Graph' },
+  { id: 'deadlock', label: 'Deadlock' },
+  { id: 'scene', label: 'Scene' },
+  { id: 'bench', label: 'Bench' },
+  { id: 'learn', label: 'Learn' },
+];
+
+function PhoneBody() {
+  const store = useDash();
+  const f = store.focus;
+  const tab: PhoneTab = f === 'monitor' || f === 'scheduler' || f === 'load' ? f : 'more';
+  const lastMore = useRef<Focus>('timeline');
+  if (tab === 'more') lastMore.current = f;
+  return (
+    <div className="fsx-phone flex min-h-0 flex-1 flex-col">
+      <StageHost className="h-[48svh] min-h-[280px] w-full shrink-0" />
+      <Tabs value={tab} onValueChange={v => store.show(v === 'more' ? lastMore.current : (v as Focus))} className="fsx-phone-panels min-h-0 flex-1 bg-card">
+        <TabsList className="h-10">
+          {(
+            [
+              ['monitor', 'Jobs'],
+              ['scheduler', 'Sched'],
+              ['load', 'Load'],
+              ['more', 'More'],
+            ] as const
+          ).map(([id, label]) => (
+            <TabsTrigger key={id} value={id} className="flex-1 justify-center">
+              {label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        {tab === 'more' && (
+          <div role="tablist" aria-label="More views" className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b px-2 [scrollbar-width:none]">
+            {MORE.map(m => (
+              <button
+                key={m.id}
+                type="button"
+                role="tab"
+                aria-selected={f === m.id}
+                onClick={() => store.show(m.id)}
+                className={cn('h-7 shrink-0 rounded px-2 text-[12px] font-medium', f === m.id ? 'bg-[#575757] text-foreground' : 'text-muted-foreground')}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          {f === 'scheduler' && <SchedulerPanel />}
+          {f === 'load' && <LoadPanel />}
+          {f === 'scene' && <ScenePanel />}
+          {(f === 'monitor' || f === 'timeline' || f === 'graph' || f === 'deadlock') && (
+            <div className="p-2">
+              <DockView tab={f} />
+            </div>
+          )}
+          {f === 'bench' && (
+            <div className="p-2">
+              <BenchPane />
+            </div>
+          )}
+          {f === 'learn' && (
+            <div className="p-2">
+              <LearnView />
+            </div>
+          )}
+        </div>
+      </Tabs>
+    </div>
   );
 }

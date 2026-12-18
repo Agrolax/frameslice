@@ -91,7 +91,7 @@ export function ControlView() {
         </ul>
       </section>
 
-      {opts.lab && <GovernorCard lab={opts.lab} onOpen={() => store.set('tab', 'sim')} />}
+      {opts.lab && <GovernorCard lab={opts.lab} onOpen={() => store.go('sim')} />}
 
       <section aria-label="Scheduling policy">
         <H icon={ListOrdered} aside="Picking one by hand turns the governor off">
