@@ -5,6 +5,7 @@
  * towards it and rewrites their per-vertex snow (flat ground first, steep
  * slopes and the road last). So a snowfall spreads out from the jeep over a
  * few seconds of frames, and a starved job leaves the ground as it was.
+ * A chunk built while the season holds still starts at the season's level.
  *
  * The leaf colour, the frost on the grass and trees, and the snow on the jeep's
  * own chunk are uniforms the materials read; the job eases them too.
@@ -129,9 +130,24 @@ export class SnowCover {
     this.run(chunks, level, autumn, x, z, 0);
   }
 
+  /**
+   * A chunk that was just built gets the snow the season holds now, so land
+   * coming into view far ahead is already white in winter. Only a change of
+   * level (a snowfall, a thaw) spreads out from the jeep chunk by chunk.
+   */
+  born(c: Chunk, level: number): void {
+    if (!c.mesh) return;
+    c.snow = level;
+    if (level > 0.001) this.write(c);
+  }
+
   private lay(c: Chunk, level: number): void {
     const d = level - c.snow;
     c.snow = Math.abs(d) <= STEP ? level : c.snow + Math.sign(d) * STEP;
+    this.write(c);
+  }
+
+  private write(c: Chunk): void {
     const g = c.mesh!.geometry;
     const pos = g.getAttribute("position") as BufferAttribute;
     const nor = g.getAttribute("normal") as BufferAttribute;

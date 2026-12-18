@@ -475,6 +475,7 @@ export async function createDemo(
     rampLift(world, x, z, (i) => landmarks.liveRamps.has(i));
   const decals = new Decals(propsGroup);
   const snowCover = new SnowCover(world);
+  field.onBuild = (c) => snowCover.born(c, seasons.state.snow);
   const boards = new Boards(
     world,
     propsGroup,

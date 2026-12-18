@@ -231,6 +231,8 @@ export class ChunkField {
   dropped = 0;
   /** Called when a chunk is dropped, so the props on it can be freed too. */
   onDrop: ((c: Chunk) => void) | null = null;
+  /** Called when a chunk's mesh is built, so the snow on it can match the season from the start. */
+  onBuild: ((c: Chunk) => void) | null = null;
   /** Lake surfaces, drawn as a child of the chunk that holds them. */
   waterMaterial: Material | null = null;
   /** Extra load for the scheduler demo: build each chunk's geometry this many
@@ -362,6 +364,7 @@ export class ChunkField {
       } else wg?.dispose();
       delete g.userData.water;
       c.mesh = mesh;
+      this.onBuild?.(c);
       this.group.add(mesh);
       this.built++;
       done++;
