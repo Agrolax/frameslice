@@ -7,14 +7,32 @@
  * see-through hole around the player. Here they are sized for Pip (a tree
  * is about 4 to 6 m tall) and placed by our own rules. Rocks stay ours.
  */
-import { DodecahedronGeometry, Euler, Group, Matrix4, Mesh, Quaternion, Vector3, type Material } from 'three/webgpu';
+import { BufferGeometry, Euler, Group, IcosahedronGeometry, Matrix4, Mesh, Quaternion, Vector3, type Material } from 'three/webgpu';
 import { FOLIO_TREES } from '../scene/folio-data';
 import type { FolioFoliage, InstancePool, TreeKind } from '../scene/foliage';
 import { TILE, type Tile } from './terrain';
 import { Merger, hash } from './merge';
 import { fbm, groundAt, height, inForest, inPass, anyPathDist, PASS, ROAD_HALF, roadNear, SPOTS, WOOD, woodRim, noise, type Colliders } from './world';
 
-const ROCK = new DodecahedronGeometry(1, 0);
+/**
+ * A boulder: a once-subdivided icosahedron, each corner pushed in or out by a
+ * hash and the top a little flattened, with flat faces. Same recipe as the
+ * main scene's rocks. Corners that share a spot move together, so no cracks.
+ */
+export function rockGeometry(seed: number): BufferGeometry {
+  const g = new IcosahedronGeometry(1, 1);
+  const a = g.getAttribute('position');
+  const v = new Vector3();
+  for (let i = 0; i < a.count; i++) {
+    v.fromBufferAttribute(a, i);
+    const k = 0.74 + 0.46 * hash(Math.round(v.x * 100), Math.round(v.z * 100) + Math.round(v.y * 37), seed);
+    const top = v.y > 0.3 ? 0.82 : 1;
+    a.setXYZ(i, v.x * k, v.y * k * top, v.z * k);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+const ROCKS = [rockGeometry(1), rockGeometry(2), rockGeometry(3), rockGeometry(4)];
 const STONE = [0xb4aca2, 0xa49b91, 0xc2b9ad];
 const MOSSY = [0x9a9a7c, 0x8e9078, 0xa8a48e];
 
@@ -38,6 +56,8 @@ const CLEAR: { x: number; z: number; r: number }[] = [
   { ...WOOD.entry, r: 6 },
   { ...WOOD.gate, r: 4 },
   { ...WOOD.shrine, r: 6 },
+  { x: WOOD.beams.x + 4.5, z: WOOD.beams.z + 1.5, r: 7.5 },
+  { x: WOOD.blocks.x + 3.75, z: WOOD.blocks.z + 3, r: 6.5 },
   ...WOOD.chests.map(c => ({ ...c, r: 3 })),
   ...WOOD.goons.map(g => ({ ...g, r: 4.5 })),
   ...PASS.bombards.map(b => ({ ...b, r: 4 })),
@@ -258,7 +278,7 @@ export class Props {
 
   private rock(g: Merger, x: number, y: number, z: number, r: number, size: number, colors: number[]): void {
     const k = size * (0.7 + r * 0.6);
-    g.add(ROCK, place(x, y + 0.15 * k, z, k, k * 0.62, k * 0.85, r * 6, r * 0.4), pick(colors, r * 9), 0.25);
+    g.add(pick(ROCKS, r * 13), place(x, y + 0.12 * k, z, k, k * 0.7, k * 0.88, r * 6, r * 0.25), pick(colors, r * 9), 0.3);
     this.colliders.add({ x, z, r: k * 0.85 });
   }
 }

@@ -21,6 +21,10 @@ export type SoundKind =
   | 'talk'
   | 'pickup'
   | 'chest'
+  | 'gem'
+  | 'turn'
+  | 'grind'
+  | 'seal'
   | 'servo'
   | 'launch'
   | 'impact'
@@ -285,6 +289,31 @@ export class Sound {
         this.tone(o, t + 0.32, 0.14, 'triangle', 988, 1000, 0.13);
         this.tone(o, t + 0.42, 0.3, 'triangle', 1480, 1500, 0.13);
         this.hiss(o, t + 0.35, 0.4, 'highpass', 7000, 10000, 0.5, 0.04);
+        break;
+      case 'gem':
+        // Crystal chime: three rising glassy notes and a shimmer.
+        this.tone(o, t, 0.5, 'triangle', 1175, 1180, 0.12);
+        this.tone(o, t + 0.08, 0.5, 'triangle', 1568, 1575, 0.11);
+        this.tone(o, t + 0.16, 0.7, 'sine', 2349, 2360, 0.1);
+        this.hiss(o, t + 0.05, 0.6, 'highpass', 6000, 11000, 0.6, 0.05);
+        break;
+      case 'turn':
+        // A stone mirror turning on its base: a click and a short grind.
+        this.tone(o, t, 0.05, 'square', 900, 600, 0.06);
+        this.hiss(o, t + 0.02, 0.3, 'bandpass', 500, 300, 3, 0.12);
+        break;
+      case 'grind':
+        // A stone block sliding a step: low rumble and grit.
+        this.hiss(o, t, 0.4, 'lowpass', 700, 250, 0.9, 0.3);
+        this.tone(o, t, 0.35, 'sawtooth', 70, 55, 0.05, 0.03);
+        break;
+      case 'seal':
+        // The shrine seal sinking: a long rumble, then a bright chord.
+        this.hiss(o, t, 1.4, 'lowpass', 500, 150, 0.8, 0.35);
+        this.tone(o, t, 1.2, 'sawtooth', 60, 45, 0.06, 0.2);
+        this.tone(o, t + 1.1, 0.8, 'triangle', 880, 880, 0.1);
+        this.tone(o, t + 1.1, 0.8, 'triangle', 1320, 1320, 0.08);
+        this.tone(o, t + 1.1, 0.9, 'sine', 1760, 1760, 0.07);
         break;
       case 'servo':
         // Robot motor winding up.

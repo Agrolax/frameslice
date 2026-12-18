@@ -32,7 +32,8 @@ import { JeepModel } from '../scene/jeep';
 import { Grass, grassFieldFade } from '../scene/grass';
 import type { World } from '../scene/terrain';
 import { Sound } from './audio';
-import { Chests } from './chests';
+import { Gems } from './gems';
+import { Puzzles } from './puzzles';
 import { Confetti, Sparkles } from './fx';
 import { Hud } from './hud';
 import { buildLandmarks } from './landmarks';
@@ -228,26 +229,40 @@ async function main(): Promise<void> {
   });
   forestArea.add(woods.group);
   quests.extraTargets = [woods.corePos];
-  const chests = new Chests(colliders, hud);
-  const chestRoots = [
+  const gems = new Gems(colliders, hud);
+  const gemRoots = [
     ...SPOTS.chests.map((c, i) => {
-      const r = chests.add(c.x, c.z, i ? -0.9 : 0.4);
+      const r = gems.add(c.x, c.z, i ? -0.9 : 0.4);
       islandArea.add(r);
       return r;
     }),
     ...WOOD.chests.map((c, i) => {
-      const r = chests.add(c.x, c.z, i ? -2.2 : 1.6);
+      const r = gems.add(c.x, c.z, i ? -2.2 : 1.6);
       forestArea.add(r);
       return r;
     }),
   ];
-  quests.bolts.total = chests.total;
-  chests.onOpen = (found, total) => {
-    quests.bolts.found = found;
-    sound.play('chest', player.pos);
-    hud.toast(found === total ? `All ${total} bolts! Nice treasure hunting` : `Found a shiny bolt (${found} of ${total})`);
+  quests.gems.total = gems.total;
+  gems.onTake = (found, total) => {
+    quests.gems.found = found;
+    sound.play('gem', player.pos);
+    hud.toast(found === total ? `All ${total} gems! Nice treasure hunting` : `Found a gem (${found} of ${total})`);
     quests.refresh();
   };
+  const puzzles = new Puzzles(colliders, hud, {
+    onSound: (kind, at) => sound.play(kind, at),
+    onSolved: (which, done) => {
+      hud.toast(which === 'beam' ? `The crystal post is lit (${done} of 2 seals)` : `Both pads are down (${done} of 2 seals)`);
+      quests.seals = done;
+      quests.refresh();
+    },
+    onOpen: () => {
+      woods.sealed = false;
+      hud.toast('The seal sank. The spark core is free');
+      quests.refresh();
+    },
+  });
+  forestArea.add(puzzles.group);
   quests.onSound = kind => sound.play(kind);
   const clock = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
   const pass = new Pass(vehicle, driveGround, jeep, {
@@ -286,9 +301,10 @@ async function main(): Promise<void> {
     brunoShade(shading, quests.group);
     brunoShade(shading, player.bot.root);
     brunoShade(shading, woods.group);
+    brunoShade(shading, puzzles.group);
     brunoShade(shading, pass.group);
     brunoShade(shading, pass.driver.root);
-    for (const r of chestRoots) brunoShade(shading, r);
+    for (const r of gemRoots) brunoShade(shading, r);
   };
   shadeModels();
 
@@ -357,6 +373,23 @@ async function main(): Promise<void> {
     cam.update(player.pos, 0, true);
     grass.focusOn(player.pos.x, player.pos.z - 3);
   };
+
+  // ?spot=beams|blocks|shrine|gem starts Pip at that place (for screenshots and the video).
+  const SPOT_AT: Record<string, { x: number; z: number; forest: boolean }> = {
+    beams: { x: WOOD.beams.x + 6, z: WOOD.beams.z + 7, forest: true },
+    blocks: { x: WOOD.blocks.x - 3, z: WOOD.blocks.z + 7, forest: true },
+    shrine: { x: WOOD.shrine.x, z: WOOD.shrine.z + 6, forest: true },
+    gem: { x: SPOTS.chests[0]!.x + 1.5, z: SPOTS.chests[0]!.z + 2.5, forest: false },
+  };
+  const spot = SPOT_AT[params.get('spot') ?? ''];
+  if (spot) {
+    if (spot.forest) warp.onSwitch?.('forest');
+    player.pos.set(spot.x, height(spot.x, spot.z), spot.z);
+    player.bot.root.position.copy(player.pos);
+    cam.update(player.pos, 0, true);
+    grass.focusOn(player.pos.x, player.pos.z - 3);
+    (window as unknown as { __island: unknown }).__island = { puzzles, player, woods, gems };
+  }
   warp.progress = () => {
     const { t, p } = here();
     // Ready once the nearest ground tiles and their plants are in, and the grass is baked.
@@ -395,7 +428,7 @@ async function main(): Promise<void> {
   hud.onLeave = leavePass;
   /** Near the parked jeep: offer a drive. */
   const checkJeep = () => {
-    if (area !== 'island' || warp.busy || quests.talking || chests.near || quests.nearestName !== null) return;
+    if (area !== 'island' || warp.busy || quests.talking || gems.near || puzzles.near || quests.nearestName !== null) return;
     const p = player.pos;
     if (Math.hypot(p.x - vehicle.x, p.z - vehicle.z) > 3.1) return;
     hud.prompt('Drive the jeep to Ember Pass');
@@ -453,7 +486,9 @@ async function main(): Promise<void> {
       if (area !== 'pass') {
         player.update(input, ctx.dt, time);
         quests.update(input, ctx.dt);
-        chests.check(input, player, quests.talking || warp.busy || quests.nearestName !== null);
+        if (area === 'forest') puzzles.collide(player, ctx.dt);
+        gems.check(input, player, quests.talking || warp.busy || quests.nearestName !== null);
+        if (area === 'forest') puzzles.check(input, player, quests.talking || warp.busy || gems.near, woods.corePos, woods.coreTaken);
         checkJeep();
         checkGates();
       } else hud.prompt(null);
@@ -600,12 +635,21 @@ async function main(): Promise<void> {
     run: ctx => pass.updatePuffs(Math.min(ctx.sinceLastRun, 0.25)),
   });
   fs.submit({
-    name: 'chests',
+    name: 'gems',
     priority: 2,
     costHintMs: 0.1,
     color: '#e0b44a',
-    about: 'Swings chest lids open and pops the bolt out.',
-    run: ctx => chests.animate(ctx.sinceLastRun, time),
+    about: 'Makes the gem crystals glow, and lifts and spins one when Pip takes it.',
+    run: ctx => gems.animate(ctx.sinceLastRun, time),
+  });
+  fs.submit({
+    name: 'puzzles',
+    priority: 3,
+    costHintMs: 0.2,
+    color: '#ffd98a',
+    about: 'The shrine puzzles: turns the mirrors, traces the light beam cell by cell, slides the stone blocks, lights the pads and sinks the seal. Pushing and the talk button stay in the player job.',
+    hasWork: () => area === 'forest',
+    run: ctx => puzzles.update(Math.min(ctx.sinceLastRun, 0.1), time, ctx.extra),
   });
   // Footsteps, hops and landings come from how Pip moves, worked out in the audio job.
   let stepDist = 0;
@@ -664,7 +708,7 @@ async function main(): Promise<void> {
     { x: SPOTS.lighthouse.x, z: SPOTS.lighthouse.z, color: quests.s.lit ? '#ffd36b' : '#ffffff', size: 8, ring: true },
     { x: land.gate.x, z: land.gate.z, color: '#7fdc9a', size: 5, ring: true },
     { x: SPOTS.jeep.x, z: SPOTS.jeep.z, color: '#b8492f', size: 5 },
-    ...chests.list.filter(c => !c.open && !inForest(c.x)).map(c => ({ x: c.x, z: c.z, color: '#a8683a', size: 4 })),
+    ...gems.list.filter(g => !g.taken && !inForest(g.x)).map(g => ({ x: g.x, z: g.z, color: '#7fe0ee', size: 4 })),
   ];
   fs.submit({
     name: 'minimap',
@@ -757,7 +801,8 @@ async function main(): Promise<void> {
             ? { kmh: pass.kmh, seconds: Math.round(pass.clock), checkpoint: pass.checkpoint, shellsInAir: pass.flying, hits: pass.hits, falls: pass.falls }
             : { best: Number.isFinite(quests.drive.best) ? Math.round(quests.drive.best) : null, tries: quests.drive.tries },
         fireballsInAir: woods.flying,
-        bolts: `${chests.found}/${chests.total}`,
+        gems: `${gems.found}/${gems.total}`,
+        shrinePuzzles: { beam: puzzles.beamSolved, blocks: puzzles.blocksSolved, sealed: puzzles.sealed },
         sound: sound.running ? (sound.muted ? 'muted' : `on, ${Math.round(sound.volume * 100)}%`) : 'waiting for a tap',
         soundsPlayed: sound.played,
         soundsDropped: sound.dropped,
@@ -816,7 +861,7 @@ async function main(): Promise<void> {
       grass,
       warp,
       woods,
-      chests,
+      gems,
       sound,
       look,
       terrain: islandTerrain,

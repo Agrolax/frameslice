@@ -5,6 +5,7 @@
  * eyes, a glowing grate for a mouth and a cannon arm). They keep their
  * distance from Pip, back off when Pip comes close and lob fireballs. Pip
  * dodges, hops over the splash, grabs the core and the Clinkers cool down.
+ * The core starts sealed: the two shrine puzzles (puzzles.ts) sink the seal.
  *
  * Three jobs drive this: "goons" (walking and aiming), "fireballs" (flight,
  * splash and hits) and "embers" (the trails, pure decoration).
@@ -429,6 +430,8 @@ export class Woods {
   readonly corePos: Vector3;
   readonly veil: Mesh<PlaneGeometry, MeshStandardMaterial>;
   coreTaken = false;
+  /** The shrine seal; the core can't be taken until the puzzles open it. */
+  sealed = true;
   hearts = 3;
   readonly maxHearts = 3;
   hits = 0;
@@ -580,7 +583,7 @@ export class Woods {
     if (!this.coreTaken) {
       this.core.rotation.y = t * 1.4;
       this.core.children.forEach(c => (c.position.y = (c.userData.y ??= c.position.y) + Math.sin(t * 2.4) * 0.08));
-      if (Math.hypot(this.corePos.x - p.x, this.corePos.z - p.z) < 1.5 && Math.abs(this.corePos.y - p.y) < 2.2) {
+      if (!this.sealed && Math.hypot(this.corePos.x - p.x, this.corePos.z - p.z) < 1.5 && Math.abs(this.corePos.y - p.y) < 2.2) {
         this.coreTaken = true;
         this.core.visible = false;
         for (const b of this.balls) if (b.live && b.boom < 0) this.splash(b, false);

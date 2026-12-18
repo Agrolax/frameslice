@@ -156,6 +156,10 @@ export const WOOD = {
   entry: { x: FOREST_X, z: 19 },
   gate: { x: FOREST_X, z: 23.2 },
   shrine: { x: FOREST_X, z: -19 },
+  /** Corner of the light-beam puzzle's grid (west of the shrine). */
+  beams: { x: FOREST_X - 15, z: -17 },
+  /** Corner of the push-block puzzle's grid (east of the shrine). */
+  blocks: { x: FOREST_X + 6, z: -18.5 },
   chests: [
     { x: FOREST_X - 16, z: -3 },
     { x: FOREST_X + 15, z: 8 },
@@ -201,6 +205,14 @@ function forestHeight(x: number, z: number): number {
   const d = woodPathDist(x, z);
   if (d < 2.5) h -= 0.12 * (1 - smoothstep(0.6, 2.5, d));
   return h;
+}
+
+/** The two puzzle yards by the shrine: bare ground, so their stones show through. */
+export function inPlaza(x: number, z: number, pad = 0): boolean {
+  const B = WOOD.beams;
+  const K = WOOD.blocks;
+  const inBox = (x0: number, x1: number, z0: number, z1: number) => x > x0 - pad && x < x1 + pad && z > z0 - pad && z < z1 + pad;
+  return inBox(B.x - 2.6, B.x + 11.6, B.z - 3.6, B.z + 5.6) || inBox(K.x - 4.4, K.x + 10.1, K.z - 2.6, K.z + 8.6);
 }
 
 // ---- Ember Pass -----------------------------------------------------------
@@ -405,6 +417,7 @@ export function groundFrom(x: number, z: number, h: number, slope: number): Grou
   }
   if (inForest(x)) {
     if (woodPathDist(x, z) < 1.2 + 0.3 * noise(x * 0.5, z * 0.5)) return 'path';
+    if (inPlaza(x, z, 0.4 * noise(x * 0.6, z * 0.6))) return 'path';
     if (slope > 0.75 || h > 6) return 'rock';
     return 'grass';
   }

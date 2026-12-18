@@ -52,8 +52,10 @@ export class Quests {
   private nearest: Npc | null = null;
   /** Other things to sparkle at (the core in the forest). */
   extraTargets: Vector3[] = [];
-  /** Bolts from chests, shown in the bag. */
-  bolts = { found: 0, total: 0 };
+  /** Gems taken, shown in the bag. */
+  gems = { found: 0, total: 0 };
+  /** Shrine puzzles solved (0 to 2). */
+  seals = 0;
   /** Hook for pickup and finale sounds. */
   onSound: ((kind: 'pickup' | 'finale' | 'core') => void) | null = null;
   /** Times Pip got singed and sent back to the arch. */
@@ -363,7 +365,10 @@ export class Quests {
       if (!gear) log.push({ text: s.glass >= 3 ? 'Bring the sea glass to Tock' : `Sea glass ${s.glass} of 3, on south and east beaches`, sub: true });
       const core = s.given.core || s.has.core;
       log.push({ text: s.metKettle ? 'Spark core: through the ruins arch, into the Tanglewood' : 'Spark core: ask Kettle at the dock (south)', done: core });
-      if (s.metKettle && !core) log.push({ text: 'Dodge the Clinkers. Hop over the red rings', sub: true });
+      if (s.metKettle && !core) {
+        log.push({ text: 'Dodge the Clinkers. Hop over the red rings', sub: true });
+        log.push({ text: `Open the shrine seal: bend the light to the crystal post and push both blocks onto the pads (${this.seals} of 2)`, sub: true });
+      }
       const ready = (['lens', 'gear', 'core'] as const).filter(k => s.has[k]).length;
       const given = (['lens', 'gear', 'core'] as const).filter(k => s.given[k]).length;
       log.push({ text: `Bring the parts to Lumen (${given} of 3)${ready ? `, ${ready} in your bag` : ''}` });
@@ -378,7 +383,7 @@ export class Quests {
     if (s.has.lens) bag.push('Lens');
     if (s.has.gear) bag.push('Gear');
     if (s.has.core) bag.push('Spark core');
-    if (this.bolts.found) bag.push(`Bolts ${this.bolts.found}/${this.bolts.total}`);
+    if (this.gems.found) bag.push(`Gems ${this.gems.found}/${this.gems.total}`);
     this.hud.setInventory(bag);
 
     const m = marks();
@@ -402,7 +407,7 @@ export class Quests {
     if (s.lit) return 'Story finished: the lighthouse is lit.';
     if (!s.metLumen) return 'Story start: Pip has not met Lumen yet.';
     const given = (['lens', 'gear', 'core'] as const).filter(k => s.given[k]);
-    return `Pip is collecting lighthouse parts; given to Lumen: ${given.length ? given.join(', ') : 'none'}; sea glass ${s.glass}/3; spark core ${s.has.core || s.given.core ? 'taken from the Tanglewood' : 'still in the Tanglewood'}; bolts ${this.bolts.found}/${this.bolts.total}; retries ${this.retries}; Ember Pass ${Number.isFinite(this.drive.best) ? `cleared, best ${Math.round(this.drive.best)} s` : `not cleared, ${this.drive.tries} tries`}.`;
+    return `Pip is collecting lighthouse parts; given to Lumen: ${given.length ? given.join(', ') : 'none'}; sea glass ${s.glass}/3; spark core ${s.has.core || s.given.core ? 'taken from the Tanglewood' : 'still in the Tanglewood'}; gems ${this.gems.found}/${this.gems.total}, shrine puzzles ${this.seals}/2; retries ${this.retries}; Ember Pass ${Number.isFinite(this.drive.best) ? `cleared, best ${Math.round(this.drive.best)} s` : `not cleared, ${this.drive.tries} tries`}.`;
   }
 
   get nearestName(): string | null {
