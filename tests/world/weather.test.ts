@@ -15,7 +15,6 @@ const at = (t: number) => {
     electricField: 0,
     clouds: 0,
     wind: 0,
-    dust: 0,
     rain: 0,
     snow: 0,
     lightning: 0,
@@ -31,7 +30,6 @@ describe("weather", () => {
       "clear",
       "cloudy",
       "rain",
-      "sandstorm",
       "snow",
       "storm",
     ]);
@@ -46,15 +44,11 @@ describe("weather", () => {
     const clear = at(20);
     expect(clear.rain).toBe(0);
     expect(clear.lightning).toBe(0);
-    const storm = at(230);
+    const storm = at(160);
     expect(storm.rain).toBeCloseTo(1, 5);
     expect(storm.lightning).toBeCloseTo(0.9, 5);
-    const snow = at(315);
+    const snow = at(245);
     expect(snow.snow).toBeGreaterThan(0.9);
-    const sand = at(80);
-    expect(sand.dust).toBe(1);
-    expect(sand.rain).toBe(0);
-    expect(weatherLabel(sand)).toBe("sandstorm");
   });
 
   it("runs on its own clock and eases to a picked weather", () => {

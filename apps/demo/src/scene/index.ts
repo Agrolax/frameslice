@@ -386,7 +386,6 @@ export async function createDemo(
   // object group, which three only refreshes when the object itself changes, so
   // static meshes (the ground chunks) kept the camera position from their first frame.
   const camPos = uniform(new Vector3()).setGroup(renderGroup);
-  // Ours: a sandstorm pulls the fog in close.
   const fogNear = uniform(quality.fog[0]).setGroup(renderGroup);
   const fogFar = uniform(quality.fog[1]).setGroup(renderGroup);
   const fogFactor = smoothstep(
@@ -599,10 +598,6 @@ export async function createDemo(
     );
     // The weather's state moves every frame (cheap); its drops and strikes are the weather job.
     const w = weather.advance(dt);
-    // Ours: the sandstorm browns the sky and pulls the fog in.
-    cycle.sand = w.dust;
-    fogNear.value = quality.fog[0] * (1 - 0.85 * w.dust);
-    fogFar.value = quality.fog[1] * (1 - 0.78 * w.dust);
     // The year moves every frame (cheap); the snow and leaves follow in the seasons job.
     seasons.advance(dt, w.snow, w.rain + Math.max(0, w.temperature) / 30);
     landmarks.fade(dt);
@@ -1007,7 +1002,6 @@ export async function createDemo(
     // Waits while the sky is clear: no drops to move, no strikes to start.
     weather: () =>
       weather.state.rain > 0.001 ||
-      weather.state.dust > 0.001 ||
       rain.active ||
       lightnings.active ||
       weather.state.lightning > 0,

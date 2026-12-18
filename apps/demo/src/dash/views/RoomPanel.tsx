@@ -19,7 +19,6 @@ import {
   Sun,
   Sunrise,
   Sunset,
-  Tornado,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -39,7 +38,6 @@ const WEATHERS = [
   { id: "rain", label: "Rain", icon: CloudRain },
   { id: "storm", label: "Storm", icon: CloudLightning },
   { id: "snow", label: "Snow", icon: Snowflake },
-  { id: "sandstorm", label: "Sand", icon: Tornado },
 ];
 const SEASONS = [
   { id: "auto", label: "Auto", icon: Repeat },

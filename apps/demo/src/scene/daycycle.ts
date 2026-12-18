@@ -162,8 +162,6 @@ export class DayCycle {
    */
   overcast = 0;
   flash = 0;
-  /** Ours: sand in the air (0..1), set by the sandstorm. Fog, sky and light go towards a dusty ochre. */
-  sand = 0;
 
   constructor() {
     this.apply();
@@ -224,7 +222,6 @@ export class DayCycle {
     this.night.value = mixN(A.night, B.night);
     this.sunDisc.value = mixN(A.sunDisc, B.sunDisc);
     if (this.overcast > 0 || this.flash > 0) this.weather(k);
-    if (this.sand > 0) this.sandstorm();
     const s = this.state;
     s.progress = p;
     s.night = this.night.value;
@@ -263,37 +260,6 @@ export class DayCycle {
     // Clouds dim the sun and hide its disc; a flash brightens the light for a moment.
     this.light.value.multiplyScalar(1 - 0.68 * o).addScalar(f * 1.2);
     this.sunDisc.value *= 1 - o;
-  }
-
-  /** Ours: a sandstorm tints the air ochre and hides the sun, keeping some of the time of day's colour. */
-  private sandstorm(): void {
-    const a = Math.min(1, Math.max(0, this.sand));
-    // Darker at night: the sand takes the colour of what light there is.
-    const lit = 1 - 0.75 * this.night.value;
-    const toward = (
-      v: Vector3,
-      r: number,
-      g: number,
-      b: number,
-      amount: number,
-    ) =>
-      v.set(
-        v.x + (r * lit - v.x) * amount,
-        v.y + (g * lit - v.y) * amount,
-        v.z + (b * lit - v.z) * amount,
-      );
-    toward(this.fog.value, 0.78, 0.52, 0.27, a * 0.85);
-    toward(this.horizon.value, 0.85, 0.58, 0.3, a * 0.85);
-    toward(this.skyTop.value, 0.62, 0.42, 0.24, a * 0.75);
-    toward(this.shadow.value, 0.55, 0.36, 0.22, a * 0.4);
-    this.fogColor.setRGB(this.fog.value.x, this.fog.value.y, this.fog.value.z);
-    tmp.set(this.hemiColor.r, this.hemiColor.g, this.hemiColor.b);
-    toward(tmp, 0.9, 0.66, 0.42, a * 0.5);
-    this.hemiColor.setRGB(tmp.x, tmp.y, tmp.z);
-    this.light.value
-      .multiply(tmp.set(1, 0.86, 0.66).lerp(new Vector3(1, 1, 1), 1 - a))
-      .multiplyScalar(1 - 0.4 * a);
-    this.sunDisc.value *= 1 - 0.8 * a;
   }
 
   /** A short plain name for the current time of day. */

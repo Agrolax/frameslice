@@ -89,8 +89,6 @@ export class RainLines {
   readonly visibleRatio = uniform(0);
   /** 1 for snow: lighter, rounder flakes. */
   readonly snowy = uniform(0);
-  /** 1 in a sandstorm (ours): low, fast, nearly flat streaks of sand. */
-  readonly sandy = uniform(0);
   speed = 0.25;
   private readonly drops: InstancedBufferAttribute;
   private readonly cellX = new Float64Array(RAIN_COUNT).fill(Number.NaN);
@@ -147,11 +145,7 @@ export class RainLines {
       const random = drop.w;
       const p = vec3(drop.x, 0, drop.z).toVar();
       // Snow flakes are wider than rain lines so they read at our distance (ours).
-      const thick = mix(
-        mix(this.thickness, float(0.12), this.snowy),
-        float(0.06),
-        this.sandy,
-      );
+      const thick = mix(this.thickness, float(0.12), this.snowy);
       // Hidden drops get no width at all (his move them 99 m up, which our low camera would see).
       const visible = step(this.visibleRatio, fract(random.mul(99))).oneMinus();
       // His elevation: from the top, the bottom end trails by the length, clamped to the ground.
@@ -182,14 +176,14 @@ export class RainLines {
       return p;
     })() as unknown as Node<"vec3">;
     m.colorNode = mix(
-      mix(tint, vec3(1, 1, 1), this.snowy.mul(0.7)),
-      vec3(0.62, 0.43, 0.24),
-      this.sandy,
+      tint,
+      vec3(1, 1, 1),
+      this.snowy.mul(0.7),
     ) as unknown as Node<"vec3">;
     m.opacityNode = mix(
-      mix(float(0.6), float(0.95), this.snowy),
-      float(0.5),
-      this.sandy,
+      float(0.6),
+      float(0.95),
+      this.snowy,
     ) as unknown as Node<"float">;
     this.material = m;
 
@@ -208,23 +202,12 @@ export class RainLines {
   /** His update: the weather sets how much rain or snow there is and how it falls. */
   apply(w: WeatherState, dt: number): void {
     const snowRatio = 1 - Math.pow(1 - Math.max(w.snow, 0), 4);
-    // Ours: in a sandstorm the same lines carry sand, low and nearly flat in the wind.
-    const sand = remapClamp(w.dust, 0.15, 0.8, 0, 1);
-    this.visibleRatio.value = Math.max(Math.pow(w.rain, 2), sand * 0.85);
-    this.length.value = lerp(
-      lerp(remapClamp(w.rain, 0, 1, 1, 3), 0.1, snowRatio),
-      1.6,
-      sand,
-    );
-    this.speed = lerp(
-      lerp(remapClamp(w.rain, 0, 1, 0.2, 0.4), 0.05, snowRatio),
-      0.9,
-      sand,
-    );
-    this.incline.value = lerp(remapClamp(w.wind, 0, 1, 0.1, 0.4), 2.2, sand);
-    this.elevation.value = lerp(20, 5, sand);
-    this.snowy.value = snowRatio * (1 - sand);
-    this.sandy.value = sand;
+    this.visibleRatio.value = Math.pow(w.rain, 2);
+    this.length.value = lerp(remapClamp(w.rain, 0, 1, 1, 3), 0.1, snowRatio);
+    this.speed = lerp(remapClamp(w.rain, 0, 1, 0.2, 0.4), 0.05, snowRatio);
+    this.incline.value = remapClamp(w.wind, 0, 1, 0.1, 0.4);
+    this.elevation.value = 20;
+    this.snowy.value = snowRatio;
     this.mesh.visible = this.visibleRatio.value > 0.00001;
     if (this.mesh.visible) this.localTime.value += dt * this.speed;
   }

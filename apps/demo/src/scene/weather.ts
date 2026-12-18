@@ -10,13 +10,10 @@
  * Ours: his properties follow a noise of the day's progress, so the weather
  * goes with the time of day and can take a long while to show a storm. Here
  * they follow a script of keyframes over WEATHER_LENGTH seconds instead, on a
- * clock of their own, so the whole round (clear, a hot dry sandstorm, clear,
- * clouds, rain, a thunderstorm, clearing, a cold snap with snow, clear again)
- * shows in about six minutes, and a viewer sees every weather and a whole day
- * (four minutes) inside ten.
- *
- * Ours too: a sixth property, dust, for the sandstorm (hot, dry, windy, the
- * air full of sand). Bruno's weather has no sandstorm.
+ * clock of their own, so the whole round (clear, clouds, rain, a
+ * thunderstorm, clearing, a cold snap with snow, clear again) shows in five
+ * minutes, and a viewer sees every weather and a whole day (four minutes)
+ * inside ten.
  *
  * No Three.js here: plain numbers, tested in Node.
  */
@@ -32,8 +29,6 @@ export interface WeatherValues {
   clouds: number;
   /** 0..1 */
   wind: number;
-  /** 0..1, sand in the air (ours). */
-  dust: number;
 }
 
 export interface WeatherState extends WeatherValues {
@@ -51,12 +46,11 @@ export const WEATHER_NAMES = [
   "rain",
   "storm",
   "snow",
-  "sandstorm",
 ] as const;
 export type WeatherName = (typeof WEATHER_NAMES)[number];
 
 /** One round of the scripted weather, in seconds. */
-export const WEATHER_LENGTH = 370;
+export const WEATHER_LENGTH = 300;
 
 const CLEAR: WeatherValues = {
   temperature: 20,
@@ -64,7 +58,6 @@ const CLEAR: WeatherValues = {
   electricField: 0,
   clouds: -0.6,
   wind: 0.3,
-  dust: 0,
 };
 const CLOUDY: WeatherValues = {
   temperature: 16,
@@ -72,7 +65,6 @@ const CLOUDY: WeatherValues = {
   electricField: 0.1,
   clouds: 0.55,
   wind: 0.55,
-  dust: 0,
 };
 const RAIN: WeatherValues = {
   temperature: 13,
@@ -80,7 +72,6 @@ const RAIN: WeatherValues = {
   electricField: 0.15,
   clouds: 0.9,
   wind: 0.6,
-  dust: 0,
 };
 const STORM: WeatherValues = {
   temperature: 12,
@@ -88,7 +79,6 @@ const STORM: WeatherValues = {
   electricField: 0.9,
   clouds: 1,
   wind: 0.95,
-  dust: 0,
 };
 const SNOW: WeatherValues = {
   temperature: -6,
@@ -96,23 +86,6 @@ const SNOW: WeatherValues = {
   electricField: 0,
   clouds: 0.95,
   wind: 0.35,
-  dust: 0,
-};
-const SANDSTORM: WeatherValues = {
-  temperature: 34,
-  humidity: 0.1,
-  electricField: 0.05,
-  clouds: 0.1,
-  wind: 1,
-  dust: 1,
-};
-const HOT: WeatherValues = {
-  temperature: 30,
-  humidity: 0.2,
-  electricField: 0,
-  clouds: -0.3,
-  wind: 0.7,
-  dust: 0.25,
 };
 
 /** The values the Weather control eases towards (his override.start). */
@@ -123,28 +96,22 @@ export const PRESETS: Readonly<
   rain: RAIN,
   storm: STORM,
   snow: SNOW,
-  sandstorm: SANDSTORM,
 };
 
 /** Keyframes over one round: [seconds, values]. Values hold, then blend to the next. */
 const SCRIPT: [number, WeatherValues][] = [
   [0, CLEAR],
-  [40, CLEAR],
-  [50, HOT],
-  [60, SANDSTORM],
-  [95, SANDSTORM],
-  [110, CLEAR],
-  [125, CLEAR],
-  [145, CLOUDY],
-  [160, RAIN],
-  [195, RAIN],
-  [210, STORM],
-  [255, STORM],
-  [275, CLOUDY],
-  [285, { ...CLOUDY, temperature: -2 }],
-  [298, SNOW],
-  [332, SNOW],
-  [350, { ...CLEAR, temperature: 6 }],
+  [55, CLEAR],
+  [75, CLOUDY],
+  [90, RAIN],
+  [125, RAIN],
+  [140, STORM],
+  [185, STORM],
+  [205, CLOUDY],
+  [215, { ...CLOUDY, temperature: -2 }],
+  [228, SNOW],
+  [262, SNOW],
+  [280, { ...CLEAR, temperature: 6 }],
   [WEATHER_LENGTH, CLEAR],
 ];
 
@@ -154,7 +121,6 @@ const KEYS = [
   "electricField",
   "clouds",
   "wind",
-  "dust",
 ] as const;
 
 export function remapClamp(
@@ -206,8 +172,7 @@ export function derive(v: WeatherValues, out: WeatherState): WeatherState {
 /** A short plain name for what the sky is doing. */
 export function weatherLabel(
   s: WeatherState,
-): "clear" | "cloudy" | "rain" | "storm" | "snow" | "sandstorm" {
-  if (s.dust > 0.45) return "sandstorm";
+): "clear" | "cloudy" | "rain" | "storm" | "snow" {
   if (s.snow > 0.3 && s.rain > 0.1) return "snow";
   if (s.lightning > 0.3) return "storm";
   if (s.rain > 0.15) return "rain";
