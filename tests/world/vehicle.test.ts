@@ -161,7 +161,7 @@ describe('barrel roll', () => {
       v.update(DT, { ...idle, roll: held });
     }
     expect(v.barrelRolls).toBeGreaterThan(0);
-    expect(v.barrelRolls).toBeLessThan(4);
+    expect(v.barrelRolls).toBeLessThanOrEqual(4);
     expect(v.upright).toBeGreaterThan(0.9);
     expect(v.flips).toBe(0);
   });

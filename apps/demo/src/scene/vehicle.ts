@@ -104,6 +104,12 @@ export const ROLL_SPEED = 3;
 const ROLL_LIFT = 1.4;
 /** Fastest a roll spins when it has to finish before the landing (rad/s). */
 const ROLL_MAX_RATE = 3 * ROLL_RATE;
+/** The roll's axis: this far to the side of the body (m) ... */
+const ROLL_RADIUS = 0.9;
+/** ... and this far below its origin, where the centre of mass is (m). */
+const ROLL_COM_DROP = 0.3;
+/** How much the springs bounce during a roll (m). */
+const ROLL_WOBBLE = 0.07;
 /** Fastest the rolls can push it (m/s). */
 export const ROLL_MAX_SPEED = 52;
 
@@ -193,6 +199,10 @@ export class Vehicle {
   /** Radians of barrel roll still to turn (0 when not rolling). */
   rollLeft = 0;
   private rollDir = 1;
+  /** How far the current roll has turned (rad, signed), its axis and the arm from that axis to the body's origin. */
+  private rollAngle = 0;
+  private readonly rollAxis: V3 = [0, 0, 1];
+  private readonly rollArm: V3 = [0, 0, 0];
   private rollHeld = false;
   /**
    * Extra height on top of the ground at (x, z): the jump ramps. Set by the
@@ -333,7 +343,9 @@ export class Vehicle {
       this.prevLen[i] = len;
       if (len >= L_MAX || grip === 0) {
         this.contact[i] = false;
-        this.suspension[i] = L_MAX;
+        // Mid-roll the springs wobble, left and right out of step.
+        this.suspension[i] =
+          this.rollLeft > 0 ? L_MAX - ROLL_WOBBLE * (0.5 + 0.5 * Math.sin(2 * Math.abs(this.rollAngle) + (r > 0 ? 0 : Math.PI))) : L_MAX;
         continue;
       }
       this.contact[i] = true;
@@ -492,6 +504,10 @@ export class Vehicle {
       nwy = (nwy - F[1] * s) * k + F[1] * rate;
       nwz = (nwz - F[2] * s) * k + F[2] * rate;
       this.rollLeft -= Math.abs(rate) * dt;
+      // A real barrel roll: the body turns about an axis beside and below it
+      // (its centre of mass sits low, near the chassis), so it swings up and
+      // over in a corkscrew instead of spinning in place.
+      this.corkscrew(rate * dt);
       if (this.rollLeft <= 0) {
         // Done: stop the roll, keep the rest.
         nwx -= F[0] * rate;
@@ -561,6 +577,18 @@ export class Vehicle {
     if (this.rollLeft <= 0) {
       this.rollDir = steer > 0.2 ? 1 : -1;
       this.vy += ROLL_LIFT;
+      // Axis along the heading; the arm from it to the body points up from
+      // the centre of mass and to the side, so the first move is up and over.
+      const fx = Math.sin(this.heading);
+      const fz = Math.cos(this.heading);
+      this.rollAxis[0] = fx;
+      this.rollAxis[1] = 0;
+      this.rollAxis[2] = fz;
+      // up x F = (fz, 0, -fx), scaled by the roll's direction.
+      this.rollArm[0] = this.rollDir * ROLL_RADIUS * fz;
+      this.rollArm[1] = ROLL_COM_DROP;
+      this.rollArm[2] = -this.rollDir * ROLL_RADIUS * fx;
+      this.rollAngle = 0;
     }
     this.rollLeft += 2 * Math.PI;
     const hfx = Math.sin(this.heading);
@@ -574,9 +602,29 @@ export class Vehicle {
     return true;
   }
 
+  /** Moves the body along the roll's corkscrew as it turns by d (rad, signed). */
+  private corkscrew(d: number): void {
+    const a = this.rollArm;
+    const k = this.rollAxis;
+    // k x a (the arm is at right angles to the axis).
+    const cx = k[1] * a[2] - k[2] * a[1];
+    const cy = k[2] * a[0] - k[0] * a[2];
+    const cz = k[0] * a[1] - k[1] * a[0];
+    const at = (t: number): V3 => [a[0] * Math.cos(t) + cx * Math.sin(t), a[1] * Math.cos(t) + cy * Math.sin(t), a[2] * Math.cos(t) + cz * Math.sin(t)];
+    const p0 = at(this.rollAngle);
+    this.rollAngle += d;
+    const p1 = at(this.rollAngle);
+    this.x += p1[0] - p0[0];
+    this.y += p1[1] - p0[1];
+    this.z += p1[2] - p0[2];
+  }
+
   /** Seconds until the body falls to riding height over the ground below it (a guess: flat ground, no drag). */
   private timeToLand(extraVy = 0): number {
-    const h = Math.max(0, this.y - this.ground(this.x, this.z) - (WHEEL_RADIUS - WHEEL_REST_Y));
+    // Leave out the corkscrew's swing: it comes back by the end of the turn.
+    const t = this.rollAngle;
+    const swing = this.rollLeft > 0 ? this.rollArm[1] * (Math.cos(t) - 1) + this.rollDir * ROLL_RADIUS * Math.sin(t) : 0;
+    const h = Math.max(0, this.y - swing - this.ground(this.x, this.z) - (WHEEL_RADIUS - WHEEL_REST_Y));
     const vy = this.vy + extraVy;
     return (vy + Math.sqrt(vy * vy + 2 * G * h)) / G;
   }
