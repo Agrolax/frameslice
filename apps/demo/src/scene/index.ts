@@ -47,6 +47,7 @@ import {
   color,
   distance,
   fog,
+  max,
   mix,
   positionWorld,
   renderGroup,
@@ -449,8 +450,13 @@ export async function createDemo(
       floorSnow,
     ) as unknown as Node<"vec3">,
     lightBounce: false,
+    // Ours: the far field's floor is in shade too, a little less, fading out
+    // towards the fog, so its sparser blades read as one field like his.
     shadowNode: floorGrass.mul(
-      grassFieldFade(worldXZ, grassCenter, quality.grassSize),
+      max(
+        grassFieldFade(worldXZ, grassCenter, quality.grassSize),
+        grassFieldFade(worldXZ, grassCenter, quality.farGrassSize).mul(0.8),
+      ),
     ) as unknown as Node<"float">,
   });
   scene.add(ground);
@@ -508,6 +514,20 @@ export async function createDemo(
     perlin: props.foliage.perlin,
     center: grassCenter,
     tracks: (xz) => tracks.node(xz),
+  });
+  // Ours: a second, coarser field from where the near one fades out to the
+  // fog, so the whole view reads as grass. Same blades, same shading, wider
+  // spacing, bigger with distance; its ground map has 2-3 m cells.
+  const farGrass = new Grass(world, scene as unknown as Group, {
+    size: quality.farGrassSize,
+    subdivisions: quality.farGrassSubdivisions,
+    shading,
+    wind: props.foliage.wind,
+    perlin: props.foliage.perlin,
+    center: grassCenter,
+    cell: (quality.farGrassSize + 6) / 128,
+    inner: quality.grassSize / 2 - 1,
+    grow: 3,
   });
   const dust = new Dust(scene as unknown as Group);
   const fireflies = new Fireflies(
@@ -601,8 +621,8 @@ export async function createDemo(
     const w = weather.advance(dt);
     // Ours: the sandstorm browns the sky and pulls the fog in.
     cycle.sand = w.dust;
-    fogNear.value = quality.fog[0] * (1 - 0.85 * w.dust);
-    fogFar.value = quality.fog[1] * (1 - 0.78 * w.dust);
+    fogNear.value = quality.fog[0] * (1 - 0.75 * w.dust);
+    fogFar.value = quality.fog[1] * (1 - 0.62 * w.dust);
     // The year moves every frame (cheap); the snow and leaves follow in the seasons job.
     seasons.advance(dt, w.snow, w.rain + Math.max(0, w.temperature) / 30);
     landmarks.fade(dt);
@@ -613,7 +633,9 @@ export async function createDemo(
       0.2 * remapClamp(w.lightning, 0, 0.9, 0, 1);
     cycle.flash = lightnings.flash;
     // His Wind.js: the wind's strength follows the weather.
-    props.foliage.wind.strength.value = remapClamp(w.wind, 0, 1, 0.25, 1.1);
+    // A sandstorm leans on it harder (ours), so the field streams in the wind.
+    props.foliage.wind.strength.value =
+      remapClamp(w.wind, 0, 1, 0.25, 1.1) + 0.4 * w.dust;
     // Ours: the ground gets wet in the rain and dries more slowly.
     const wetGoal = Math.min(1, w.rain * 1.4) * (w.snow > 0.3 ? 0.4 : 1);
     wet.value +=
@@ -665,6 +687,10 @@ export async function createDemo(
     // The field sits a little ahead of the jeep, where the camera looks.
     const ahead = grass.size * 0.18;
     grass.focusOn(
+      vehicle.x + vehicle.forwardX * ahead,
+      vehicle.z + vehicle.forwardZ * ahead,
+    );
+    farGrass.focusOn(
       vehicle.x + vehicle.forwardX * ahead,
       vehicle.z + vehicle.forwardZ * ahead,
     );
@@ -797,8 +823,11 @@ export async function createDemo(
       props.flush();
     }),
     grass: new CpuLayer(() => {
+      // Near cells first; the far field's new strip after, a batch or two a frame.
       grass.layout(3);
+      farGrass.layout(grass.pending > 0 ? 1 : 2);
       grass.flush();
+      farGrass.flush();
     }),
     dust: new CpuLayer((t) => {
       const dt =
@@ -970,7 +999,7 @@ export async function createDemo(
         if (c.mesh && !c.propsPlaced) return true;
       return false;
     },
-    grass: () => grass.pending > 0,
+    grass: () => grass.pending > 0 || farGrass.pending > 0,
     dust: () =>
       dust.busy || Math.abs(vehicle.speed) > 2.5 || cycle.night.value > 0.3,
     // Waits like a process on I/O while the jeep stands still: nothing new to draw.
@@ -1095,6 +1124,8 @@ export async function createDemo(
   );
   grass.layout(Infinity);
   grass.flush();
+  farGrass.layout(Infinity);
+  farGrass.flush();
   // Compile the rain and the lightning now, so the first storm does not stall a frame.
   const weatherMeshes = [rain.mesh, ...lightnings.meshes];
   const shown = weatherMeshes.map((m) => m.visible);
@@ -1177,7 +1208,7 @@ export async function createDemo(
       const n = Math.max(1, Math.min(64, Math.round(times)));
       loads[job] = n;
       if (job === "terrain") field.extraBuilds = n - 1;
-      if (job === "grass") grass.extraPasses = n - 1;
+      if (job === "grass") grass.extraPasses = farGrass.extraPasses = n - 1;
     },
     get loads() {
       return loads;
@@ -1195,7 +1226,7 @@ export async function createDemo(
         chunksPending: field.pending,
         props: Object.values(counts).reduce((a, b) => a + b, 0),
         propsOverflow: props.overflow,
-        grassPending: grass.pending,
+        grassPending: grass.pending + farGrass.pending,
         speed: vehicle.speed,
         odometer: vehicle.odometer,
         autopilot,
@@ -1237,6 +1268,7 @@ export async function createDemo(
       landmarks.dispose();
       decals.dispose();
       grass.dispose();
+      farGrass.dispose();
       tracks.dispose();
       dust.dispose();
       fireflies.dispose();

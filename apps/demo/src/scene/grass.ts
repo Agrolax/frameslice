@@ -70,12 +70,10 @@ import { frost, leafAutumn } from "./snow";
 export const BRUNO_GRASS = "#b8b62e";
 export const BRUNO_DIRT = "#ffa94e";
 
-/** Ground map: MAP x MAP cells of CELL metres, wrapping every SPAN = 64 m. */
+/** Ground map: MAP x MAP cells of CELL metres, wrapping every MAP x CELL metres (64 m near). */
 export const GRASS_MAP = 128;
 export const GRASS_CELL = 0.5;
 const MAP = GRASS_MAP;
-const CELL = GRASS_CELL;
-const SPAN = MAP * CELL;
 /** Cells baked per unit of `layout(count)`. */
 const BATCH = 256;
 
@@ -91,6 +89,16 @@ export interface GrassOptions {
   center?: UniformNode<"vec2", Vector2>;
   /** Bruno's wheel tracks: 0..1 for how much the ground at (x, z) was driven over. */
   tracks?: (xz: Node<"vec2">) => Node<"float">;
+  /** Ground map cell in metres (ours). 0.5 for the near field, coarser for the far one. */
+  cell?: number;
+  /**
+   * Far field only (ours): blades start this many metres from the centre,
+   * fading in over 8 m where the near field fades out, so the two meet
+   * without a seam and nothing pops in.
+   */
+  inner?: number;
+  /** Far field only: how much bigger a blade gets at the edge of the field, so sparse far blades still cover the ground. */
+  grow?: number;
 }
 
 /**
@@ -120,6 +128,7 @@ const wrap = (i: number) => ((i % MAP) + MAP) % MAP;
 
 export class Grass {
   readonly mesh: Mesh;
+  readonly cell: number;
   /** Field centre (x, z). Uniform in the render group: refreshed every render. */
   readonly center: UniformNode<"vec2", Vector2>;
   readonly size: number;
@@ -147,6 +156,9 @@ export class Grass {
     opts: GrassOptions,
   ) {
     this.center = opts.center ?? uniform(new Vector2()).setGroup(renderGroup);
+    const CELL = opts.cell ?? GRASS_CELL;
+    this.cell = CELL;
+    const SPAN = MAP * CELL;
     const size = Math.min(opts.size, SPAN - 4);
     this.size = size;
     this.half = size / 2 + 1;
@@ -199,7 +211,9 @@ export class Grass {
     );
 
     // --- his setMaterial
-    const surfaceOverflow = Math.max(0, size * size - 2000) / 2000;
+    const surfaceOverflow = opts.inner
+      ? 1.5
+      : Math.max(0, size * size - 2000) / 2000;
     const bladeWidth = 0.1 * (1 + surfaceOverflow * 0.5);
     const bladeHeight = 0.6 * (1 + surfaceOverflow * 0.5);
     const bladeHeightRandomness = 0.6;
@@ -256,12 +270,28 @@ export class Grass {
         .mul(valid)
         .mul(grassFieldFade(xz, center, size))
         .toVar();
+      // Far field (ours): empty where the near field grows, and blades that
+      // grow with distance so a thinner field still covers the far hills.
+      const grow = float(1).toVar();
+      if (opts.inner) {
+        grass.mulAssign(
+          smoothstep(opts.inner - 8, opts.inner, distance(xz, center)),
+        );
+        grow.assign(
+          mix(
+            1,
+            opts.grow ?? 1,
+            smoothstep(opts.inner, size / 2, distance(xz, cameraPosition.xz)),
+          ),
+        );
+      }
       // His terrainNode: the grass lies down where the wheels went.
       if (opts.tracks) grass.mulAssign(opts.tracks(xz).oneMinus());
       grassAmount.assign(grass);
       const worldPosition = vec3(
         xz.x,
-        ground.r.add(ground.b).sub(0.04),
+        // Coarse far cells are filtered over metres, so sink those blades a little more into the slope.
+        ground.r.add(ground.b).sub(opts.inner ? CELL * 0.1 : 0.04),
         xz.y,
       ).toVar();
 
@@ -275,6 +305,7 @@ export class Grass {
         )
         .mul(heightVariation)
         .mul(grass)
+        .mul(grow)
         .toVar();
 
       // Shape (his): tip (0, 1), left (1, 0), right (-1, 0), picked by vertex index.
@@ -282,7 +313,7 @@ export class Grass {
         .mul(float(5).sub(vertexLoopIndex.mul(3)))
         .mul(0.5);
       const shape = vec3(
-        shapeX.mul(bladeWidth).mul(grass),
+        shapeX.mul(bladeWidth).mul(grass).mul(grow),
         tipness.mul(height),
         0,
       );
@@ -323,10 +354,10 @@ export class Grass {
   /** Every frame: move the field and queue the ground cells that came into range. */
   focusOn(x: number, z: number): void {
     this.center.value.set(x, z);
-    const x0 = Math.floor((x - this.half) / CELL);
-    const z0 = Math.floor((z - this.half) / CELL);
+    const x0 = Math.floor((x - this.half) / this.cell);
+    const z0 = Math.floor((z - this.half) / this.cell);
     if (x0 === this.wx0 && z0 === this.wz0) return;
-    const w = Math.ceil((2 * this.half) / CELL) + 2;
+    const w = Math.ceil((2 * this.half) / this.cell) + 2;
     const fresh =
       Number.isNaN(this.wx0) ||
       Math.abs(x0 - this.wx0) >= w ||
@@ -349,8 +380,8 @@ export class Grass {
     this.wz0 = z0;
     if (!added) return;
     // Nearest first, and drop cells that left the window.
-    const cx = x / CELL;
-    const cz = z / CELL;
+    const cx = x / this.cell;
+    const cz = z / this.cell;
     this.queue = this.queue.filter(
       ([i, j]) => i >= x0 && i < x0 + w && j >= z0 && j < z0 + w,
     );
@@ -378,8 +409,8 @@ export class Grass {
     for (const [i, j] of take) {
       const t = wrap(j) * MAP + wrap(i);
       if (this.heldX[t] === i && this.heldZ[t] === j) continue;
-      const x = (i + 0.5) * CELL;
-      const z = (j + 0.5) * CELL;
+      const x = (i + 0.5) * this.cell;
+      const z = (j + 0.5) * this.cell;
       const kind = w.ground(x, z, w.normalY(x, z, 0.8));
       const h = w.height(x, z);
       const whole = Math.floor(h);
@@ -396,8 +427,8 @@ export class Grass {
     // The same real code runs; the copies are thrown away.
     for (let k = 0; k < this.extraPasses; k++) {
       for (const [i, j] of take) {
-        const x = (i + 0.5) * CELL;
-        const z = (j + 0.5) * CELL;
+        const x = (i + 0.5) * this.cell;
+        const z = (j + 0.5) * this.cell;
         this.sink += w.height(x, z) + w.normalY(x, z, 0.8);
       }
     }
