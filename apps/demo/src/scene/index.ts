@@ -124,6 +124,7 @@ export { WEATHER_NAMES, type WeatherName } from "./weather";
 export { SEASON_NAMES, type SeasonName } from "./seasons";
 import { type HeavyJob } from "./plan";
 import type { SoundState } from "../audio/jeep-sound";
+import { AirScore, type AirView } from "./airscore";
 
 /** Staleness (frames since a job last ran) at which the minimap starts to grey out, and is fully grey. */
 export const STALE_FROM_FRAMES = 2;
@@ -242,6 +243,10 @@ export interface Demo {
   setInput(input: DriveInput): void;
   /** The wide grass field (true, the default) or the near one bench runs measured with (false). */
   setGrassWide(on: boolean): void;
+  /** Barrel rolls and the air-time score (on by default; off while a bench runs). */
+  setStunts(on: boolean): void;
+  /** The air-time score: this jump, the last one and the best. */
+  readonly air: AirView;
   setAutopilot(on: boolean): void;
   readonly autopilot: boolean;
   /** Camera angle around the jeep in degrees, or null for the chase camera. */
@@ -393,6 +398,19 @@ export async function createDemo(
   const pilot = new Autopilot(world);
   let autopilot = opts.autopilot ?? true;
   let manual: DriveInput = { throttle: 0, steer: 0, brake: false };
+  // Ours: points for air time, kept only while you drive (not the autopilot or a bench).
+  const BEST_KEY = "frameslice-air-best";
+  const readBest = (): number => {
+    try {
+      return Number(globalThis.localStorage?.getItem(BEST_KEY)) || 0;
+    } catch {
+      return 0;
+    }
+  };
+  const airScore = new AirScore(readBest());
+  let stunts = true;
+  /** Where the camera aims during a barrel roll: on the roll's line, not the swinging body. */
+  const camOff = new Vector3();
 
   // --- Scene ---------------------------------------------------------------
   const scene = new Scene();
@@ -596,9 +614,19 @@ export async function createDemo(
     const back = viewAngle === null ? 8.5 : 5.2;
     const bx = fx * Math.cos(a) - fz * Math.sin(a);
     const bz = fz * Math.cos(a) + fx * Math.sin(a);
-    const wantX = vehicle.x - bx * back;
-    const wantZ = vehicle.z - bz * back;
-    let wantY = vehicle.y + (viewAngle === null ? 3.4 : 1.5);
+    // Ours: during a barrel roll the camera stays on the roll's line, so the
+    // jeep is seen swinging round it like a stunt car instead of spinning in place.
+    const ro = vehicle.rollOffset;
+    const rk = vehicle.rollLeft > 0 ? 1 : dt <= 0 ? 1 : 1 - Math.exp(-dt * 3);
+    camOff.x += (ro[0] - camOff.x) * rk;
+    camOff.y += (ro[1] - camOff.y) * rk;
+    camOff.z += (ro[2] - camOff.z) * rk;
+    const cx = vehicle.x - camOff.x;
+    const cy = vehicle.y - camOff.y;
+    const cz = vehicle.z - camOff.z;
+    const wantX = cx - bx * back;
+    const wantZ = cz - bz * back;
+    let wantY = cy + (viewAngle === null ? 3.4 : 1.5);
     wantY = Math.max(wantY, world.height(wantX, wantZ) + 1.6);
     const k = dt <= 0 ? 1 : 1 - Math.exp(-dt * 4.5);
     const p = camera.position;
@@ -606,9 +634,8 @@ export async function createDemo(
     p.z += (wantZ - p.z) * k;
     p.y += (wantY - p.y) * k;
     p.y = Math.max(p.y, world.height(p.x, p.z) + 1.2);
-    if (viewAngle === null)
-      look.set(vehicle.x + fx * 4, vehicle.y + 0.8, vehicle.z + fz * 4);
-    else look.set(vehicle.x, vehicle.y + 0.35, vehicle.z);
+    if (viewAngle === null) look.set(cx + fx * 4, cy + 0.8, cz + fz * 4);
+    else look.set(cx, cy + 0.35, cz);
     camera.lookAt(look);
     camPos.value.copy(p);
     sky.dome.position.copy(p);
@@ -632,6 +659,27 @@ export async function createDemo(
         ? { ...pilot.input(vehicle, !!manual.boost), roll: manual.roll }
         : manual,
     );
+    const bestBefore = airScore.view.best;
+    airScore.update(
+      dt,
+      {
+        airborne: vehicle.airborne,
+        airTime: vehicle.airTime,
+        rolls: vehicle.barrelRolls,
+        perfects: vehicle.perfectRolls,
+        flips: vehicle.flips,
+        upright: vehicle.upright,
+        height: vehicle.y - world.height(vehicle.x, vehicle.z),
+      },
+      stunts && !autopilot,
+    );
+    if (airScore.view.best > bestBefore) {
+      try {
+        globalThis.localStorage?.setItem(BEST_KEY, String(airScore.view.best));
+      } catch {
+        /* private mode: the best lasts this visit */
+      }
+    }
     // The weather's state moves every frame (cheap); its drops and strikes are the weather job.
     const w = weather.advance(dt);
     // The year moves every frame (cheap); the snow and leaves follow in the seasons job.
@@ -975,6 +1023,10 @@ export async function createDemo(
         vy: vehicle.verticalSpeed,
         flips: vehicle.flips,
         rolls: vehicle.barrelRolls,
+        perfects: vehicle.perfectRolls,
+        tier: airScore.view.phase === "air" ? airScore.view.tier : -1,
+        scored: airScore.view.scored,
+        wiped: !!airScore.view.result?.wiped,
         muddy: muddy(),
         rain: weather.state.rain,
         strikes: lightnings.strikes,
@@ -1235,6 +1287,13 @@ export async function createDemo(
     },
     setGrassWide(on) {
       grass.setWide(on);
+    },
+    setStunts(on) {
+      stunts = on;
+      vehicle.stunts = on;
+    },
+    get air() {
+      return airScore.view;
     },
     setView(deg) {
       viewAngle = deg;

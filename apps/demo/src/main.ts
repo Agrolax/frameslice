@@ -46,6 +46,7 @@ import { createLab, runLabBench } from "./tuner";
 import type { Tab } from "./dash/store";
 import { mountFullscreen } from "./fullscreen";
 import { startPageSound } from "./audio/page-sound";
+import type { AirView } from "./scene/airscore";
 import {
   BURSTY,
   HEAVY_JOBS,
@@ -242,6 +243,82 @@ function watchDeadlock(sched: SchedulerView): () => void {
     } else if (performance.now() > flash) deadlockBadge.hidden = true;
   });
   return () => (off(), (deadlockBadge.hidden = true));
+}
+
+// Ours: the air-time score over the scene (top middle). Shows while the jeep
+// is in the air and for a moment after it lands.
+const airHud = (() => {
+  const el = document.createElement("div");
+  el.className = "air-hud";
+  el.hidden = true;
+  el.setAttribute("aria-live", "polite");
+  const top = document.createElement("div");
+  top.className = "air-hud-top";
+  const tier = document.createElement("span");
+  tier.className = "air-hud-tier";
+  const pts = document.createElement("span");
+  pts.className = "air-hud-points";
+  top.append(tier, pts);
+  const sub = document.createElement("div");
+  sub.className = "air-hud-sub";
+  el.append(top, sub);
+  document.querySelector(".stage")?.append(el);
+  return { el, tier, pts, sub };
+})();
+
+const TIER_NAMES = ["Hop", "Big air", "Sky high", "Orbit"];
+
+/** Draws the air-time score from the scene each frame. Returns a stop function. */
+function watchAir(read: () => AirView): () => void {
+  let raf = 0;
+  let perfects = -1;
+  let perfectAt = 0;
+  let last = "";
+  const fmt = (n: number) => n.toLocaleString("en-US");
+  const draw = () => {
+    raf = requestAnimationFrame(draw);
+    const v = read();
+    const now = performance.now();
+    if (v.phase === "air" && v.perfects > perfects && perfects >= 0) perfectAt = now;
+    perfects = v.phase === "air" ? v.perfects : 0;
+    let tier = "";
+    let points = "";
+    let sub = "";
+    let kind = "";
+    if (v.phase === "air" || v.phase === "landing") {
+      tier = v.tier >= 0 ? TIER_NAMES[v.tier]! : "Air";
+      points = `+${fmt(v.points)}`;
+      const rolls = v.rolls === 1 ? "1 roll" : v.rolls > 1 ? `${v.rolls} rolls` : "";
+      sub = now - perfectAt < 700 ? "Perfect roll" : [`${v.time.toFixed(1)} s`, rolls].filter(Boolean).join(", ");
+      kind = v.tier >= 1 ? "hot" : "air";
+    } else if (v.phase === "result" && v.result) {
+      const r = v.result;
+      if (r.wiped) {
+        tier = "Wiped out";
+        points = "+0";
+        sub = `Best ${fmt(v.best)}`;
+        kind = "wiped";
+      } else {
+        tier = r.tier >= 0 ? TIER_NAMES[r.tier]! : "Air";
+        points = `+${fmt(r.points)}`;
+        sub = `${r.clean ? "Clean landing" : "Landed"}, best ${fmt(v.best)}`;
+        kind = r.points >= v.best && r.points > 0 ? "best" : "done";
+      }
+    }
+    const key = `${kind}|${tier}|${points}|${sub}`;
+    if (key === last) return;
+    last = key;
+    airHud.el.hidden = !kind;
+    airHud.el.dataset.kind = kind;
+    airHud.tier.textContent = tier;
+    airHud.pts.textContent = points;
+    airHud.sub.textContent = sub;
+  };
+  raf = requestAnimationFrame(draw);
+  return () => {
+    cancelAnimationFrame(raf);
+    airHud.el.hidden = true;
+  };
 }
 
 const boardChip = (() => {
@@ -772,6 +849,7 @@ async function tryMainThread(
   sim.stop();
   note.hidden = true;
   const stopSound = startPageSound(room, r.demo, () => benchBusy);
+  const stopAir = watchAir(() => r.demo.air);
   const tuner = createLab(r);
   lab.connect((p) => tuner.set(p));
   const labTimer = setInterval(() => lab.update(tuner.report()), 500);
@@ -881,6 +959,7 @@ async function tryMainThread(
     benchBusy = true;
     showBenchRunning();
     r.demo.setGrassWide(false);
+    r.demo.setStunts(false);
     void runBench(r, { kind: "quick" })
       .then((rows) =>
         showBenchTable(
@@ -892,6 +971,7 @@ async function tryMainThread(
       )
       .finally(() => {
         r.demo.setGrassWide(true);
+        r.demo.setStunts(true);
         benchBusy = false;
       });
   }
@@ -909,6 +989,7 @@ async function tryMainThread(
       lab.disconnect();
       stopAuto();
       stopSound();
+      stopAir();
       stopControls();
       resize.disconnect();
       dash?.destroy();

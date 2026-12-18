@@ -60,6 +60,10 @@ export function startPageSound(room: Room, host: SoundHost, busy: () => boolean)
     () => !!s.ctx && !quiet(),
   );
 
+  // An iPhone's silent switch mutes web pages' sound, whatever the volume.
+  const ios =
+    typeof navigator !== "undefined" &&
+    (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
   const show = () => {
     const note = !s.settings.on
       ? null
@@ -69,7 +73,9 @@ export function startPageSound(room: Room, host: SoundHost, busy: () => boolean)
           ? "Starts on your first tap"
           : !s.ready
             ? "Starting"
-            : null;
+            : ios
+              ? "No sound? Turn off the silent switch"
+              : null;
     room.patch({
       canSound: true,
       soundOn: s.settings.on,

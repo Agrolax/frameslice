@@ -212,3 +212,15 @@ body.has-touchpad .touchpad-hint { bottom: auto; top: 72px; }
 .stage-stats { position:absolute; left:16px; top:16px; z-index:3; min-width:168px; padding:8px 12px; display:grid; gap:2px; background:rgba(29,29,29,.86); border:1px solid var(--line); border-radius:4px; color:#e6e6e6; font:13px/20px "IBM Plex Sans", system-ui, sans-serif; pointer-events:none; }
 body.has-touchpad .stage-stats { top:72px; }
 body.has-touchpad .stage-stats ~ .touchpad-hint, body.has-touchpad .fsx-stage-host:has(.stage-stats) .touchpad-hint { display:none; }
+
+/* Ours: the air-time score, top middle of the scene. */
+.air-hud { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 3; min-width: 168px; padding: 8px 14px;
+  background: rgba(43, 43, 43, 0.92); border: 1px solid #3d3d3d; border-radius: 6px; color: #e6e6e6; pointer-events: none;
+  font-family: var(--sans); text-align: center; }
+.air-hud[hidden] { display: none; }
+.air-hud-top { display: flex; align-items: baseline; justify-content: center; gap: 12px; }
+.air-hud-tier { font: 600 16px/24px var(--sans); }
+.air-hud-points { font: 600 16px/24px var(--sans); font-variant-numeric: tabular-nums; color: #e8833a; }
+.air-hud-sub { font-size: 12px; line-height: 16px; color: #a8a8a8; font-variant-numeric: tabular-nums; }
+.air-hud[data-kind='hot'] .air-hud-tier, .air-hud[data-kind='best'] .air-hud-tier { color: #e8833a; }
+.air-hud[data-kind='wiped'] .air-hud-points { color: #a8a8a8; }

@@ -174,15 +174,26 @@ export class Synth {
     return this.settings.on && this.settings.volume > 0;
   }
 
-  /** Waits for the first tap or key anywhere on the page, then starts the audio. */
+  /**
+   * Waits for a tap or key anywhere on the page, then starts the audio. It
+   * keeps listening until the audio really runs: iPhone Safari only lets a
+   * touch's end (or a click) start sound, not the moment the finger lands,
+   * and it can suspend the audio again when the page is hidden or a call
+   * comes in.
+   */
   unlockOnGesture(target: EventTarget = globalThis): void {
+    const events = ["pointerdown", "pointerup", "touchend", "click", "keydown"];
     const go = () => {
+      if (this.ctx?.state === "running") return;
       this.unlock();
-      for (const e of ["pointerdown", "keydown", "touchend"])
-        target.removeEventListener(e, go, true);
+      // resume() settles a moment later; check again then.
+      setTimeout(() => this.emit(), 100);
     };
-    for (const e of ["pointerdown", "keydown", "touchend"])
-      target.addEventListener(e, go, true);
+    for (const e of events) target.addEventListener(e, go, true);
+    if (typeof document !== "undefined")
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && this.ctx && this.ctx.state !== "running") void this.ctx.resume().catch(() => {});
+      });
   }
 
   unlock(): void {
@@ -201,8 +212,21 @@ export class Synth {
       comp.release.value = 0.2;
       this.master.connect(comp).connect(ctx.destination);
       this.noise = new NoiseMaker(ctx.sampleRate);
+      ctx.addEventListener("statechange", () => this.emit());
     }
-    if (this.ctx.state === "suspended") void this.ctx.resume();
+    const ctx = this.ctx;
+    if (ctx.state !== "running") {
+      // iPhone Safari wants a sound started inside the tap itself: a silent one will do.
+      try {
+        const src = ctx.createBufferSource();
+        src.buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
+        src.connect(ctx.destination);
+        src.start(0);
+      } catch {
+        /* ignore */
+      }
+      void ctx.resume().catch(() => {});
+    }
     this.emit();
   }
 

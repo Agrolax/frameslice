@@ -11,7 +11,10 @@
  * - Air and landings: wind rises with speed and in the air; landing is a
  *   thud, a crunch and a spring creak, louder after a longer flight.
  * - Self-righting: a whoosh then a bump.
- * - Barrel roll: a whoosh that swings across, one per roll.
+ * - Barrel roll: a whoosh that swings across, one per roll, and a rising
+ *   thump for its kick upwards; a bright ping when it is well timed.
+ * - Air-time score: a soft chime each time the jump reaches a new tier, two
+ *   rising notes when the landing scores, a falling one after a wipe-out.
  * - Weather: rain on the ground, thunder after each strike, cold wind in snow,
  *   and a faint breeze over the fields the rest of the time.
  */
@@ -30,8 +33,13 @@ export interface SoundState {
   /** Vertical speed, m/s (negative falling). */
   vy: number;
   flips: number;
-  /** Barrel rolls so far. */
+  /** Barrel rolls so far, and the well-timed ones. */
   rolls: number;
+  perfects?: number;
+  /** The air-time tier reached in this jump (-1 none), jumps scored so far, and whether the last one ended in a wipe-out. */
+  tier?: number;
+  scored?: number;
+  wiped?: boolean;
   muddy: boolean;
   /** 0..1 */
   rain: number;
@@ -71,6 +79,9 @@ export class JeepSound {
   private airTime = 0;
   private flips = -1;
   private rolls = -1;
+  private perfects = -1;
+  private tier = -1;
+  private scored = -1;
   private strikes = -1;
   private splashIn = 0;
   private clock = 0;
@@ -155,7 +166,37 @@ export class JeepSound {
       synth.burst({ colour: "pink", type: "bandpass", freq: 700, freqEnd: 2600, q: 1.6, level: 0.2, attack: 0.08, decay: 0.28, pan: -0.7 });
       synth.burst({ colour: "white", type: "bandpass", freq: 2400, freqEnd: 600, q: 1.4, level: 0.16, attack: 0.06, decay: 0.3, delay: 0.2, pan: 0.7 });
     }
+    if (this.rolls >= 0 && s.rolls > this.rolls) {
+      // The kick: a low thump that rises, with air rushing up behind it.
+      synth.tone({ freq: 70, freqEnd: 150, level: 0.22, attack: 0.01, decay: 0.22 });
+      synth.burst({ colour: "pink", type: "bandpass", freq: 300, freqEnd: 1400, q: 0.9, level: 0.16, attack: 0.02, decay: 0.35 });
+    }
     this.rolls = s.rolls;
+    const perfects = s.perfects ?? 0;
+    if (this.perfects >= 0 && perfects > this.perfects) {
+      synth.tone({ type: "triangle", freq: 1320, level: 0.07, decay: 0.12 });
+      synth.tone({ type: "triangle", freq: 1980, level: 0.06, decay: 0.18, delay: 0.06 });
+    }
+    this.perfects = perfects;
+
+    // --- Air-time score -----------------------------------------------------------
+    const tier = s.tier ?? -1;
+    if (tier > this.tier && tier >= 1) {
+      const f = [660, 784, 988, 1175][Math.min(3, tier)]!;
+      synth.tone({ type: "triangle", freq: f, level: 0.06, decay: 0.3 });
+      synth.tone({ type: "sine", freq: f * 2, level: 0.025, decay: 0.22, delay: 0.03 });
+    }
+    this.tier = tier;
+    const scored = s.scored ?? 0;
+    if (this.scored >= 0 && scored > this.scored) {
+      if (s.wiped) {
+        synth.tone({ freq: 260, freqEnd: 120, level: 0.07, decay: 0.4, delay: 0.1 });
+      } else {
+        synth.tone({ type: "triangle", freq: 880, level: 0.06, decay: 0.14, delay: 0.05 });
+        synth.tone({ type: "triangle", freq: 1320, level: 0.06, decay: 0.24, delay: 0.15 });
+      }
+    }
+    this.scored = scored;
 
     // --- Weather ----------------------------------------------------------------
     b.rain.set(s.rain * 0.2, 2600, 0.4);
