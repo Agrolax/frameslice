@@ -1,6 +1,6 @@
 /**
  * Things that sit on the road itself, at fixed places along it: jump ramps,
- * speed camera gantries and tunnels. Each is found from its index along the
+ * and speed camera gantries. Each is found from its index along the
  * road with a hash, so every part of the code (the "landmarks" job that
  * builds them, the jeep that drives over a ramp, the camera that reads the
  * jeep's speed) agrees on where they are without sharing any state.
@@ -20,11 +20,6 @@ export const CAMERA_STEP = 640;
 /** The speed limit the cameras read against (km/h). */
 export const SPEED_LIMIT_KMH = 60;
 
-export const TUNNEL_STEP = 900;
-export const TUNNEL_LENGTH = 42;
-/** Distance between the arch pieces of a tunnel. */
-export const TUNNEL_PIECE = 3;
-
 /** The z of road feature `i` of a kind, or null when that slot is empty. */
 function slot(
   world: World,
@@ -43,39 +38,7 @@ export function rampZ(world: World, i: number): number | null {
 }
 
 export function cameraZ(world: World, i: number): number | null {
-  const z = slot(world, i, CAMERA_STEP, 330, 0.8, 23);
-  // Keep a camera clear of a tunnel.
-  return z !== null && tunnelAround(world, z) === null ? z : null;
-}
-
-/** Where tunnel `i` starts along z, or null. */
-export function tunnelStart(world: World, i: number): number | null {
-  const z = slot(world, i, TUNNEL_STEP, 560, 0.6, 37);
-  // A ramp in a tunnel would put the jeep into the roof.
-  if (z === null) return null;
-  for (const r of featuresIn(
-    world,
-    z - 20,
-    z + TUNNEL_LENGTH + 20,
-    RAMP_STEP,
-    rampZ,
-  ))
-    if (r) return null;
-  return z;
-}
-
-/** The tunnel (start z, index) that covers z, if any. */
-export function tunnelAround(
-  world: World,
-  z: number,
-): { start: number; index: number } | null {
-  const i = Math.floor((z - 560) / TUNNEL_STEP);
-  for (const k of [i, i + 1]) {
-    const s = tunnelStart(world, k);
-    if (s !== null && z >= s - 6 && z <= s + TUNNEL_LENGTH + 6)
-      return { start: s, index: k };
-  }
-  return null;
+  return slot(world, i, CAMERA_STEP, 330, 0.8, 23);
 }
 
 /** Every feature z of a kind between z0 and z1. */

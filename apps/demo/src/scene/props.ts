@@ -36,7 +36,6 @@ import {
 import { Kit, planKit, type KitKind } from "./kit";
 import { PALETTE, linear } from "./palette";
 import { hash2, type World } from "./terrain";
-import { tunnelAround } from "./road";
 
 type RGB = readonly [number, number, number];
 
@@ -305,13 +304,6 @@ export class Props {
     const d = this.opts.density;
     const x0 = c.cx * CHUNK_SIZE;
     const z0 = c.cz * CHUNK_SIZE;
-    // Nothing grows on a tunnel's banks: a tree there would poke through the roof.
-    const tunnelNear =
-      tunnelAround(w, z0) !== null ||
-      tunnelAround(w, z0 + CHUNK_SIZE) !== null ||
-      tunnelAround(w, z0 + CHUNK_SIZE / 2) !== null;
-    const clear = (x: number, z: number) =>
-      !tunnelNear || !tunnelAround(w, z) || Math.abs(w.roadDistance(x, z)) > 14;
     for (let j = 0; j < cells; j++) {
       for (let i = 0; i < cells; i++) {
         const gx = c.cx * cells + i;
@@ -321,7 +313,7 @@ export class Props {
         {
           const x = x0 + (i + 0.15 + 0.7 * h(1)) * cell;
           const z = z0 + (j + 0.15 + 0.7 * h(2)) * cell;
-          if (w.canGrow(x, z) && clear(x, z)) {
+          if (w.canGrow(x, z)) {
             const fo = w.forest(x, z);
             const ny = w.normalY(x, z, 1.5);
             const p = fo > 0.52 ? 0.45 + (fo - 0.52) * 1.6 : 0.04;
@@ -339,7 +331,6 @@ export class Props {
           const z = z0 + (j + h(9)) * cell;
           if (
             w.canGrow(x, z) &&
-            clear(x, z) &&
             h(10) < (0.2 + w.forest(x, z) * 0.25) * d &&
             w.normalY(x, z) > 0.78
           ) {
@@ -366,7 +357,6 @@ export class Props {
           const p = ny < 0.86 ? 0.45 : 0.09;
           if (
             Math.abs(w.roadDistance(x, z)) > 4.2 &&
-            clear(x, z) &&
             h(16) < p * d
           ) {
             const big = h(17) > 0.85;
@@ -396,7 +386,7 @@ export class Props {
                 hash2(gx * 13 + k, gz * 17 + m, w.seed + 4241);
               const x = cx + (q(1) - 0.5) * 3;
               const z = cz + (q(2) - 0.5) * 3;
-              if (Math.abs(w.roadDistance(x, z)) < 3.2 || !clear(x, z))
+              if (Math.abs(w.roadDistance(x, z)) < 3.2)
                 continue;
               const y = w.height(x, z);
               const s = this.slot(owned, f.flowers);
@@ -417,7 +407,6 @@ export class Props {
     }
     // The kit: landmarks, things along the road, small things on the grass.
     for (const p of planKit(w, c.cx, c.cz, CHUNK_SIZE, d)) {
-      if (!clear(p.x, p.z)) continue;
       const pool = this.kit.pools[p.kind];
       const s = this.slot(owned, pool);
       if (s < 0) continue;

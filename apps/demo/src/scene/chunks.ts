@@ -24,7 +24,7 @@ export interface Chunk {
   mesh: Mesh | null;
   /** Set by the props job once trees and rocks stand on this chunk. */
   propsPlaced: boolean;
-  /** Set by the landmarks job once turbines, ramps, cameras and tunnels stand on this chunk. */
+  /** Set by the landmarks job once turbines, ramps and cameras stand on this chunk. */
   landmarksPlaced: boolean;
   /** How much snow the seasons job has laid on this chunk so far (0..1). */
   snow: number;

@@ -148,7 +148,7 @@ export const JOB_EFFECTS: Readonly<Record<JobName, string>> = {
   bloom: "the glow around bright things freezes in place",
   weather: "rain and snow freeze in the air and no new lightning strikes begin",
   landmarks:
-    "no new turbines, lighthouses, ramps, speed cameras or tunnels appear, the lighthouse beam stops turning and the speed camera misses the jeep",
+    "no new turbines, lighthouses, ramps or speed cameras appear, the lighthouse beam stops turning and the speed camera misses the jeep",
   decals:
     "the jeep stops leaving skid marks and mud, and its dirt stops changing",
   seasons:

@@ -1,6 +1,6 @@
 /**
  * The "landmarks" job's world: wind turbines, lighthouses, jump ramps, speed
- * camera gantries and tunnels (ours, nothing alive). The job does three things,
+ * camera gantries (ours, nothing alive). The job does three things,
  * all real CPU work with visible results:
  *
  *   1. Builds landmarks on new ground chunks (planLandmarks in kit.ts), into the

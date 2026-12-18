@@ -62,14 +62,9 @@ import {
   RAMP_HEIGHT,
   RAMP_LENGTH,
   RAMP_STEP,
-  TUNNEL_LENGTH,
-  TUNNEL_PIECE,
-  TUNNEL_STEP,
   cameraZ,
   featuresIn,
   rampZ,
-  tunnelAround,
-  tunnelStart,
 } from "./road";
 
 type RGB = readonly [number, number, number];
@@ -240,7 +235,6 @@ const EARTH = C(0x8a6a45);
 const STEEL = C(0x6d7178);
 const SIGN = C(0xfbf7ef);
 const INK = C(0x222222);
-const TUNNEL_LIGHT = C(0xffe6a8);
 
 // ------------------------------------------------------------------ shapes
 
@@ -1160,101 +1154,6 @@ export function gantryGeometry(): BufferGeometry {
   return b.build();
 }
 
-/** Half the inside width of a tunnel, wall to wall. */
-export const TUNNEL_HALF = 5.6;
-
-/**
- * One piece of a cut-and-cover tunnel, `depth` long along the road (local z):
- * concrete walls, an arched roof with a light in it, and a grass bank over it.
- */
-export function tunnelGeometry(depth: number): BufferGeometry {
-  const b = new Builder();
-  const W = TUNNEL_HALF;
-  const wallH = 4.2;
-  for (const s of [-1, 1]) {
-    b.add(
-      new BoxGeometry(0.7, wallH, depth),
-      at(s * (W + 0.35), wallH / 2, 0),
-      CONCRETE,
-    );
-    // The bank outside the wall: earth sides, grass on top.
-    b.add(
-      new BoxGeometry(7, 1.4, depth),
-      at(s * (W + 3.4), wallH + 0.2, 0, 0, 0, -s * 0.62),
-      EARTH,
-      { top: TURF },
-    );
-  }
-  // The roof: an elliptic arch from wall to wall, in segments.
-  const n = 9;
-  const rise = 2.6;
-  for (let i = 0; i < n; i++) {
-    const a0 = (i / n) * Math.PI;
-    const a1 = ((i + 1) / n) * Math.PI;
-    const x0 = Math.cos(a0) * (W + 0.35);
-    const y0 = wallH + Math.sin(a0) * rise;
-    const x1 = Math.cos(a1) * (W + 0.35);
-    const y1 = wallH + Math.sin(a1) * rise;
-    const len = Math.hypot(x1 - x0, y1 - y0) + 0.08;
-    b.add(
-      new BoxGeometry(len, 0.7, depth),
-      at((x0 + x1) / 2, (y0 + y1) / 2, 0, 0, 0, Math.atan2(y1 - y0, x1 - x0)),
-      CONCRETE,
-    );
-  }
-  // Grass over the top.
-  b.add(
-    new BoxGeometry(2 * W + 3, 1.0, depth),
-    at(0, wallH + rise + 0.6, 0),
-    EARTH,
-    { top: TURF },
-  );
-  b.add(
-    new BoxGeometry(2 * W - 1.5, 1.0, depth),
-    at(0, wallH + rise - 0.1, 0),
-    EARTH,
-    { top: TURF },
-  );
-  // A strip light in the crown.
-  b.add(
-    new BoxGeometry(0.5, 0.08, depth * 0.55),
-    at(0, wallH + rise - 0.4, 0),
-    TUNNEL_LIGHT,
-    { glow: 1 },
-  );
-  return b.build();
-}
-
-/** The stone face at each end of a tunnel. */
-export function portalGeometry(): BufferGeometry {
-  const b = new Builder();
-  const W = TUNNEL_HALF;
-  for (const s of [-1, 1])
-    b.add(
-      new BoxGeometry(1.4, 7.6, 1.2),
-      at(s * (W + 0.7), 3.8, 0),
-      CONCRETE_DARK,
-      { top: TURF },
-    );
-  b.add(new BoxGeometry(2 * W + 2.8, 1.6, 1.2), at(0, 7.8, 0), CONCRETE_DARK, {
-    top: TURF,
-  });
-  // Black and yellow stripes on the lintel's lower edge.
-  for (let i = 0; i < 12; i++) {
-    b.add(
-      new BoxGeometry((2 * W) / 12, 0.3, 0.05),
-      at(-W + (i + 0.5) * ((2 * W) / 12), 7.0, -0.62),
-      i % 2 ? INK : BAND,
-    );
-    b.add(
-      new BoxGeometry((2 * W) / 12, 0.3, 0.05),
-      at(-W + (i + 0.5) * ((2 * W) / 12), 7.0, 0.62),
-      i % 2 ? INK : BAND,
-    );
-  }
-  return b.build();
-}
-
 export const FLOWER_PALETTES = {
   pink: [C(0xff8fb3), C(0xffc2d4)],
   gold: [C(0xffd23f), C(0xff9f43)],
@@ -1293,8 +1192,6 @@ export const KIT_KINDS = [
   "lighthouse",
   "ramp",
   "gantry",
-  "tunnel",
-  "portal",
 ] as const;
 /** The fun spots near the road, in the spirit of the objects in Bruno's folio. */
 export const FUN_KINDS = [
@@ -1314,8 +1211,6 @@ export const LANDMARK_KINDS = [
   "lighthouse",
   "ramp",
   "gantry",
-  "tunnel",
-  "portal",
 ] as const satisfies readonly KitKind[];
 export type LandmarkKind = (typeof LANDMARK_KINDS)[number];
 
@@ -1442,14 +1337,6 @@ const KINDS: Record<KitKind, KindSpec> = {
     shadows: true,
   },
   gantry: { geometry: gantryGeometry, perChunk: 0.3, shadows: true },
-  tunnel: {
-    geometry: () => tunnelGeometry(TUNNEL_PIECE + 0.12),
-    perChunk: 3.2,
-    glowAlways: true,
-    glowGain: 2.2,
-    shadows: true,
-  },
-  portal: { geometry: portalGeometry, perChunk: 0.3, shadows: true },
 };
 
 export interface KitOptions {
@@ -1606,9 +1493,8 @@ export const FENCE_STEP = 2.5;
 /** Spacing of lamps along the road. */
 export const LAMP_STEP = 72;
 
-/** Whether z is in a tunnel or beside a speed camera's posts, where fences and lamps would clash. */
+/** Whether z is beside a speed camera's posts, where fences and lamps would clash. */
 export function onRoadFeature(world: World, z: number): boolean {
-  if (tunnelAround(world, z)) return true;
   for (const c of featuresIn(world, z - 3, z + 3, CAMERA_STEP, cameraZ))
     if (Math.abs(c - z) < 3) return true;
   return false;
@@ -1617,7 +1503,7 @@ export function onRoadFeature(world: World, z: number): boolean {
 /**
  * Where the "landmarks" job puts things on one chunk: wind turbines in rows
  * on the high ground, now and then a lighthouse on a rise, and the road's own
- * features (jump ramps, speed camera gantries and tunnels, from road.ts).
+ * features (jump ramps and speed camera gantries, from road.ts).
  * Pure and deterministic, like planKit.
  */
 export function planLandmarks(
@@ -1679,7 +1565,7 @@ export function planLandmarks(
       });
     }
   }
-  // On the road: ramps, speed cameras, tunnels. Local +z of each points along the road.
+  // On the road: ramps and speed cameras. Local +z of each points along the road.
   const along = (kind: KitKind, z: number) => {
     const x = world.roadX(z);
     if (inside(x, z))
@@ -1696,22 +1582,6 @@ export function planLandmarks(
     along("ramp", z);
   for (const z of featuresIn(world, z0, z0 + size, CAMERA_STEP, cameraZ))
     along("gantry", z);
-  for (const s0 of featuresIn(
-    world,
-    z0 - TUNNEL_LENGTH - 1,
-    z0 + size,
-    TUNNEL_STEP,
-    tunnelStart,
-  )) {
-    for (
-      let z = s0 + TUNNEL_PIECE / 2;
-      z < s0 + TUNNEL_LENGTH;
-      z += TUNNEL_PIECE
-    )
-      along("tunnel", z);
-    along("portal", s0);
-    along("portal", s0 + TUNNEL_LENGTH);
-  }
   return out;
 }
 
