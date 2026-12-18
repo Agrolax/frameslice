@@ -17,6 +17,7 @@
  */
 import {
   FCFS,
+  Governor,
   PriorityAging,
   RoundRobin,
   SJF,
@@ -24,6 +25,7 @@ import {
   type Adapter,
   type BatchResult,
   type FrameRecord,
+  type GovPolicy,
   type PCB,
   type Policy,
 } from '@frameslice/core';
@@ -136,7 +138,20 @@ export interface FrameStats {
 
 export type Mode = 'scheduled' | 'baseline';
 
+/** What the governor is doing, for a panel or a log. */
+export interface GovernorState {
+  on: boolean;
+  load: string;
+  reason: string;
+  switches: { atMs: number; from: PolicyName; to: PolicyName; reason: string }[];
+}
+
+const FROM_GOV: Record<GovPolicy, PolicyName> = { FCFS: 'fcfs', 'Round Robin': 'rr', SJF: 'sjf', 'Priority + aging': 'priority-aging' };
+const TO_GOV: Partial<Record<PolicyName, GovPolicy>> = { fcfs: 'FCFS', rr: 'Round Robin', sjf: 'SJF', 'priority-aging': 'Priority + aging' };
+
 export interface CreateOptions {
+  /** Start with the governor on: it picks the policy from the load (see @frameslice/core's Governor). Default false. */
+  governor?: boolean;
   /** Frame budget the batch is planned against, in ms. Default 10. */
   budgetMs?: number;
   policy?: PolicyName;
@@ -209,6 +224,10 @@ export class Kit {
   readonly core: Scheduler;
   mode: Mode = 'scheduled';
   paused = false;
+  private gov: Governor | null = null;
+  private govNextAt = 0;
+  private govLastFrame = -1;
+  private readonly govLog: GovernorState['switches'] = [];
   /** Longest frame since the last resetStats(), with the jobs that ran before it. */
   worst: WorstFrame = { gapMs: 0, workMs: 0, jobs: [] };
   private frameJobs: Array<[string, number]> = [];
@@ -239,6 +258,7 @@ export class Kit {
       traceLimit: 600,
       oversizeWaitFrames: 30,
     });
+    if (opts.governor) this.governor = true;
   }
 
   get policy(): PolicyName {
@@ -257,6 +277,46 @@ export class Kit {
   get frame(): number {
     return this.frameNo;
   }
+  /**
+   * The governor: every half second it reads the frames the scheduler planned
+   * and switches the policy to suit the load (light FCFS, medium Round Robin,
+   * heavy SJF on trial, Priority + aging when a job starves). It is the same
+   * Governor class the main Frameslice app uses.
+   */
+  get governor(): boolean {
+    return this.gov !== null;
+  }
+  set governor(on: boolean) {
+    if (on === this.governor) return;
+    this.gov = on ? new Governor(TO_GOV[this.policyName] ?? 'Priority + aging') : null;
+    this.govLastFrame = this.core.getTrace().at(-1)?.frame ?? -1;
+    this.govNextAt = this.now() + 500;
+  }
+  get governorState(): GovernorState {
+    return { on: this.governor, load: this.gov?.load ?? '', reason: this.gov?.reason ?? 'Off: the policy stays as chosen', switches: [...this.govLog] };
+  }
+
+  private governorStep(t: number): void {
+    if (!this.gov || this.mode !== 'scheduled' || this.paused || t < this.govNextAt) return;
+    this.govNextAt = t + 500;
+    const fresh = this.core.getTrace().filter(r => r.frame > this.govLastFrame);
+    if (!fresh.length) return;
+    this.govLastFrame = fresh.at(-1)!.frame;
+    const iv = this.intervals;
+    const sorted = [...iv].sort((a, b) => a - b);
+    const p95 = sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))]! : 0;
+    const late = iv.filter(g => g > this.displayMs * 1.5).length;
+    const step = this.gov.observe(t, fresh, this.core.getJobs(), { p95Ms: p95, targetMs: this.displayMs, missShare: iv.length ? late / iv.length : 0 });
+    const want = FROM_GOV[step.policy];
+    if (want !== this.policyName) {
+      this.govLog.push({ atMs: t, from: this.policyName, to: want, reason: step.reason });
+      if (this.govLog.length > 20) this.govLog.shift();
+      // Not the public setter: a switch must not reset the stats a bench is reading.
+      this.policyName = want;
+      this.core.policy = makePolicy(want);
+    }
+  }
+
   get isBenching(): boolean {
     return this.benching;
   }
@@ -345,6 +405,7 @@ export class Kit {
     } else {
       this.core.settleNow();
       rec = this.core.tick();
+      this.governorStep(t);
     }
 
     for (const e of this.entries.values()) {

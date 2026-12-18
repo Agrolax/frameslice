@@ -72,3 +72,38 @@ describe('@frameslice/kit panel verdict', () => {
     expect(verdict([row('baseline', 1, 60, 40)], 10)).toBe('');
   });
 });
+
+describe('@frameslice/kit governor', () => {
+  it('keeps the policy while frames are on time', async () => {
+    let t = 0;
+    const fs = createScheduler({ budgetMs: 4, policy: 'fcfs', now: () => t, governor: true });
+    fs.submit({ name: 'draw', mandatory: true, run: () => { t += 1; } });
+    for (let i = 0; i < 6; i++) fs.submit({ name: 'j' + i, priority: i, costHintMs: 2, run: () => { t += 2; } });
+    for (let i = 0; i < 300; i++) {
+      fs.tick();
+      await new Promise(r => setTimeout(r, 0));
+      t += 13;
+    }
+    expect(fs.policy).toBe('fcfs');
+    expect(fs.governorState.reason).toContain('on time');
+  });
+  it('holds while frames are on time, switches when they are late, and logs why', async () => {
+    let t = 0;
+    const fs = createScheduler({ budgetMs: 4, policy: 'fcfs', now: () => t, governor: true });
+    expect(fs.governor).toBe(true);
+    fs.submit({ name: 'draw', mandatory: true, run: () => { t += 1; } });
+    for (let i = 0; i < 6; i++) fs.submit({ name: 'j' + i, priority: i, costHintMs: 2, run: () => { t += 2; } });
+    for (let i = 0; i < 400; i++) {
+      fs.tick();
+      await new Promise(r => setTimeout(r, 0));
+      t += 30; // frames come late, so the governor acts
+    }
+    const g = fs.governorState;
+    expect(g.switches.length).toBeGreaterThan(0);
+    expect(g.switches[0]!.from).toBe('fcfs');
+    expect(fs.policy).not.toBe('fcfs');
+    expect(g.reason.length).toBeGreaterThan(0);
+    fs.governor = false;
+    expect(fs.governorState.on).toBe(false);
+  });
+});

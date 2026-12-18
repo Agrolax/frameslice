@@ -81,6 +81,7 @@ export function createPanel(kit: Kit, opts: PanelOptions = {}): Panel {
   const ctl = {
     mode: kit.mode as Mode,
     policy: kit.policy as PolicyName,
+    governor: kit.governor,
     budget: kit.budgetMs,
     paused: kit.paused,
     pressure: 1,
@@ -89,9 +90,12 @@ export function createPanel(kit: Kit, opts: PanelOptions = {}): Panel {
   };
   s.add(ctl, 'mode', { Scheduled: 'scheduled', 'No scheduler': 'baseline' }).name('Mode').onChange((v: Mode) => (kit.mode = v)).listen();
   s.add(ctl, 'policy', policyOptions).name('Policy').onChange((v: PolicyName) => {
+    // Picking a policy by hand turns the governor off, or it would switch straight back.
+    kit.governor = false;
     kit.policy = v;
     kit.resetStats();
   }).listen();
+  s.add(ctl, 'governor').name('Auto policy (governor)').onChange((v: boolean) => (kit.governor = v)).listen();
   s.add(ctl, 'budget', 1, 20, 0.5).name('Budget (ms)').onChange((v: number) => (kit.budgetMs = v)).listen();
   s.add(ctl, 'paused').name('Pause optional jobs').onChange((v: boolean) => (kit.paused = v)).listen();
   s.add(ctl, 'pressure', 1, 12, 1).name('Pressure (all jobs)').onChange((v: number) => {
@@ -112,6 +116,7 @@ export function createPanel(kit: Kit, opts: PanelOptions = {}): Panel {
     const st = kit.stats();
     ctl.mode = kit.mode;
     ctl.policy = kit.policy;
+    ctl.governor = kit.governor;
     ctl.budget = kit.budgetMs;
     ctl.paused = kit.paused;
     const rows = st.jobs
@@ -124,6 +129,7 @@ export function createPanel(kit: Kit, opts: PanelOptions = {}): Panel {
     liveBox.innerHTML =
       `<div>${st.fps.toFixed(0)} fps · p95 ${st.p95Ms.toFixed(1)} ms · ${st.missesPerMin} late/min</div>` +
       `<div class="fs-muted">Jobs ${st.workMs.toFixed(2)} ms per frame of ${kit.budgetMs} ms budget${kit.isBenching ? ' · bench running' : ''}</div>` +
+      (kit.governor ? `<div class="fs-muted">Governor: ${esc(kit.governorState.reason)}</div>` : '') +
       `<div class="fs-row fs-head" style="margin-top:6px"><span>Job</span><span>Ran</span><span>ms</span><span>Wait</span></div>${rows}` +
       `<div class="fs-muted" style="margin-top:4px">Ran: share of the last ${st.window} frames. Wait: frames it had work but was not picked.</div>`;
   };
@@ -165,6 +171,7 @@ export function createPanel(kit: Kit, opts: PanelOptions = {}): Panel {
       userAgent: navigator.userAgent,
       device: opts.info?.() ?? null,
       policy: kit.policy,
+      governor: kit.governorState,
       budgetMs: kit.budgetMs,
       rows: lastRows.map(r => ({ ...r, outsideMs: Math.max(0, r.avgMs - r.workMs) })),
     };
@@ -233,6 +240,7 @@ function addAssistant(gui: GUI, kit: Kit, a: AssistantOptions) {
       case 'set_policy': {
         const p = String(args.policy) as PolicyName;
         if (!(p in POLICIES)) return { error: 'unknown policy' };
+        kit.governor = false;
         kit.policy = p;
         kit.resetStats();
         return { ok: true, policy: POLICIES[p] };

@@ -56,8 +56,10 @@ const rendererParam = params.get('renderer');
 const keepWebGPU = rendererParam === 'webgpu';
 /** ?quality=low for weak integrated GPUs: phone-sized scenery, fewer grass blades, smaller shadows, pixel ratio 1. */
 const qualityParam = params.get('quality');
-const lite = phone || qualityParam === 'low';
-const quality = lite ? 'low' : 'high';
+const low = qualityParam === 'low';
+/** Lighter scenery on phones and at ?quality=low. The grass stays full on phones: it is the look Md cares most about. */
+const lite = phone || low;
+const quality = low ? 'low' : phone ? 'phone (full grass)' : 'high';
 
 /** What Bruno's grass and the jeep code need to know about our ground. */
 const world: World = {
@@ -90,7 +92,7 @@ async function main(): Promise<void> {
   const shading = look.shading;
 
   // ---- ground, shared by both areas ---------------------------------------
-  const grassSize = lite ? 44 : 52;
+  const grassSize = low ? 44 : 52;
   const grassCenter = uniform(new Vector2()).setGroup(renderGroup);
   const worldXZ = positionWorld.xz as unknown as Node<'vec2'>;
   const groundMat = defaultMaterial(shading, {
@@ -186,7 +188,7 @@ async function main(): Promise<void> {
   // ---- shared --------------------------------------------------------------
   const grass = new Grass(world, scene as unknown as Group, {
     size: grassSize,
-    subdivisions: lite ? 150 : 280,
+    subdivisions: low ? 150 : 280,
     shading,
     wind: islandFoliage.wind,
     perlin: islandFoliage.perlin,
@@ -880,7 +882,7 @@ function watchSpeed(backend: string, hud: Hud, fs: Kit) {
       q.set('renderer', 'webgl');
       q.set('auto', 'webgl');
       location.search = q.toString();
-    } else if (!lite && !qualityParam && ms > 40 && !tried.includes('low')) {
+    } else if (!low && !qualityParam && ms > 40 && !tried.includes('low')) {
       sessionStorage.setItem('island-speed', tried + 'low');
       q.set('quality', 'low');
       q.set('auto', 'low');
