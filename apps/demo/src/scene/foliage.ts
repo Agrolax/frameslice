@@ -581,7 +581,7 @@ export class InstancePool {
 }
 
 /** Rotates a local (x, y, z) about the y axis by `a`. */
-function yaw(p: Node<"vec3">, a: Node<"float">): Node<"vec3"> {
+export function yaw(p: Node<"vec3">, a: Node<"float">): Node<"vec3"> {
   const c = cos(a);
   const s = sin(a);
   return vec3(

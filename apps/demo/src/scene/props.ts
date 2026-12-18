@@ -1,7 +1,9 @@
 /**
  * What grows on a chunk. Trees, bushes and flowers are Bruno Simon's from
  * folio-2025 (see foliage.ts): oak, birch and cherry trees with his trunks and
- * leaf balls, his bushes, his white flowers in clusters. Rocks are ours: one
+ * leaf balls, his bushes, his white flowers in clusters. A fourth tree, with
+ * leaf cards, is Misha Kiiatkin's from infinite-terrain (kiiatkin.ts), placed
+ * when its file loaded. Rocks are ours: one
  * InstancedMesh of hash-dented icosahedrons.
  *
  * Every kind lives in a fixed pool of instance slots; a chunk borrows slots
@@ -27,13 +29,14 @@ import { CHUNK_SIZE, type Chunk } from "./chunks";
 import { FOLIO_TREES } from "./folio-data";
 import {
   FolioFoliage,
+  InstancePool,
   TREE_KINDS,
   type FoliageKind,
-  type InstancePool,
   type ShadingContext,
   type TreeKind,
 } from "./foliage";
 import { Kit, planKit, type KitKind } from "./kit";
+import { terrainTreeMaterial, type TerrainTreeModel } from "./kiiatkin";
 import { PALETTE, linear } from "./palette";
 import { hash2, type World } from "./terrain";
 
@@ -69,7 +72,13 @@ const ROCK_TINTS: RGB[] = [
   lin(0xb3a898),
 ];
 
-export type PropKind = TreeKind | "bush" | "flowers" | "rock" | KitKind;
+export type PropKind =
+  | TreeKind
+  | "terrainTree"
+  | "bush"
+  | "flowers"
+  | "rock"
+  | KitKind;
 
 class Pool {
   readonly mesh: InstancedMesh;
@@ -135,6 +144,8 @@ export interface PropsOptions {
   shading: ShadingContext;
   /** 0 by day, 1 at night (lamps and embers glow). */
   night: Node<"float">;
+  /** Misha Kiiatkin's tree (kiiatkin.ts); without it only Bruno's three kinds grow. */
+  terrainTree?: TerrainTreeModel | null;
 }
 
 /** Leaf balls per tree kind, from his models. */
@@ -148,6 +159,8 @@ export class Props {
   readonly foliage: FolioFoliage;
   /** Basalt, fences, lamps, camps, windmills and the rest (kit.ts). */
   readonly kit: Kit;
+  /** Misha Kiiatkin's tree, or null when its file didn't load. */
+  readonly terrainTrees: InstancePool | null = null;
   private readonly rocks: Pool;
   private readonly rockGeo: BufferGeometry;
   private readonly owned = new Map<string, Owned[]>();
@@ -175,6 +188,20 @@ export class Props {
       },
       flowerCapacity: per(48),
     });
+    if (opts.terrainTree) {
+      const pool = new InstancePool(opts.terrainTree.geometry, per(5));
+      pool.mesh.material = terrainTreeMaterial(
+        opts.shading,
+        pool,
+        opts.terrainTree,
+        this.foliage.wind,
+        this.foliage.perlin,
+      );
+      pool.mesh.castShadow = opts.shadows;
+      pool.mesh.receiveShadow = true;
+      group.add(pool.mesh);
+      this.terrainTrees = pool;
+    }
 
     this.rockGeo = rockGeometry(3);
     const cap = per(12);
@@ -208,6 +235,7 @@ export class Props {
       oak: f.trunks.oak.used,
       birch: f.trunks.birch.used,
       cherry: f.trunks.cherry.used,
+      terrainTree: this.terrainTrees?.used ?? 0,
       bush: f.leaves.bush.used,
       flowers: f.flowers.used,
       rock: this.rocks.used,
@@ -260,6 +288,21 @@ export class Props {
       f.leaves[kind].set(slot, wx, y + ly * scale, wz, ls * scale, roll, y);
       i++;
     }
+  }
+
+  /** Misha Kiiatkin's tree: one instance, the shader does the rest. */
+  private terrainTree(
+    owned: Owned[],
+    x: number,
+    z: number,
+    scale: number,
+    yaw: number,
+  ): void {
+    const pool = this.terrainTrees!;
+    const s = this.slot(owned, pool);
+    if (s < 0) return;
+    const y = this.world.height(x, z) - 0.15;
+    pool.set(s, x, y, z, scale, yaw, y);
   }
 
   private rock(
@@ -319,9 +362,15 @@ export class Props {
             const p = fo > 0.52 ? 0.45 + (fo - 0.52) * 1.6 : 0.04;
             if (h(3) < p * d && ny > 0.8) {
               const r = h(4);
-              const kind: TreeKind =
-                r < 0.4 ? "oak" : r < 0.75 ? "birch" : "cherry";
-              this.tree(owned, kind, x, z, 0.8 + 0.35 * h(5), h(6) * 6.283);
+              const scale = 0.8 + 0.35 * h(5);
+              if (this.terrainTrees && r >= 0.78) {
+                this.terrainTree(owned, x, z, scale, h(6) * 6.283);
+              } else {
+                const q = this.terrainTrees ? r / 0.78 : r;
+                const kind: TreeKind =
+                  q < 0.4 ? "oak" : q < 0.75 ? "birch" : "cherry";
+                this.tree(owned, kind, x, z, scale, h(6) * 6.283);
+              }
             }
           }
         }
@@ -428,12 +477,19 @@ export class Props {
   /** Uploads changed instance buffers; call once per frame after place/release. */
   flush(): void {
     this.foliage.flush();
+    this.terrainTrees?.flush();
     this.kit.flush();
     this.rocks.flush();
   }
 
   dispose(): void {
     this.foliage.dispose();
+    if (this.terrainTrees) {
+      this.terrainTrees.mesh.removeFromParent();
+      this.terrainTrees.geometry.dispose();
+      (this.terrainTrees.mesh.material as MeshLambertNodeMaterial).dispose();
+      this.opts.terrainTree?.alpha.dispose();
+    }
     this.kit.dispose();
     this.rocks.mesh.removeFromParent();
     this.rocks.mesh.dispose();
