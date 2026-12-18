@@ -41,6 +41,46 @@ export interface GovernorSignals {
   frames: number;
   /** Of those, frames that had the scheduler's decisions to read work demand from. */
   decided: number;
+  /** Turns over the last 2 s: the optional job that got the fewest and the one that got the most. */
+  turns?: TurnSpread | null;
+}
+
+/** How evenly the optional jobs that wanted to run got their turns. */
+export interface TurnSpread {
+  least: string;
+  leastTurns: number;
+  most: string;
+  mostTurns: number;
+}
+
+/**
+ * Turns each optional job got in these frames, counting only jobs that asked
+ * to run at least once (a job with nothing to do is not short-changed).
+ */
+export function turnSpread(frames: readonly FrameRecord[]): TurnSpread | null {
+  const turns = new Map<string, number>();
+  for (const f of frames) {
+    if (f.deferred || !f.decisions) continue;
+    for (const d of f.decisions) {
+      if (d.mandatory || !ASKED.has(d.outcome)) continue;
+      turns.set(d.name, (turns.get(d.name) ?? 0) + (d.outcome === "ran" ? 1 : 0));
+    }
+  }
+  if (turns.size < 2) return null;
+  let least = "";
+  let most = "";
+  let lo = Infinity;
+  let hi = -1;
+  for (const [name, n] of turns) {
+    if (n < lo) (lo = n), (least = name);
+    if (n > hi) (hi = n), (most = name);
+  }
+  return { least, leastTurns: lo, most, mostTurns: hi };
+}
+
+/** Lopsided: the least-run job got under a third of the most-run job's turns. */
+export function lopsided(t: TurnSpread | null | undefined): boolean {
+  return !!t && t.mostTurns >= 6 && t.leastTurns * 3 < t.mostTurns;
 }
 
 export interface GovernorSwitch {
@@ -95,6 +135,9 @@ const LIGHT_IN = 0.6;
 const LIGHT_OUT = 0.75;
 const MISS_HEAVY = 0.1;
 const MISS_LIGHT = 0.02;
+
+/** Turns are counted over this window (ms). */
+const TURN_WINDOW_MS = 2000;
 
 const ASKED = new Set(["ran", "too-big", "behind-miss", "not-picked"]);
 
@@ -156,6 +199,8 @@ export class Governor {
   /** Smoothed demand and miss rate, so one odd half second does not flip the policy. */
   private demandAvg: number | null = null;
   private missAvg: number | null = null;
+  /** Frames of the last 2 s, for counting turns. */
+  private recent: { t: number; f: FrameRecord }[] = [];
 
   constructor(
     start: GovPolicy = "Priority + aging",
@@ -191,6 +236,10 @@ export class Governor {
     if (this.lastSwitchMs === Number.NEGATIVE_INFINITY)
       this.lastSwitchMs = nowMs;
     const raw = readSignals(frames, jobs);
+    for (const f of frames) this.recent.push({ t: nowMs, f });
+    while (this.recent.length && this.recent[0]!.t <= nowMs - TURN_WINDOW_MS)
+      this.recent.shift();
+    raw.turns = turnSpread(this.recent.map((r) => r.f));
     // No frame with decisions (all deferred, or none drawn): nothing new to judge by, so hold.
     if (raw.decided === 0)
       return {
@@ -224,7 +273,14 @@ export class Governor {
 
     let want: GovPolicy;
     let why: string;
-    if (!starving && pacing && onTime(pacing)) {
+    const uneven = !starving && this.load === "medium" && lopsided(s.turns);
+    if (uneven) {
+      // Frames may be on time, but one job is getting far fewer turns than
+      // another: take turns before it turns into starvation.
+      const t = s.turns!;
+      want = "Round Robin";
+      why = `${t.least} got ${t.leastTurns} turns in 2 s against ${t.mostTurns} for ${t.most}, so jobs take turns`;
+    } else if (!starving && pacing && onTime(pacing)) {
       // Frames are on time and nobody starves: a switch could only make things worse.
       want = this.policy;
       why = `Frames on time (slowest ${Math.round(pacing.p95Ms)} ms against ${Math.round(pacing.targetMs)}), so ${this.policy} stays`;

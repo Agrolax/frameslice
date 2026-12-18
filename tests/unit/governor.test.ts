@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Governor, ResolutionGovernor, readSignals, type FrameRecord, type PCB } from '@frameslice/core';
+import { Governor, ResolutionGovernor, readSignals, turnSpread, type FrameRecord, type PCB } from '@frameslice/core';
 
 /** A frame where jobs asking `asked` ms in total looked at a 16 ms budget; actual is the measured batch. */
 function frame(n: number, asked: number, actual: number | null = asked > 16 ? 16 : asked): FrameRecord {
@@ -74,6 +74,51 @@ describe('governor', () => {
     expect(quick.policy).toBe('SJF');
     expect(g.observe(2600, frames(6), []).policy).toBe('FCFS');
     expect(g.switches.map(s => s.to)).toEqual(['FCFS']);
+  });
+});
+
+describe('governor: Round Robin for lopsided turns', () => {
+  /** A medium-load frame (about 13 ms asked of 16) where sky always runs and the minimap only every `every` frames. */
+  function lopsidedFrame(n: number, every: number): FrameRecord {
+    const mini = n % every === 0;
+    return {
+      frame: n,
+      budgetMs: 16,
+      deferred: false,
+      batch: [],
+      predictedMs: 12,
+      actualMs: 12,
+      overheadMs: 0.05,
+      decisions: [
+        { id: 1, name: 'draw', outcome: 'ran', costEstMs: 4, budgetLeftMs: 16, mandatory: true },
+        { id: 2, name: 'sky', outcome: 'ran', costEstMs: 6, budgetLeftMs: 12 },
+        { id: 3, name: 'minimap', outcome: mini ? 'ran' : 'not-picked', costEstMs: 3, budgetLeftMs: 6 },
+      ],
+    };
+  }
+  const run = (every: number, n = 30, from = 0) => Array.from({ length: n }, (_, i) => lopsidedFrame(from + i, every));
+  const onTimePacing = { p95Ms: 16.7, targetMs: 16.7, missShare: 0 };
+
+  it('counts turns only for jobs that asked to run', () => {
+    expect(turnSpread(run(5))).toEqual({ least: 'minimap', leastTurns: 6, most: 'sky', mostTurns: 30 });
+  });
+
+  it('switches to Round Robin at medium load even while frames are on time', () => {
+    const g = new Governor('Priority + aging', { holdMs: 0 });
+    let step = g.observe(0, run(5), [job('minimap', 4)], onTimePacing);
+    for (let i = 1; i < 4; i++) step = g.observe(i * 500, run(5, 30, i * 30), [job('minimap', 4)], onTimePacing);
+    expect(step.load).toBe('medium');
+    expect(step.policy).toBe('Round Robin');
+    expect(step.reason).toContain('minimap got');
+    expect(g.switches.map(s => s.to)).toContain('Round Robin');
+  });
+
+  it('leaves the policy alone when turns are even, and lets starvation win', () => {
+    const even = new Governor('Priority + aging', { holdMs: 0 });
+    for (let i = 0; i < 4; i++) even.observe(i * 500, run(1, 30, i * 30), [job('minimap', 1)], onTimePacing);
+    expect(even.policy).toBe('Priority + aging');
+    const starved = new Governor('SJF', { holdMs: 0, urgentHoldMs: 0 });
+    expect(starved.observe(0, run(5), [job('minimap', 60)], onTimePacing).policy).toBe('Priority + aging');
   });
 });
 
