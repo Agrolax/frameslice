@@ -377,6 +377,14 @@ export class ThreeAdapter implements Adapter {
   /** Newest GPU time per job, from the last timestamp readback that covered it. */
   private readonly latestMs = new Map<JobId, number>();
   private collecting = false;
+  private readbackToken = 0;
+  /**
+   * What happened to timestamp readbacks so far, for the benchmark to explain
+   * a missing GPU time: started, settled, given up (stalled), failed, passes
+   * the pool had no result for (missing), results thrown out as nonsense (bad),
+   * and frames that produced a time.
+   */
+  readonly readback = { started: 0, done: 0, stalled: 0, errors: 0, noPool: 0, missing: 0, bad: 0, frames: 0 };
   /** End of the newest timed frame on the GPU clock, per kind of frame. */
   private readonly lastEnd: Record<'base' | 'sched', number | null> = { base: null, sched: null };
   /** Plain sum of the newest frame's pass times, before the overlap fix (for comparison). */
@@ -392,14 +400,30 @@ export class ThreeAdapter implements Adapter {
     for (const [uid, id] of passes) this.unread.set(uid, { id, frame });
     if (this.collecting) return;
     this.collecting = true;
+    const token = ++this.readbackToken;
+    this.readback.started++;
     const wanted = this.unread;
     this.unread = new Map();
+    // A readback that never settles (a query result that never shows up, seen
+    // with WebGL timer queries on a busy GPU) would stop every later readback.
+    // Give up on it after a while and start fresh with the next batch.
+    const stall = setTimeout(() => {
+      if (this.readbackToken !== token) return;
+      this.readback.stalled++;
+      this.readbackToken++;
+      this.collecting = false;
+    }, READBACK_GIVE_UP_MS);
     void this.renderer
       .resolveTimestampsAsync('render')
       .then(() => {
+        if (this.readbackToken !== token) return;
+        this.readback.done++;
         // Read right away: the pool replaces its uid map on the next resolve.
         const pool = this.backend.timestampQueryPool?.['render'];
-        if (!pool) return;
+        if (!pool) {
+          this.readback.noPool++;
+          return;
+        }
         const spans = tapSpans(pool);
         // Group the passes by batch (baseline frames and scheduler frames apart),
         // and drop a batch if any pass of it is missing.
@@ -410,6 +434,7 @@ export class ThreeAdapter implements Adapter {
           let b = batches.get(key);
           if (!b) batches.set(key, (b = { base, frame: f, passes: [], broken: false }));
           if (!pool.hasTimestampQuery(uid)) {
+            this.readback.missing++;
             b.broken = true;
             continue;
           }
@@ -417,6 +442,7 @@ export class ThreeAdapter implements Adapter {
           // wrapped 64-bit counter: a pass of 2^64 ns. Drop the whole batch.
           const raw = pool.getTimestamp(uid);
           if (!sane(raw)) {
+            this.readback.bad++;
             b.broken = true;
             continue;
           }
@@ -427,7 +453,11 @@ export class ThreeAdapter implements Adapter {
         for (const b of sorted) {
           const kind = b.base ? 'base' : 'sched';
           const t = frameGpuTime(b.passes, this.lastEnd[kind]);
-          if (![...t.perJob.values()].every(sane)) continue;
+          if (![...t.perJob.values()].every(sane)) {
+            this.readback.bad++;
+            continue;
+          }
+          this.readback.frames++;
           if (t.end !== null) this.lastEnd[kind] = t.end;
           for (const [id, ms] of t.perJob) this.latestMs.set(id, ms);
           this.latestSummedMs = t.summedMs;
@@ -435,12 +465,17 @@ export class ThreeAdapter implements Adapter {
       })
       .catch(() => {
         /* timing is optional: the wall clock covers for it */
+        if (this.readbackToken === token) this.readback.errors++;
       })
       .finally(() => {
-        this.collecting = false;
+        clearTimeout(stall);
+        if (this.readbackToken === token) this.collecting = false;
       });
   }
 }
+
+/** How long a timestamp readback may take before the adapter gives up on it. */
+const READBACK_GIVE_UP_MS = 2000;
 
 /** A pass time we can believe: finite, not negative, under a second. */
 function sane(ms: number): boolean {

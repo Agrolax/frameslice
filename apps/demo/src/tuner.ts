@@ -22,6 +22,8 @@ import {
   minimapWaitMs,
   jobCosts,
   runBench,
+  readbackSnapshot,
+  gpuWhy,
   type BenchOptions,
   type BenchRow,
   type SceneRun,
@@ -396,6 +398,7 @@ async function runLabBenchSteady(
       run.meter.reset();
       lab.reset();
       const m0 = performance.now();
+      const rb0 = readbackSnapshot(run);
       const gpu: number[] = [];
       const scales: number[] = [];
       const policies: string[] = [];
@@ -424,6 +427,7 @@ async function runLabBenchSteady(
         minimapWaitMs: minimapWaitMs(run.sched, m0, performance.now()),
         cpuMs: run.meter.cpuMs,
         gpuMs: gpu.length ? gpu.reduce((a, b) => a + b, 0) / gpu.length : null,
+        ...gpuWhy(run, rb0, gpu.length > 0),
         heldBack: 1 - run.meter.drawnShare,
         leftOut: null,
         pixels: run.demo.drawPixels,

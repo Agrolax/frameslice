@@ -21,6 +21,15 @@ interface AdapterInfoLike {
   isFallbackAdapter?: boolean;
 }
 
+/** Placeholders that privacy-minded browsers (Brave, Firefox resist-fingerprinting) report instead of the chip. */
+const MASKED = /^(brave|webkit webgl|webkit|mozilla|google inc\.?|generic renderer)$/i;
+
+/** The chip name, or null when the browser hid it behind a placeholder. */
+export function realName(name: string | null): string | null {
+  const n = name?.trim();
+  return n && !MASKED.test(n) ? n : null;
+}
+
 export function isSoftwareName(name: string | null): boolean {
   return !!name && SOFTWARE.test(name);
 }
@@ -41,7 +50,7 @@ export function gpuInfo(backend: unknown): GpuInfo {
   };
   const info = b.device?.adapterInfo;
   if (info) {
-    const name = adapterName(info);
+    const name = realName(adapterName(info));
     return { name, software: info.isFallbackAdapter === true || isSoftwareName(name) };
   }
   const gl = b.gl;
@@ -49,7 +58,7 @@ export function gpuInfo(backend: unknown): GpuInfo {
     let name: string | null = null;
     try {
       const ext = gl.getExtension('WEBGL_debug_renderer_info');
-      name = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '') || null;
+      name = realName(String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? ''));
     } catch {
       name = null;
     }

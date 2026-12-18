@@ -84,6 +84,9 @@ function Bench({ bench }: { bench: BenchControl }) {
   const running = s.status === 'running';
   const r = s.current;
   const pct = Math.round((100 * s.done) / s.total);
+  const lab = store.opts.lab;
+  const labState = useSyncExternalStore(lab?.subscribe ?? noSub, lab?.getState ?? noState);
+  const behind = kind === 'governor' && !running ? overBudgetFps(labState) : null;
 
   const copy = async () => {
     if (!r) return;
@@ -129,9 +132,17 @@ function Bench({ bench }: { bench: BenchControl }) {
           </ToggleGroup>
           <p className="m-0 max-w-[62ch] text-[15px] leading-6 text-muted-foreground">{KIND_TEXT[kind]} Keep this tab in front.</p>
           {kind === 'governor' ? (
-            <p className="m-0 max-w-[62ch] text-[14px] leading-6 text-muted-foreground">
-              Simulation sliders stay on for every step. Set them to zero to measure the scene alone.
-            </p>
+            <>
+              <p className="m-0 max-w-[62ch] text-[14px] leading-6 text-muted-foreground">
+                Simulation sliders stay on for every step. Set them to zero to measure the scene alone.
+              </p>
+              {behind !== null && (
+                <p className="m-0 max-w-[62ch] text-[14px] leading-6 text-starve">
+                  This page draws about {behind} new frames a second right now, so every step will miss frames and the governor has
+                  nothing to choose between. Pick a lower quality in Scene first.
+                </p>
+              )}
+            </>
           ) : (
             <div className="flex items-center gap-2">
               <Switch id="bench-tight" checked={tight} onCheckedChange={setTight} disabled={running} />
@@ -321,6 +332,21 @@ function Bench({ bench }: { bench: BenchControl }) {
 /** Qualities in the order the run measured them. */
 function qualities(r: BenchResult): string[] {
   return [...new Set(r.rows.map(x => x.quality ?? r.device.quality))];
+}
+
+const noSub = () => () => {};
+const noState = () => null;
+
+/**
+ * The page's frame rate over the last 5 s when it is clearly under 60 fps
+ * at this quality, or null when it keeps up (or there is no reading yet).
+ */
+function overBudgetFps(r: { samples: { t: number; frameMs: number }[]; now: number } | null): number | null {
+  if (!r) return null;
+  const recent = r.samples.filter(x => x.frameMs > 0 && x.t >= r.now - 5);
+  if (recent.length < 4) return null;
+  const ms = recent.reduce((a, x) => a + x.frameMs, 0) / recent.length;
+  return ms > FRAME_MS * 1.15 ? Math.round(1000 / ms) : null;
 }
 
 function Findings({ r }: { r: BenchResult }) {

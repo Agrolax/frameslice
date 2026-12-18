@@ -33,6 +33,12 @@ export interface BenchRowData {
   /** New pictures per second. */
   drawnFps?: number;
   gpuMs?: number | null;
+  /** Why gpuMs is null, in plain words. */
+  gpuNote?: string;
+  /** Timestamp readbacks during the row (for working out a missing GPU time). */
+  gpuReadback?: Record<string, number>;
+  /** On the last row of a quality whose heavier steps were not run: why. */
+  stoppedHere?: string;
   /** Scheduler only: share of display frames that showed the old picture again. */
   heldBack?: number | null;
   /** Scheduler only: share of the steady optional GPU jobs the budget left out, in frames that drew. */
@@ -163,7 +169,7 @@ interface Sweep {
 }
 
 /** Short browser name from the user agent, without the version noise. */
-export function browserName(ua: string): string {
+export function browserName(ua: string, brave = false): string {
   const os = /iPhone|iPad/.test(ua)
     ? 'iOS'
     : /Android/.test(ua)
@@ -175,7 +181,9 @@ export function browserName(ua: string): string {
           : /Linux/.test(ua)
             ? 'Linux'
             : 'unknown OS';
-  const b = /Edg\//.test(ua)
+  const b = brave
+    ? 'Brave'
+    : /Edg\//.test(ua)
     ? 'Edge'
     : /OPR\//.test(ua)
       ? 'Opera'
@@ -222,6 +230,8 @@ export function pairs(r: BenchResult): Pair[] {
 
 /** A difference in new frames a second smaller than this is noise. */
 const NOISE_FPS = 3;
+/** The bench stops a quality's pressure steps once the baseline draws fewer new frames a second than this. */
+const STOP_FPS = 40;
 
 /**
  * Plain sentences on what a run shows, one per quality: where the baseline
@@ -323,7 +333,9 @@ function sceneFindings(r: BenchResult): string[] {
     if (helps) s += `; from ×${helps.pressure} the scheduler kept ${drawn(helps.sched).toFixed(0)} fps against ${drawn(helps.base).toFixed(0)}`;
     else if (hurts) s += `; the scheduler was slower there (${drawn(hurts.sched).toFixed(0)} against ${drawn(hurts.base).toFixed(0)} fps at ×${hurts.pressure})`;
     else s += '; the scheduler did no better';
-    out.push(s + '.');
+    s += '.';
+    if (last.sched.stoppedHere) s += ` Heavier steps were not run, because the baseline was already under ${STOP_FPS} fps.`;
+    out.push(s);
   }
   return out;
 }

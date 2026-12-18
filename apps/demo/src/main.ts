@@ -632,7 +632,7 @@ function benchDevice(
     timed: timestamps ? "GPU timer queries" : "the wall clock",
     quality,
     thread,
-    browser: browserName(navigator.userAgent),
+    browser: browserName(navigator.userAgent, 'brave' in navigator),
     screen: `${screen.width}×${screen.height} at ${Number(dpr.toFixed(2))}x`,
     cores: navigator.hardwareConcurrency || null,
     touch: isTouchScreen(),

@@ -675,6 +675,12 @@ export interface BenchRow {
   cpuMs: number;
   /** GPU time per drawn frame from timestamp queries; null when the device cannot time it. */
   gpuMs: number | null;
+  /** Why gpuMs is null, in plain words (only set when it is). */
+  gpuNote?: string;
+  /** Timestamp readbacks during this row: started, settled, given up, failed, passes with no result, nonsense results, frames timed. */
+  gpuReadback?: ReadbackCounts;
+  /** Set on the last row of a quality when the heavier pressure steps were not run, with the reason. */
+  stoppedHere?: string;
   /** Scheduler only: mean stretch of the budget from pacing feedback (1 = as set). */
   budgetScale?: number | null;
   /** Scheduler only: share of display frames with no new picture (frame held back, or the draw job still busy). */
@@ -712,6 +718,30 @@ export const BENCH_PRESSURES: Readonly<Record<'quick' | 'full', readonly number[
 };
 /** A quality's ladder stops after the first step where the baseline draws fewer than this many pictures a second. */
 const BENCH_STOP_FPS = 40;
+
+export type ReadbackCounts = { started: number; done: number; stalled: number; errors: number; noPool: number; missing: number; bad: number; frames: number };
+
+/** Copies the adapter's readback counters, to diff them over one bench row. */
+export function readbackSnapshot(run: SceneRun): ReadbackCounts {
+  return { ...run.demo.adapter.readback };
+}
+
+/** Readbacks during a row, and why no GPU time came out of them when none did. */
+export function gpuWhy(run: SceneRun, before: ReadbackCounts, gotTime: boolean): { gpuNote?: string; gpuReadback?: ReadbackCounts } {
+  const now = run.demo.adapter.readback;
+  const d = Object.fromEntries(Object.entries(now).map(([k, v]) => [k, v - before[k as keyof ReadbackCounts]])) as ReadbackCounts;
+  if (gotTime) return { gpuReadback: d };
+  let note: string;
+  if (!run.demo.adapter.hasTimestamps) note = 'this browser gives no GPU timer queries';
+  else if (d.started === 0) note = 'no timing readback started during the row';
+  else if (d.frames === 0 && d.stalled > 0) note = `${d.stalled} of ${d.started} timing readbacks did not finish within 2 s`;
+  else if (d.missing > 0) note = `the timer had no result for ${d.missing} passes, so no whole frame was timed`;
+  else if (d.bad > 0) note = `${d.bad} timer results were out of range and thrown out`;
+  else if (d.errors > 0) note = `${d.errors} timing readbacks failed`;
+  else if (d.done === 0) note = `${d.started} timing readbacks started and none finished`;
+  else note = 'readbacks finished but none covered a whole frame';
+  return { gpuNote: note, gpuReadback: d };
+}
 const SETTLE_MS = 1200;
 const MEASURE_MS = 3000;
 
@@ -768,6 +798,7 @@ export async function runBench(
           run.meter.reset();
           const m0 = performance.now();
           const f0 = run.sched.getTrace().at(-1)?.frame ?? 0;
+          const rb0 = readbackSnapshot(run);
           const gpu: number[] = [];
           const summed: number[] = [];
           const stretch: number[] = [];
@@ -802,6 +833,7 @@ export async function runBench(
             minimapWaitMs: mode === 'scheduled' ? minimapWaitMs(run.sched, m0, performance.now()) : null,
             cpuMs: run.meter.cpuMs,
             gpuMs: gpu.length ? gpu.reduce((a, b) => a + b, 0) / gpu.length : null,
+            ...gpuWhy(run, rb0, gpu.length > 0),
             gpuSummedMs: summed.length ? summed.reduce((a, b) => a + b, 0) / summed.length : null,
             missTargetMs: run.meter.targetMs,
             budgetScale: stretch.length ? stretch.reduce((a, b) => a + b, 0) / stretch.length : null,
@@ -816,6 +848,8 @@ export async function runBench(
         }
         if (broke && pi < pressures.length - 1) {
           // Skip the heavier steps of this quality: the baseline has already broken down.
+          const last = rows.at(-1)!;
+          last.stoppedHere = `the baseline drew ${rows.at(-2)!.drawnFps.toFixed(0)} new frames a second here, under ${BENCH_STOP_FPS}, so the heavier steps (×${pressures.slice(pi + 1).join(', ×')}) were not run`;
           total -= (pressures.length - 1 - pi) * 2;
           break;
         }

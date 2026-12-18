@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { adapterName, gpuInfo, isSoftwareName } from '../../apps/demo/src/scene/gpuinfo';
-import { findings, type BenchResult } from '../../apps/demo/src/bench';
+import { adapterName, gpuInfo, isSoftwareName, realName } from '../../apps/demo/src/scene/gpuinfo';
+import { browserName, findings, type BenchResult } from '../../apps/demo/src/bench';
 import { SlowProbe } from '../../apps/demo/src/live';
 
 describe('graphics chip', () => {
@@ -92,5 +92,19 @@ describe('slow WebGPU probe', () => {
       hit = p.frame(t, true);
     }
     expect(hit).toBe(false);
+  });
+});
+
+describe('masked graphics names', () => {
+  it('treats a browser placeholder as hidden, keeps real chip names', () => {
+    expect(realName('Brave')).toBeNull();
+    expect(realName('WebKit WebGL')).toBeNull();
+    expect(realName('Mesa Intel(R) UHD Graphics 630 (CFL GT2)')).toBe('Mesa Intel(R) UHD Graphics 630 (CFL GT2)');
+    expect(realName('Apple GPU')).toBe('Apple GPU');
+  });
+  it('names Brave, which reports itself as Chrome', () => {
+    const ua = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+    expect(browserName(ua)).toBe('Chrome on Linux');
+    expect(browserName(ua, true)).toBe('Brave on Linux');
   });
 });
