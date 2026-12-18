@@ -7,8 +7,15 @@
  *
  *   light   everything fits           FCFS (cheapest to decide)
  *   medium  most of it fits           Round Robin (jobs take turns)
- *   heavy   more work than budget     SJF (fits the most jobs per frame)
+ *   heavy   more work than budget     SJF (fits the most jobs per frame),
+ *                                     unless Priority + aging already runs
  *   a job starves, or did lately      Priority + aging (lifts the one waiting)
+ *
+ * SJF is on trial: if the slowest frames get worse after the switch to it,
+ * the governor goes back to Priority + aging and does not try SJF again for
+ * a while. On an iPhone at heavy load SJF made the slowest frames 100 ms
+ * against 38 ms for Priority + aging: shortest-first keeps putting the big
+ * jobs off until they starve and land all at once.
  *
  * Bands overlap (hysteresis) and a switch is held for a while, so the policy
  * does not flap when the load sits on a boundary. Its second knob is the
@@ -136,6 +143,12 @@ const LIGHT_OUT = 0.75;
 const MISS_HEAVY = 0.1;
 const MISS_LIGHT = 0.02;
 
+/** SJF counts as worse when the slowest frames grow by this share and this many ms. */
+const SJF_WORSE_SHARE = 1.15;
+const SJF_WORSE_MS = 2;
+/** How long SJF stays off after it made things worse (ms). */
+const SJF_OFF_MS = 30000;
+
 /** Turns are counted over this window (ms). */
 const TURN_WINDOW_MS = 2000;
 
@@ -199,6 +212,10 @@ export class Governor {
   /** Smoothed demand and miss rate, so one odd half second does not flip the policy. */
   private demandAvg: number | null = null;
   private missAvg: number | null = null;
+  /** The slowest frames just before the switch to SJF, to judge it by. */
+  private sjfTrial: { atMs: number; p95Ms: number } | null = null;
+  /** SJF made the slowest frames worse: keep it off until then. */
+  private sjfOffUntil = Number.NEGATIVE_INFINITY;
   /** Frames of the last 2 s, for counting turns. */
   private recent: { t: number; f: FrameRecord }[] = [];
 
@@ -273,6 +290,27 @@ export class Governor {
 
     let want: GovPolicy;
     let why: string;
+    // SJF on trial for as long as it runs: once it has had the hold to
+    // settle, compare the slowest frames with how they were just before the
+    // switch.
+    let sjfWorse: string | null = null;
+    if (
+      this.policy === "SJF" &&
+      this.sjfTrial &&
+      pacing &&
+      nowMs - this.sjfTrial.atMs >= this.holdMs
+    ) {
+      const before = this.sjfTrial.p95Ms;
+      if (
+        pacing.p95Ms > before * SJF_WORSE_SHARE &&
+        pacing.p95Ms > before + SJF_WORSE_MS
+      ) {
+        this.sjfOffUntil = nowMs + SJF_OFF_MS;
+        sjfWorse = `SJF made the slowest frames worse (${Math.round(pacing.p95Ms)} ms against ${Math.round(before)} ms before it), so back to Priority + aging`;
+        this.sjfTrial = null;
+      }
+    }
+    const sjfOff = nowMs < this.sjfOffUntil;
     const uneven = !starving && this.load === "medium" && lopsided(s.turns);
     if (uneven) {
       // Frames may be on time, but one job is getting far fewer turns than
@@ -287,9 +325,18 @@ export class Governor {
     } else if (starving) {
       want = "Priority + aging";
       why = `${s.waiting} waited ${s.maxWaitFrames} frames, so aging lifts it`;
+    } else if (sjfWorse) {
+      want = "Priority + aging";
+      why = sjfWorse;
     } else if (this.load === "heavy" && starvedLately) {
       want = "Priority + aging";
       why = `Heavy load (${pct(s.demand)} of the budget) and a job starved lately, so aging stays on`;
+    } else if (this.load === "heavy" && this.policy === "Priority + aging") {
+      want = "Priority + aging";
+      why = `Heavy load (${pct(s.demand)} of the budget); Priority + aging keeps every job moving, so it stays`;
+    } else if (this.load === "heavy" && sjfOff) {
+      want = "Priority + aging";
+      why = `Heavy load (${pct(s.demand)} of the budget); SJF made the slowest frames worse here lately, so Priority + aging`;
     } else if (this.load === "heavy") {
       want = "SJF";
       why = `Heavy load (${pct(s.demand)} of the budget), so shortest jobs first fit the most work`;
@@ -302,7 +349,9 @@ export class Governor {
     }
 
     const hold =
-      want === "Priority + aging" && starving ? this.urgentHoldMs : this.holdMs;
+      want === "Priority + aging" && (starving || sjfWorse)
+        ? this.urgentHoldMs
+        : this.holdMs;
     let changed = false;
     if (want !== this.policy && nowMs - this.lastSwitchMs >= hold) {
       this.switches.push({
@@ -315,6 +364,8 @@ export class Governor {
       this.policy = want;
       this.lastSwitchMs = nowMs;
       changed = true;
+      this.sjfTrial =
+        want === "SJF" && pacing ? { atMs: nowMs, p95Ms: pacing.p95Ms } : null;
     }
     this.reason =
       want === this.policy ? why : `${why} (switching once the hold ends)`;

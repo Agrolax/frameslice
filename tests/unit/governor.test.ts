@@ -61,7 +61,10 @@ describe('governor', () => {
     expect(step.policy).toBe('Priority + aging');
     expect(step.reason).toContain('minimap waited 60 frames');
     expect(g.observe(3000, frames(26), [job('minimap', 2)]).policy).toBe('Priority + aging');
-    expect(g.observe(12000, frames(26), [job('minimap', 2)]).policy).toBe('SJF');
+    // Once the memory runs out it still stays: Priority + aging is not left for SJF at heavy load.
+    const later = g.observe(12000, frames(26), [job('minimap', 2)]);
+    expect(later.policy).toBe('Priority + aging');
+    expect(later.reason).toContain('keeps every job moving');
   });
 
   it('does not flap on a boundary', () => {
@@ -165,9 +168,47 @@ describe('headroom', () => {
   });
 
   it('acts once frames reach the screen late', () => {
-    const g = new Governor('Priority + aging');
+    const g = new Governor('Round Robin');
     const late = { p95Ms: 33, targetMs: 16.7, missShare: 0.3 };
     for (let i = 0; i < 10; i++) g.observe(i * 500, heavy(30), [], late);
+    expect(g.policy).toBe('SJF');
+  });
+
+  it('keeps Priority + aging at heavy load instead of trying SJF', () => {
+    const g = new Governor('Priority + aging');
+    const late = { p95Ms: 38, targetMs: 16.7, missShare: 0.3 };
+    for (let i = 0; i < 10; i++) g.observe(i * 500, heavy(30), [], late);
+    expect(g.policy).toBe('Priority + aging');
+    expect(g.switches).toHaveLength(0);
+    expect(g.reason).toContain('keeps every job moving');
+  });
+
+  it('leaves SJF when the slowest frames get worse, and keeps it off for a while', () => {
+    const g = new Governor('Round Robin', { urgentHoldMs: 0 });
+    const at = (p95Ms: number) => ({ p95Ms, targetMs: 16.7, missShare: 0.3 });
+    let t = 0;
+    for (; t < 5000; t += 500) g.observe(t, heavy(30), [], at(40));
+    expect(g.policy).toBe('SJF');
+    // Under SJF the slowest frames climb from 40 to 100 ms.
+    for (const end = t + 1000; t < end; t += 500) g.observe(t, heavy(30), [], at(100));
+    expect(g.policy).toBe('Priority + aging');
+    expect(g.switches.at(-1)!.reason).toContain('SJF made the slowest frames worse (100 ms against 40 ms');
+    // Medium load moves it to Round Robin; heavy load again does not bring SJF back yet.
+    for (const end = t + 5000; t < end; t += 500) g.observe(t, frames(13), [], at(30));
+    expect(g.policy).toBe('Round Robin');
+    for (const end = t + 5000; t < end; t += 500) g.observe(t, heavy(30), [], at(40));
+    expect(g.policy).toBe('Priority + aging');
+    expect(g.switches.at(-1)!.reason).toContain('SJF made the slowest frames worse here lately');
+    expect(g.switches.map(s => s.to)).toEqual(['SJF', 'Priority + aging', 'Round Robin', 'Priority + aging']);
+  });
+
+  it('keeps SJF when it does not make the slowest frames worse', () => {
+    const g = new Governor('Round Robin');
+    const at = (p95Ms: number) => ({ p95Ms, targetMs: 16.7, missShare: 0.3 });
+    let t = 0;
+    for (; t < 5000; t += 500) g.observe(t, heavy(30), [], at(40));
+    expect(g.policy).toBe('SJF');
+    for (; t < 15000; t += 500) g.observe(t, heavy(30), [], at(36));
     expect(g.policy).toBe('SJF');
   });
 
