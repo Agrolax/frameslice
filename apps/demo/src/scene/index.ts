@@ -71,7 +71,6 @@ import {
   type JobName,
 } from "./plan";
 import { Props } from "./props";
-import { parseTerrainTree } from "./kiiatkin";
 import { Landmarks } from "./landmarks";
 import { Decals, markKind } from "./decals";
 import { SnowCover } from "./snow";
@@ -339,11 +338,6 @@ export async function createDemo(
   const jeepData = (opts.fetchBinary ?? defaultFetch)(
     new URL("./assets/jeep.bin", import.meta.url),
   ).catch(() => null);
-  const terrainTreeData = (opts.fetchBinary ?? defaultFetch)(
-    new URL("./assets/kiiatkin-tree.bin", import.meta.url),
-  )
-    .then((b) => (b ? parseTerrainTree(b) : null))
-    .catch(() => null);
   const boardPixels = (opts.fetchBinary ?? defaultFetch)(
     new URL("./assets/boards.png", import.meta.url),
   )
@@ -464,9 +458,7 @@ export async function createDemo(
   const propsGroup = new Group();
   scene.add(propsGroup);
   const maxChunks = Math.ceil(Math.PI * (quality.radius + 1.6) ** 2) + 6;
-  const terrainTree = await terrainTreeData;
   const props = new Props(world, propsGroup, {
-    terrainTree,
     maxChunks,
     density: quality.density,
     shadows: quality.shadowMap > 0,

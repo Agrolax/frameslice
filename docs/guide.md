@@ -126,14 +126,6 @@ props are placed by hand; ours live in fixed pools of instance slots that a
 chunk borrows and gives back, so streaming never creates or frees GPU
 buffers for them.
 
-About one tree in five is a different kind: the tree from Misha Kiiatkin's
-infinite-terrain (MIT), in `kiiatkin.ts`. It has white and black bark and
-leaf cards cut out by his leaf picture, and its leaves wiggle along their
-normal as in his shader. It is coloured through the same shading as Bruno's
-trees, and each one gets its own leaf colours (green, orange or olive), height
-and width, turn and size, picked from its position. It uses one more pool of
-instance slots, filled by the same "props" job.
-
 The grass is his too (`grass.ts`, from his `Grass.js`): one mesh of small
 triangles, about 78,000 on high, that wraps around a centre a few metres
 ahead of the jeep in the vertex shader, so the field moves with the jeep

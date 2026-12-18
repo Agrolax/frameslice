@@ -103,44 +103,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## infinite-terrain by Misha Kiiatkin
-
-Source: https://github.com/mesqme/infinite-terrain (license file: `LICENSE`, MIT).
-
-- `apps/demo/src/scene/assets/kiiatkin-tree.bin` is converted (by
-  `tools/tree2bin.mjs`) from his `src/assets/models/tree.glb` (the tree mesh in
-  its bind pose) and `src/assets/textures/alpha_leaves.png` (the leaf cut-out,
-  shrunk to 128 x 128).
-- `apps/demo/src/scene/kiiatkin.ts` follows his tree shader
-  (`src/shaders/tree/*.glsl`): which vertices are leaves, the white and black
-  bark, the leaf cut-out, the rim light on leaves and the leaf wiggle. The
-  colouring goes through Bruno Simon's shading (above). The whole-tree sway
-  in our wind, the per-tree colours and stretch, and the placement are ours.
-
-```
-MIT License
-
-Copyright (c) 2025 Misha Kiiatkin
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
 ## Dashboard UI
 
 The React dashboard (`apps/demo/src/components/ui`) copies component code from
