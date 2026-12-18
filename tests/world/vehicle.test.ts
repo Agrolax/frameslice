@@ -94,125 +94,100 @@ describe('vehicle physics', () => {
   });
 });
 
-describe('barrel roll', () => {
-  it('does nothing on the ground', () => {
-    const w = new World(1337);
-    const v = new Vehicle(w);
-    v.placeOnRoad(0);
-    for (let i = 0; i < 30; i++) v.update(DT, idle);
-    v.update(DT, { ...idle, roll: true });
-    expect(v.barrelRolls).toBe(0);
-    expect(v.rollLeft).toBe(0);
-  });
-
-  it('turns all the way over in the air, adds speed and lands on its wheels', () => {
-    const w = new World(1337);
-    const v = new Vehicle(w);
-    v.placeOnRoad(0);
-    v.y += 7;
-    let lowest = 1;
-    let pressed = false;
-    let speedAfter = 0;
-    for (let i = 0; i < 5 * 60; i++) {
-      const press = !pressed && v.airTime > 0.15;
-      v.update(DT, { ...idle, roll: press });
-      if (press) {
-        pressed = true;
-        speedAfter = v.speed;
-      }
-      if (v.airborne) lowest = Math.min(lowest, v.upright);
-    }
-    expect(v.barrelRolls).toBe(1);
-    expect(speedAfter).toBeGreaterThan(2.5);
-    // Upside down halfway through the roll.
-    expect(lowest).toBeLessThan(-0.8);
-    // Back on its wheels without the self-righting hop.
-    expect(v.upright).toBeGreaterThan(0.9);
-    expect(v.flips).toBe(0);
-  });
-
-  it('chains a second roll when pressed again', () => {
-    const w = new World(1337);
-    const v = new Vehicle(w);
-    v.placeOnRoad(0);
-    v.y += 14;
-    let n = 0;
-    for (let i = 0; i < 6 * 60; i++) {
-      const press = v.airborne && v.airTime > 0.15 && n < 2 && i % 20 === 0;
-      if (press) n++;
-      v.update(DT, { ...idle, roll: press });
-      if (!press) v.update(0, idle);
-    }
-    expect(v.barrelRolls).toBe(2);
-    expect(v.upright).toBeGreaterThan(0.9);
-  });
-
-  it('on a short hop, mashing the button still lands on its wheels', () => {
-    const w = new World(1337);
-    const v = new Vehicle(w);
-    v.placeOnRoad(0);
-    v.y += 2.5;
-    let held = false;
-    let landed = false;
-    // Each roll kicks it up again, so the flight runs a few seconds.
-    for (let i = 0; i < 14 * 60; i++) {
-      // Press every other frame until it first lands.
-      if (!v.airborne && v.barrelRolls > 0) landed = true;
-      held = !landed && v.airTime > 0.1 && !held;
-      v.update(DT, { ...idle, roll: held });
-    }
-    expect(v.barrelRolls).toBeGreaterThan(3);
-    expect(v.barrelRolls).toBeLessThanOrEqual(24);
-    expect(v.upright).toBeGreaterThan(0.9);
-    expect(v.flips).toBe(0);
-  });
-
-  const fly = (mode: 'one' | 'mash' | 'timed') => {
+describe('air roll (hold R)', () => {
+  /** Drops the jeep from a height and waits until it is properly in the air. */
+  const drop = (h: number) => {
     const v = new Vehicle(new World(1337));
     v.placeOnRoad(0);
-    v.y += 3;
+    v.y += h;
+    while (v.airTime < 0.15) v.update(DT, idle);
+    return v;
+  };
+  /** Rolls while the hold says so, until it lands; tracks the lowest upright and the top height. */
+  const run = (v: Vehicle, hold: (v: Vehicle, i: number) => boolean, frames = 20 * 60) => {
     const y0 = v.y;
-    let held = false;
-    let landed = false;
+    let lowest = 1;
     let top = 0;
     const steps: number[] = [];
-    let rolls = 0;
-    for (let i = 0; i < 20 * 60; i++) {
-      if (!v.airborne && v.barrelRolls > 0) landed = true;
-      let press = false;
-      if (!landed && v.airborne && v.airTime > 0.1) {
-        if (mode === 'one') press = v.barrelRolls === 0;
-        if (mode === 'mash') press = !held;
-        if (mode === 'timed')
-          press = v.rollLeft > 0 ? v.rollLeft < 0.4 * Math.PI && !held : !held && Math.abs(v.verticalSpeed) < 2;
-      }
-      held = press;
-      v.update(DT, { ...idle, roll: press });
+    let rolls = v.barrelRolls;
+    for (let i = 0; i < frames; i++) {
+      v.update(DT, { ...idle, roll: v.airborne && hold(v, i) });
+      if (v.airborne) lowest = Math.min(lowest, v.upright);
       top = Math.max(top, v.y - y0);
-      // Height as each roll starts.
-      if (v.barrelRolls > rolls && v.airborne) steps.push(v.y - y0);
+      // Height as each full turn finishes.
+      if (v.barrelRolls > rolls) steps.push(v.y - y0);
       rolls = v.barrelRolls;
     }
-    return { top, v, steps };
+    return { lowest, top, steps };
   };
 
-  it('each roll pushes it up, so a chain of rolls climbs; timing it well climbs higher', () => {
-    const one = fly('one');
-    const mash = fly('mash');
-    const timed = fly('timed');
-    expect(one.top).toBeGreaterThan(2.5);
-    expect(mash.top).toBeGreaterThan(2 * one.top);
-    expect(timed.top).toBeGreaterThan(mash.top);
-    expect(timed.v.perfectRolls).toBeGreaterThan(3);
-    // Climbing the air: each of the first rolls ends higher than the last.
-    for (const r of [mash, timed]) {
-      expect(r.steps.length).toBeGreaterThan(4);
-      for (let i = 1; i < 4; i++) expect(r.steps[i]).toBeGreaterThan(r.steps[i - 1]! + 0.5);
-    }
-    for (const r of [one, mash, timed]) {
-      expect(r.v.upright).toBeGreaterThan(0.9);
+  it('does nothing on the ground', () => {
+    const v = new Vehicle(new World(1337));
+    v.placeOnRoad(0);
+    for (let i = 0; i < 30; i++) v.update(DT, idle);
+    for (let i = 0; i < 30; i++) v.update(DT, { ...idle, roll: true });
+    expect(v.barrelRolls).toBe(0);
+    expect(v.rolling).toBe(false);
+    expect(v.upright).toBeGreaterThan(0.95);
+  });
+
+  it('rolls only while held, at a steady rate, and stops where it is when let go', () => {
+    const v = drop(14);
+    for (let i = 0; i < 15; i++) v.update(DT, { ...idle, roll: true });
+    expect(v.rolling).toBe(true);
+    const turned = Math.abs(v.roll);
+    // A quarter second held: part of a turn, not a whole one.
+    expect(turned).toBeGreaterThan(0.8);
+    expect(turned).toBeLessThan(2.4);
+    expect(v.barrelRolls).toBe(0);
+    v.update(DT, idle);
+    expect(v.rolling).toBe(false);
+    const after = Math.abs(v.roll);
+    for (let i = 0; i < 3; i++) v.update(DT, idle);
+    // No coasting on: it stays put, then eases back towards level.
+    expect(Math.abs(v.roll)).toBeLessThanOrEqual(after + 0.02);
+    expect(after - Math.abs(v.roll)).toBeLessThan(0.25);
+  });
+
+  it('held for a full turn, it goes upside down, counts one roll and lands on its wheels', () => {
+    const v = drop(8);
+    const r = run(v, (q) => q.barrelRolls === 0);
+    expect(v.barrelRolls).toBe(1);
+    expect(r.lowest).toBeLessThan(-0.8);
+    expect(v.upright).toBeGreaterThan(0.9);
+    expect(v.flips).toBe(0);
+  });
+
+  it('either way: steering picks which side it rolls to', () => {
+    const turn = (steer: number) => {
+      const v = drop(14);
+      for (let i = 0; i < 12; i++) v.update(DT, { ...idle, steer, roll: true });
+      return v.roll;
+    };
+    expect(Math.sign(turn(1))).toBe(-Math.sign(turn(-1)));
+  });
+
+  it('each half turn pushes it up, so holding the roll climbs the air', () => {
+    const hold = (n: number) => {
+      const v = drop(3);
+      // Hold for n turns, then let go as it comes round level.
+      const r = run(v, (q) => q.barrelRolls < n || (q.rolling && q.upright < 0.97 && q.barrelRolls < n + 1));
+      return { ...r, v };
+    };
+    const none = run(drop(3), () => false);
+    const one = hold(1);
+    const many = hold(4);
+    expect(one.top).toBeGreaterThan(none.top + 1.5);
+    expect(many.top).toBeGreaterThan(2 * one.top);
+    expect(many.steps.length).toBeGreaterThanOrEqual(4);
+    for (let i = 1; i < 4; i++) expect(many.steps[i]).toBeGreaterThan(many.steps[i - 1]! + 0.5);
+    for (const r of [one, many]) {
+      // On its wheels (the road here runs uphill, so not quite level).
+      expect(r.v.upright).toBeGreaterThan(0.8);
       expect(r.v.flips).toBe(0);
     }
+    // Letting go square after a full turn is a clean roll.
+    expect(many.v.perfectRolls).toBeGreaterThanOrEqual(1);
   });
 
   const air = (input: Partial<typeof idle>, frames = 30) => {
@@ -290,7 +265,8 @@ describe('barrel roll', () => {
     v.placeOnRoad(0);
     v.y += 7;
     v.stunts = false;
-    for (let i = 0; i < 60; i++) v.update(DT, { ...idle, roll: i % 2 === 0 && v.airTime > 0.15 });
+    for (let i = 0; i < 90; i++) v.update(DT, { ...idle, roll: v.airTime > 0.15 });
     expect(v.barrelRolls).toBe(0);
+    expect(v.rolling).toBe(false);
   });
 });

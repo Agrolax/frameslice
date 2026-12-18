@@ -1,7 +1,7 @@
 /**
  * Driving controls on the page: arrow keys or WASD, Space to brake, Shift
  * to boost (Bruno's; it also works while the autopilot drives), P to
- * hand the wheel back to the autopilot, R for a barrel roll in the air. On a touch screen, a stick and
+ * hand the wheel back to the autopilot, hold R to roll in the air. On a touch screen, a stick and
  * buttons float over the scene (touchpad.ts). Without them (no stage given),
  * holding the left or right half of the scene steers that way while driving
  * forward, and both halves brake. Any key or touch turns the autopilot off.

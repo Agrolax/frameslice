@@ -36,6 +36,8 @@ export interface SoundState {
   /** Barrel rolls so far, and the well-timed ones. */
   rolls: number;
   perfects?: number;
+  /** Climb kicks from rolling (one each half turn). */
+  kicks?: number;
   /** The air-time tier reached in this jump (-1 none), jumps scored so far, and whether the last one ended in a wipe-out. */
   tier?: number;
   scored?: number;
@@ -80,6 +82,7 @@ export class JeepSound {
   private flips = -1;
   private rolls = -1;
   private perfects = -1;
+  private kicks = -1;
   private tier = -1;
   private scored = -1;
   private strikes = -1;
@@ -166,12 +169,14 @@ export class JeepSound {
       synth.burst({ colour: "pink", type: "bandpass", freq: 700, freqEnd: 2600, q: 1.6, level: 0.2, attack: 0.08, decay: 0.28, pan: -0.7 });
       synth.burst({ colour: "white", type: "bandpass", freq: 2400, freqEnd: 600, q: 1.4, level: 0.16, attack: 0.06, decay: 0.3, delay: 0.2, pan: 0.7 });
     }
-    if (this.rolls >= 0 && s.rolls > this.rolls) {
+    const kicks = s.kicks ?? s.rolls;
+    if (this.kicks >= 0 && kicks > this.kicks) {
       // The kick: a low thump that rises, with air rushing up behind it.
       synth.tone({ freq: 70, freqEnd: 150, level: 0.22, attack: 0.01, decay: 0.22 });
       synth.burst({ colour: "pink", type: "bandpass", freq: 300, freqEnd: 1400, q: 0.9, level: 0.16, attack: 0.02, decay: 0.35 });
     }
     this.rolls = s.rolls;
+    this.kicks = kicks;
     const perfects = s.perfects ?? 0;
     if (this.perfects >= 0 && perfects > this.perfects) {
       synth.tone({ type: "triangle", freq: 1320, level: 0.07, decay: 0.12 });

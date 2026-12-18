@@ -409,7 +409,6 @@ export async function createDemo(
   };
   const airScore = new AirScore(readBest());
   let stunts = true;
-  /** Where the camera aims during a barrel roll: on the roll's line, not the swinging body. */
 
   // --- Scene ---------------------------------------------------------------
   const scene = new Scene();
@@ -605,12 +604,26 @@ export async function createDemo(
   mapCam.layers.enable(MAP_LAYER);
 
   let viewAngle = opts.view ?? null;
+  /**
+   * The chase camera's heading, eased. It follows where the jeep travels (in
+   * the air, its flight), never its roll or tilt, so a roll spins the jeep in
+   * front of a level camera that stays the same distance away.
+   */
+  let camHeading = Number.NaN;
   const placeCamera = (dt: number) => {
-    const fx = vehicle.forwardX;
-    const fz = vehicle.forwardZ;
+    const chase = viewAngle === null;
+    const want = chase ? vehicle.travelHeading : vehicle.heading;
+    if (Number.isNaN(camHeading) || dt <= 0) camHeading = want;
+    else {
+      let d = want - camHeading;
+      d -= Math.round(d / (2 * Math.PI)) * 2 * Math.PI;
+      camHeading += d * (1 - Math.exp(-dt * 5));
+    }
+    const fx = Math.sin(camHeading);
+    const fz = Math.cos(camHeading);
     // A fixed angle around the jeep (for looking at the car), else the chase camera.
-    const a = viewAngle === null ? 0 : (viewAngle * Math.PI) / 180;
-    const back = viewAngle === null ? 8.5 : 5.2;
+    const a = chase ? 0 : (viewAngle! * Math.PI) / 180;
+    const back = chase ? 8.5 : 5.2;
     const bx = fx * Math.cos(a) - fz * Math.sin(a);
     const bz = fz * Math.cos(a) + fx * Math.sin(a);
     const cx = vehicle.x;
@@ -618,15 +631,23 @@ export async function createDemo(
     const cz = vehicle.z;
     const wantX = cx - bx * back;
     const wantZ = cz - bz * back;
-    let wantY = cy + (viewAngle === null ? 3.4 : 1.5);
+    let wantY = cy + (chase ? 3.4 : 1.5);
     wantY = Math.max(wantY, world.height(wantX, wantZ) + 1.6);
-    const k = dt <= 0 ? 1 : 1 - Math.exp(-dt * 4.5);
     const p = camera.position;
-    p.x += (wantX - p.x) * k;
-    p.z += (wantZ - p.z) * k;
-    p.y += (wantY - p.y) * k;
+    if (chase) {
+      // Behind the jeep at a set distance; only the height eases, so kicks and landings don't jolt it.
+      p.x = wantX;
+      p.z = wantZ;
+      p.y = dt <= 0 ? wantY : p.y + (wantY - p.y) * (1 - Math.exp(-dt * 6));
+      p.y = Math.min(cy + 6, Math.max(cy + 1.4, p.y));
+    } else {
+      const k = dt <= 0 ? 1 : 1 - Math.exp(-dt * 4.5);
+      p.x += (wantX - p.x) * k;
+      p.z += (wantZ - p.z) * k;
+      p.y += (wantY - p.y) * k;
+    }
     p.y = Math.max(p.y, world.height(p.x, p.z) + 1.2);
-    if (viewAngle === null) look.set(cx + fx * 4, cy + 0.8, cz + fz * 4);
+    if (chase) look.set(cx + fx * 4, cy + 0.8, cz + fz * 4);
     else look.set(cx, cy + 0.35, cz);
     camera.lookAt(look);
     camPos.value.copy(p);
@@ -1017,6 +1038,7 @@ export async function createDemo(
         flips: vehicle.flips,
         rolls: vehicle.barrelRolls,
         perfects: vehicle.perfectRolls,
+        kicks: vehicle.rollKicks,
         tier: airScore.view.phase === "air" ? airScore.view.tier : -1,
         scored: airScore.view.scored,
         wiped: !!airScore.view.result?.wiped,
