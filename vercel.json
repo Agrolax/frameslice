@@ -12,6 +12,10 @@
     {
       "source": "/docs/:slug",
       "destination": "/docs.html"
+    },
+    {
+      "source": "/demo-game",
+      "destination": "/demo-game/index.html"
     }
   ]
 }

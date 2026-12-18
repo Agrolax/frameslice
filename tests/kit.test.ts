@@ -1,0 +1,60 @@
+import { describe, expect, it } from 'vitest';
+import { createScheduler } from '@frameslice/kit';
+
+function clock() {
+  let t = 0;
+  return { now: () => t, add: (ms: number) => (t += ms) };
+}
+
+describe('@frameslice/kit', () => {
+  it('runs mandatory jobs every frame and fits optional jobs into the budget', async () => {
+    const c = clock();
+    const fs = createScheduler({ budgetMs: 5, policy: 'priority-aging', now: c.now });
+    const ran: string[] = [];
+    fs.submit({ name: 'draw', mandatory: true, run: () => { ran.push('draw'); c.add(1); } });
+    fs.submit({ name: 'big', priority: 2, costHintMs: 3, run: () => { ran.push('big'); c.add(3); } });
+    fs.submit({ name: 'small', priority: 1, costHintMs: 3, run: () => { ran.push('small'); c.add(3); } });
+    for (let i = 0; i < 40; i++) {
+      fs.tick();
+      await new Promise(r => setTimeout(r, 0));
+      c.add(16);
+    }
+    const s = fs.stats();
+    const draw = s.jobs.find(j => j.name === 'draw')!;
+    expect(draw.ran).toBe(40);
+    // Only one 3 ms job fits next to draw in 5 ms, so they share frames; aging keeps "small" from starving.
+    const big = s.jobs.find(j => j.name === 'big')!;
+    const small = s.jobs.find(j => j.name === 'small')!;
+    expect(big.ran).toBeGreaterThan(5);
+    expect(small.ran).toBeGreaterThan(5);
+  });
+
+  it('honours every and hasWork', async () => {
+    const c = clock();
+    const fs = createScheduler({ budgetMs: 50, now: c.now });
+    let n = 0;
+    let queue = 3;
+    fs.submit({ name: 'map', every: 4, run: () => n++ });
+    fs.submit({ name: 'load', hasWork: () => queue > 0, run: () => queue-- });
+    for (let i = 0; i < 20; i++) {
+      fs.tick();
+      await new Promise(r => setTimeout(r, 0));
+      c.add(16);
+    }
+    expect(n).toBeGreaterThanOrEqual(4);
+    expect(n).toBeLessThanOrEqual(6);
+    expect(queue).toBe(0);
+  });
+
+  it('baseline mode runs every job with work each frame, heavy repeats the code', () => {
+    const c = clock();
+    const fs = createScheduler({ budgetMs: 1, now: c.now });
+    let a = 0;
+    const h = fs.submit({ name: 'a', run: ({ extra }) => { if (!extra) a++; c.add(5); } });
+    fs.mode = 'baseline';
+    h.heavy = 3;
+    for (let i = 0; i < 10; i++) fs.tick();
+    expect(a).toBe(10);
+    expect(fs.stats().jobs[0]!.ran).toBe(10);
+  });
+});

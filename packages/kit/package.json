@@ -1,0 +1,17 @@
+{
+  "name": "@frameslice/kit",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Frameslice as a package: wrap a game's per-frame work as jobs, call tick() once per frame. Optional floating panel (lil-gui) with policy, budget, bench and an AI helper.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./panel": "./src/panel.ts"
+  },
+  "types": "./src/index.ts",
+  "dependencies": {
+    "@frameslice/core": "0.0.0",
+    "lil-gui": "^0.20.0"
+  },
+  "license": "MIT"
+}
