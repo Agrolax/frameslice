@@ -75,7 +75,7 @@ export function SimulationView() {
 
 function Empty({ children }: { children: ReactNode }) {
   return (
-    <p className="grid max-w-[1100px] place-items-center rounded-2xl border border-dashed px-4 py-8 text-[15px] text-muted-foreground">
+    <p className="grid max-w-[1100px] place-items-center rounded-[4px] border border-dashed px-4 py-8 text-[15px] text-muted-foreground">
       {children}
     </p>
   );
@@ -255,7 +255,7 @@ function Card(p: {
 }) {
   const Icon = p.icon;
   return (
-    <div className="grid content-start gap-6 rounded-2xl border bg-card p-4">
+    <div className="grid content-start gap-6 rounded-[4px] border bg-card p-4">
       <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <h3 className="flex items-center gap-2 font-display text-[18px] font-semibold tracking-[-0.01em]">
           <Icon className="size-[18px] text-pine" aria-hidden />
@@ -332,7 +332,7 @@ function Toggle(p: {
 
 function Now(p: { color: string; title: string; sub: string }) {
   return (
-    <div className="flex gap-2 rounded-lg bg-muted/60 px-4 py-2">
+    <div className="flex gap-2 rounded-[4px] bg-muted/60 px-4 py-2">
       <span
         aria-hidden
         className="mt-[7px] size-2.5 shrink-0 rounded-full"
@@ -413,7 +413,7 @@ export function FrameChart({ r }: { r: LabReport }) {
   };
 
   return (
-    <section aria-label="Frame time" className="rounded-2xl border bg-card p-4">
+    <section aria-label="Frame time" className="rounded-[4px] border bg-card p-4">
       <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
         <h3 className="flex items-center gap-2 font-display text-[18px] font-semibold tracking-[-0.01em]">
           <Timer className="size-[18px] text-pine" aria-hidden />
@@ -586,7 +586,7 @@ export function FrameChart({ r }: { r: LabReport }) {
             )}
             {h && (
               <div
-                className="pointer-events-none absolute top-2 z-10 grid gap-0.5 rounded-lg border bg-popover px-2 py-1 text-[12px] shadow-sm"
+                className="pointer-events-none absolute top-2 z-10 grid gap-0.5 rounded-[4px] border bg-popover px-2 py-1 text-[12px]"
                 style={{
                   left: `${(x(h.t) / W) * 100}%`,
                   transform:
@@ -625,7 +625,7 @@ function niceTicks(max: number): number[] {
 export function SwitchLog({ r }: { r: LabReport }) {
   const items = [...r.switches].reverse();
   return (
-    <section aria-label="Changes" className="rounded-2xl border bg-card p-4">
+    <section aria-label="Changes" className="rounded-[4px] border bg-card p-4">
       <h3 className="mb-4 flex items-center gap-2 font-display text-[18px] font-semibold tracking-[-0.01em]">
         <History className="size-[18px] text-pine" aria-hidden />
         Changes
@@ -642,7 +642,7 @@ export function SwitchLog({ r }: { r: LabReport }) {
             <li
               key={`${c.t}-${i}`}
               className={cn(
-                "flex items-start gap-2 rounded-lg px-2 py-2",
+                "flex items-start gap-2 rounded-[4px] px-2 py-2",
                 i === 0 && "bg-muted/60",
               )}
             >

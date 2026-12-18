@@ -97,7 +97,7 @@ function Bench({ bench }: { bench: BenchControl }) {
 
   return (
     <div className="grid max-w-[1100px] gap-6">
-      <section aria-labelledby="bench-h" className="rounded-2xl border bg-card p-4 shadow-xs">
+      <section aria-labelledby="bench-h" className="rounded-[4px] border bg-card p-4">
         <H icon={Gauge} aside={kind === 'full' ? 'Up to 2 minutes' : kind === 'governor' ? 'About 45 seconds' : 'About 25 seconds'}>
           <span id="bench-h">Benchmark this device</span>
         </H>
@@ -206,7 +206,7 @@ function Bench({ bench }: { bench: BenchControl }) {
                 r.rows[0]?.pixels ? `${(r.rows[0].pixels / 1e6).toFixed(2)} million` : 'not recorded',
               ],
             ].map(([k, v]) => (
-              <div key={k} className="rounded-lg border bg-card px-4 py-2">
+              <div key={k} className="rounded-[4px] border bg-card px-4 py-2">
                 <dt className="text-muted-foreground">{k}</dt>
                 <dd className="m-0 font-medium">{v}</dd>
               </div>
@@ -286,7 +286,7 @@ function Bench({ bench }: { bench: BenchControl }) {
                     onClick={() => bench.show(h.id)}
                     aria-current={on ? 'true' : undefined}
                     className={cn(
-                      'num flex min-w-0 flex-1 flex-wrap items-baseline gap-x-4 rounded-lg border px-4 py-2 text-left text-[13.5px] outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      'num flex min-w-0 flex-1 flex-wrap items-baseline gap-x-4 rounded-[4px] border px-4 py-2 text-left text-[13.5px] outline-none focus-visible:ring-2 focus-visible:ring-ring',
                       on ? 'border-primary bg-primary/10' : 'bg-card hover:bg-accent',
                     )}
                   >
@@ -330,7 +330,7 @@ function Findings({ r }: { r: BenchResult }) {
   const held = r.rows.filter(x => x.heldBack != null).map(x => x.heldBack!);
   const maxHeld = held.length ? Math.max(...held) : 0;
   return (
-    <div className="grid gap-2 rounded-2xl border bg-card px-4 py-4">
+    <div className="grid gap-2 rounded-[4px] border bg-card px-4 py-4">
       {lines.map(l => (
         <p key={l} className="m-0 max-w-[70ch] text-[15px] leading-6">
           {l}
@@ -381,7 +381,7 @@ function Bars({
   const barW = Math.min(34, groupW / 2 - 6);
   const y = (v: number) => base - ((base - top) * v) / max;
   return (
-    <figure className="m-0 rounded-2xl border bg-card p-4">
+    <figure className="m-0 rounded-[4px] border bg-card p-4">
       <figcaption className="mb-1 flex flex-wrap items-baseline justify-between gap-x-4">
         <span className="font-medium">{title}</span>
         <span className="text-[12.5px] text-muted-foreground">{better}</span>
@@ -439,7 +439,7 @@ const secCell = (x: number | null | undefined) => (x == null ? '–' : `${(x / 1
 
 function GovernorTable({ r }: { r: BenchResult }) {
   return (
-    <div className="overflow-x-auto rounded-2xl border bg-card shadow-xs">
+    <div className="overflow-x-auto rounded-[4px] border bg-card">
       <Table className="num text-[14px]">
         <TableHeader className="bg-muted/60">
           <TableRow className="hover:bg-transparent">
@@ -492,7 +492,7 @@ const pctCell = (x: number | null | undefined) => (x == null ? '–' : `${Math.r
 function ResultTable({ r }: { r: BenchResult }) {
   const many = qualities(r).length > 1;
   return (
-    <div className="overflow-x-auto rounded-2xl border bg-card shadow-xs">
+    <div className="overflow-x-auto rounded-[4px] border bg-card">
       <Table className="num text-[14px]">
         <TableHeader className="bg-muted/60">
           <TableRow className="hover:bg-transparent">

@@ -36,7 +36,7 @@ export function AboutView() {
         {cards
           .filter(c => c.real === real)
           .map((c, i) => (
-            <div key={i} className={'grid content-start gap-2 rounded-2xl border p-4 ' + (real ? 'bg-card' : 'border-held/40 bg-held/10')}>
+            <div key={i} className={'grid content-start gap-2 rounded-[4px] border p-4 ' + (real ? 'bg-card' : 'border-held/40 bg-held/10')}>
               {c.name && <span className="text-[15px] font-semibold">{c.name}</span>}
               <span className="text-[14px] leading-6 text-muted-foreground">{c.text}</span>
             </div>

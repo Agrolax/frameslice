@@ -78,7 +78,7 @@ export function ControlView() {
       {opts.room && (
         <h2 className="pt-2 font-display text-[24px] font-semibold tracking-[-0.015em]">Scheduler</h2>
       )}
-      <section aria-labelledby="now-h" className="rounded-2xl border bg-card p-4 shadow-xs">
+      <section aria-labelledby="now-h" className="rounded-[4px] border bg-card p-4">
         <H icon={Sparkles}>
           <span id="now-h">Right now</span>
         </H>
@@ -110,11 +110,11 @@ export function ControlView() {
                 aria-checked={on}
                 onClick={() => control.setPolicy(key)}
                 className={cn(
-                  'flex items-center gap-2 rounded-lg border px-4 py-2 text-left text-[14px] font-medium transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+                  'flex items-center gap-2 rounded-[4px] border px-4 py-2 text-left text-[14px] font-medium transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
                   on ? 'border-primary bg-primary/15' : 'bg-card hover:bg-accent',
                 )}
               >
-                <span className={cn('grid size-8 shrink-0 place-items-center rounded-lg', on ? 'bg-primary text-primary-foreground' : 'bg-muted text-pine')}>
+                <span className={cn('grid size-8 shrink-0 place-items-center rounded-[4px]', on ? 'bg-primary text-primary-foreground' : 'bg-muted text-pine')}>
                   <Icon className="size-[18px]" aria-hidden />
                 </span>
                 {key}
@@ -152,7 +152,7 @@ export function ControlView() {
       </section>
 
       {heavy && heavyKeys.length > 0 && (
-        <section aria-label="Make a job heavy" className="rounded-2xl border bg-card p-4 shadow-xs">
+        <section aria-label="Make a job heavy" className="rounded-[4px] border bg-card p-4">
           <H
             icon={Weight}
             aside={
@@ -216,7 +216,7 @@ export function ControlView() {
             const Icon = TILE_ICON[t.key];
             return (
               <Tip key={t.key} text={TILE_HINT[t.key]}>
-                <div className="rounded-lg border bg-card px-4 py-2">
+                <div className="rounded-[4px] border bg-card px-4 py-2">
                   <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
                     <Icon className="size-4" aria-hidden />
                     {t.label}
@@ -260,7 +260,7 @@ function Knob(p: {
 }) {
   const Icon = p.icon;
   return (
-    <div className="rounded-2xl border bg-card p-4 shadow-xs">
+    <div className="rounded-[4px] border bg-card p-4">
       <div className="mb-4 flex items-baseline justify-between">
         <span className="flex items-center gap-2 font-display text-[17px] font-semibold">
           <Icon className="size-[18px] text-pine" aria-hidden />
@@ -279,7 +279,7 @@ function GovernorCard({ lab, onOpen }: { lab: LabStore; onOpen: () => void }) {
   if (!lab.live || !r) return null;
   const on = r.settings.auto;
   return (
-    <section aria-label="Governor" className="grid gap-2 rounded-2xl border bg-card p-4">
+    <section aria-label="Governor" className="grid gap-2 rounded-[4px] border bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <label htmlFor="gov-auto" className="flex items-center gap-2 font-display text-[17px] font-semibold tracking-[-0.01em]">
           <Sparkles className="size-[18px] text-pine" aria-hidden />

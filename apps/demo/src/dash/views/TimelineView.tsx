@@ -182,7 +182,7 @@ function Gantt() {
         />
         {hover && tipText && (
           <div
-            className="pointer-events-none absolute z-10 max-w-72 rounded-lg bg-foreground px-4 py-2 text-[13px] text-background shadow-lg"
+            className="pointer-events-none absolute z-10 max-w-72 rounded-[4px] bg-foreground px-4 py-2 text-[13px] text-background"
             style={{ left: Math.min(hover.x + 16, width - 280), top: hover.y + 16 }}
           >
             <div className="font-semibold">
@@ -291,7 +291,7 @@ function JobTrace() {
         ))}
       </div>
       {row && (
-        <div className="rounded-2xl border bg-card p-4 shadow-xs">
+        <div className="rounded-[4px] border bg-card p-4">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <Dot color={row.color} className="size-3" />
             <span className="font-display text-xl font-semibold">{row.label}</span>
@@ -305,7 +305,7 @@ function JobTrace() {
             <Stat k="Worst wait" v={`${row.worstWait} f`} />
           </dl>
           {opts.effects?.[row.name] && (
-            <p className="mt-4 rounded-lg bg-muted/70 px-4 py-2 text-[13.5px]">
+            <p className="mt-4 rounded-[4px] bg-muted/70 px-4 py-2 text-[13.5px]">
               <b className="font-semibold">When it does not run:</b> {opts.effects[row.name]}.
             </p>
           )}
@@ -406,7 +406,7 @@ function FrameInspector() {
       <H icon={Timer} aside={store.selectedFrame === null ? 'Newest finished frame. Click the chart to pick another.' : 'Picked from the chart'}>
         Frame {rec.frame}
       </H>
-      <div className="rounded-2xl border bg-card p-4 shadow-xs">
+      <div className="rounded-[4px] border bg-card p-4">
         <p className="text-[15px] font-medium">{ins.headline}</p>
         <div className="mt-4">
           <div className="relative flex h-6 overflow-hidden rounded-md bg-muted" aria-label={`Planned ${fmtMs(ins.plannedMs)} ms of a ${fmtMs(ins.budgetMs)} ms budget`}>

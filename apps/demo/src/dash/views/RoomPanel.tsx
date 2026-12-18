@@ -119,7 +119,7 @@ export function RoomPanel({ room }: { room: Room }) {
             />
           </>
         ) : (
-          <p className="col-span-4 grid place-items-center rounded-2xl border border-dashed px-4 py-4 text-[14px] text-muted-foreground max-[1000px]:col-span-2">
+          <p className="col-span-4 grid place-items-center rounded-[4px] border border-dashed px-4 py-4 text-[14px] text-muted-foreground max-[1000px]:col-span-2">
             {simulated
               ? "No live numbers on the simulated GPU"
               : "Numbers appear after the first second"}
@@ -291,7 +291,7 @@ function RoadCard({ room }: { room: Room }) {
         <Tip
           text={`A gantry over the road reads the jeep's speed. The limit is ${l?.speedLimit ?? 60} km/h. If the landmarks job is skipped while the jeep passes, the camera misses it.`}
         >
-          <div className="grid content-between gap-2 rounded-xl border p-4">
+          <div className="grid content-between gap-2 rounded-[4px] border p-4">
             <span className="flex items-center gap-2 text-[13px] text-muted-foreground">
               <Gauge className="size-4" aria-hidden />
               Speed camera
@@ -314,7 +314,7 @@ function RoadCard({ room }: { room: Room }) {
           </div>
         </Tip>
         <Tip text="Mud builds on the jeep on wet ground and at lake edges, and wears off on dry road.">
-          <div className="grid content-between gap-2 rounded-xl border p-4">
+          <div className="grid content-between gap-2 rounded-[4px] border p-4">
             <span className="text-[13px] text-muted-foreground">
               Mud on the jeep
             </span>
@@ -378,7 +378,7 @@ function RendererCard(p: {
   const card = (
     <div
       className={cn(
-        "grid content-between gap-2 rounded-2xl border p-4 max-[1000px]:col-span-2",
+        "grid content-between gap-2 rounded-[4px] border p-4 max-[1000px]:col-span-2",
         bad
           ? "border-starve/40 bg-starve/10"
           : webgpu
@@ -429,7 +429,7 @@ export function Stat(p: {
 }) {
   return (
     <Tip text={p.hint}>
-      <div className="grid content-between gap-2 rounded-2xl border bg-card p-4">
+      <div className="grid content-between gap-2 rounded-[4px] border bg-card p-4">
         <span className="text-[13px] text-muted-foreground">{p.label}</span>
         <span className="flex items-baseline gap-1">
           <span
@@ -458,7 +458,7 @@ export function Card(p: {
   children: React.ReactNode;
 }) {
   return (
-    <div className="grid content-start gap-4 rounded-2xl border bg-card p-4">
+    <div className="grid content-start gap-4 rounded-[4px] border bg-card p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
         <h3 className="font-display text-[18px] font-semibold tracking-[-0.01em]">
           {p.title}

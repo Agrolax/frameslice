@@ -16,6 +16,10 @@ const COLS: { key: SortKey; label: string; tip: string; right?: boolean }[] = [
   { key: 'last', label: 'Last ran', tip: 'Frames since its last turn', right: true },
 ];
 
+/** Hidden on a phone, where the table keeps job, status, priority and waiting. */
+const NARROW = 'max-[760px]:hidden';
+const PHONE_HIDE = new Set<SortKey>(['est', 'share', 'last']);
+
 const SUMMARY: { health: Health[]; label: string; icon: typeof Zap; cls: string }[] = [
   { health: ['running'], label: 'On the GPU', icon: Zap, cls: 'text-ran' },
   { health: ['ok'], label: 'Ready', icon: CircleCheck, cls: 'text-ready' },
@@ -48,7 +52,7 @@ export function MonitorView() {
           const n = rows.filter(r => !r.mandatory && s.health.includes(r.health)).length;
           const Icon = s.icon;
           return (
-            <div key={s.label} className={cn('rounded-lg border bg-card px-4 py-2', n === 0 && 'opacity-60')}>
+            <div key={s.label} className={cn('rounded-[4px] border bg-card px-4 py-2', n === 0 && 'opacity-60')}>
               <div className={cn('flex items-center gap-2 text-[13px] font-medium', s.cls)}>
                 <Icon className="size-4" aria-hidden />
                 {s.label}
@@ -57,7 +61,7 @@ export function MonitorView() {
             </div>
           );
         })}
-        <div className="rounded-lg border bg-card px-4 py-2">
+        <div className="rounded-[4px] border bg-card px-4 py-2">
           <div className="text-[13px] font-medium text-muted-foreground">GPU time so far</div>
           <div className="num font-display text-[26px] leading-tight font-semibold">
             {/* A broken GPU timer can report a huge number; show nothing rather than garbage. */}
@@ -69,12 +73,12 @@ export function MonitorView() {
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-2xl border bg-card shadow-xs">
+      <div className="overflow-hidden rounded-[4px] border bg-card">
         <Table className="text-[14px]">
           <TableHeader className="bg-muted/60">
             <TableRow className="hover:bg-transparent">
               {COLS.map(c => (
-                <TableHead key={c.key} className={cn('px-4', c.right && 'text-right')} aria-sort={sort.key === c.key ? (sort.desc ? 'descending' : 'ascending') : undefined}>
+                <TableHead key={c.key} className={cn('px-4 max-[760px]:px-2', c.right && 'text-right', PHONE_HIDE.has(c.key) && NARROW)} aria-sort={sort.key === c.key ? (sort.desc ? 'descending' : 'ascending') : undefined}>
                   <Tip text={c.tip}>
                     <button
                       type="button"
@@ -87,7 +91,7 @@ export function MonitorView() {
                   </Tip>
                 </TableHead>
               ))}
-              <TableHead className="px-4">
+              <TableHead className={cn('px-4 max-[760px]:px-2', NARROW)}>
                 <Tip text={`Last 32 frames, oldest left. Tall = ran, orange = held back, purple = nothing to do`}>
                   <span>Activity</span>
                 </Tip>
@@ -104,15 +108,17 @@ export function MonitorView() {
                 className={cn('cursor-pointer outline-none focus-visible:bg-primary/10', r.health === 'starving' && 'bg-starve/6')}
                 aria-label={`${r.label}: open its timeline`}
               >
-                <TableCell className="px-4">
+                <TableCell className="px-4 max-[760px]:px-2">
                   <div className="flex items-center gap-2">
                     <Dot color={r.color} />
                     <span className={cn('font-medium', r.mandatory && 'text-muted-foreground')}>{r.label}</span>
-                    <KindTag kind={r.kind} />
+                    <span className={NARROW}>
+                      <KindTag kind={r.kind} />
+                    </span>
                   </div>
                 </TableCell>
-                <TableCell className="px-4">{r.mandatory ? <span className="text-xs text-muted-foreground">every frame</span> : <HealthPill health={r.health} />}</TableCell>
-                <TableCell className="num px-4 text-right">
+                <TableCell className="px-4 max-[760px]:px-2">{r.mandatory ? <span className="text-xs text-muted-foreground">every frame</span> : <HealthPill health={r.health} />}</TableCell>
+                <TableCell className="num px-4 max-[760px]:px-2 text-right">
                   {r.mandatory ? (
                     '–'
                   ) : r.effectivePriority > r.basePriority + 0.05 ? (
@@ -123,7 +129,7 @@ export function MonitorView() {
                     r.basePriority
                   )}
                 </TableCell>
-                <TableCell className="num px-4 text-right">
+                <TableCell className={cn('num px-4 max-[760px]:px-2 text-right', NARROW)}>
                   <div className="flex items-center justify-end gap-2">
                     <span className="h-1.5 w-10 overflow-hidden rounded-full bg-muted" aria-hidden>
                       <span className={cn('block h-full rounded-full', r.budgetPct > 50 ? 'bg-held' : 'bg-pine/70')} style={{ width: `${Math.min(100, r.budgetPct)}%` }} />
@@ -132,20 +138,20 @@ export function MonitorView() {
                   </div>
                   <div className="text-[12px] text-muted-foreground">measured {r.avgMs === null ? '–' : fmtMs(r.avgMs)}</div>
                 </TableCell>
-                <TableCell className="num px-4 text-right">{r.mandatory ? '–' : `${r.sharePct.toFixed(0)}%`}</TableCell>
-                <TableCell className="num px-4 text-right">
+                <TableCell className={cn('num px-4 max-[760px]:px-2 text-right', NARROW)}>{r.mandatory ? '–' : `${r.sharePct.toFixed(0)}%`}</TableCell>
+                <TableCell className="num px-4 max-[760px]:px-2 text-right">
                   <div className={cn(r.waitNow >= STARVE_FRAMES && 'font-semibold text-starve')}>{r.mandatory ? '–' : `${r.waitNow} f`}</div>
                   {!r.mandatory && (
-                    <div className="text-[12px] text-muted-foreground">
+                    <div className={cn('text-[12px] text-muted-foreground', NARROW)}>
                       worst {r.worstWait}
                       {r.held > 0 && <span className="text-held">, held {r.held}</span>}
                     </div>
                   )}
                 </TableCell>
-                <TableCell className="num px-4 text-right text-muted-foreground">
+                <TableCell className={cn('num px-4 max-[760px]:px-2 text-right text-muted-foreground', NARROW)}>
                   {r.lastRanAgo === null ? 'never' : r.lastRanAgo === 0 ? 'now' : `${r.lastRanAgo} f ago`}
                 </TableCell>
-                <TableCell className="px-4">
+                <TableCell className={cn('px-4 max-[760px]:px-2', NARROW)}>
                   <Strip beats={r.spark.slice(-32)} cell={3} />
                 </TableCell>
               </TableRow>

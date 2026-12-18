@@ -73,7 +73,7 @@ export function GraphView() {
 export function Sketch({ graph, minWidth, label }: { graph: Graph; minWidth: number; label?: string }) {
   const store = useDash();
   return (
-    <div className="overflow-x-auto rounded-2xl border bg-card shadow-xs">
+    <div className="overflow-x-auto rounded-[4px] border bg-card">
       <svg
         viewBox={`0 0 ${graph.width} ${graph.height}`}
         className="block h-auto w-full"
@@ -237,7 +237,7 @@ function Notation() {
     ['waiting for new work', <line x1="2" y1="9" x2="26" y2="9" stroke={EDGE['waits-work'].stroke} strokeWidth="1.6" strokeDasharray="2 4" />],
   ];
   return (
-    <div className="rounded-2xl border bg-card p-3.5 text-[13px]">
+    <div className="rounded-[4px] border bg-card p-3.5 text-[13px]">
       <p className="mb-2 font-display text-[15px] font-semibold">How to read it</p>
       <ul className="grid gap-2">
         {rows.map(([t, s]) => (
@@ -261,7 +261,7 @@ function Picked({ n }: { n: GraphNode }) {
   const row = buildMonitorRows(store.sched.getJobs(), store.sched.getTrace(), { labels: store.opts.labels, kinds: store.opts.kinds }).find(r => r.id === n.jobId);
   if (!row) return null;
   return (
-    <div className="rounded-2xl border bg-card p-3.5">
+    <div className="rounded-[4px] border bg-card p-3.5">
       <p className="font-display text-lg font-semibold">{row.label}</p>
       <div className="mt-1">{!row.mandatory && <HealthPill health={row.health} />}</div>
       <p className="mt-2 text-[13.5px] text-muted-foreground">{n.sub}.</p>
