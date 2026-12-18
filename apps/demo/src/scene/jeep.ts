@@ -11,8 +11,11 @@ import {
   BufferGeometry,
   CylinderGeometry,
   Group,
+  InstancedMesh,
+  Matrix4,
   Mesh,
   MeshLambertNodeMaterial,
+  Quaternion,
   Vector3,
 } from "three/webgpu";
 import {
@@ -31,7 +34,32 @@ import {
 import type { Node } from "three/webgpu";
 import type { Vehicle } from "./vehicle";
 import { LIGHT, defaultMaterial, type ShadingContext } from "./foliage";
-import { WHEEL, jeepBody, mirroredGuard, wheelGuard } from "./jeepbody";
+import {
+  WHEEL,
+  WHEEL_SCALE,
+  coilover,
+  jeepBody,
+  mirroredGuard,
+  suspensionArm,
+  wheelGuard,
+} from "./jeepbody";
+import { SUSPENSION_REST, WHEELS, WHEEL_REST_Y } from "./vehicle";
+
+/** Where each spring's top bolts to the body (model frame, above the hub). */
+const COIL_TOP_Y = -0.22;
+/** The coil sits just inside the wheel, between it and the body. */
+const COIL_Z = 0.565;
+/** The lower arm's inner pivots on the chassis. */
+const ARM_PIVOT = { y: -0.52, z: 0.4 };
+/** Wheel order in the vehicle (FL, FR, RL, RR) and the part each one takes. */
+const WHEEL_NAMES = ["Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"];
+
+const _m = new Matrix4();
+const _q = new Quaternion();
+const _p = new Vector3();
+const _s = new Vector3();
+const _d = new Vector3();
+const _zAxis = new Vector3(0, 0, 1);
 
 interface Part {
   name: string;
@@ -116,8 +144,21 @@ export class JeepModel {
   readonly root = new Group();
   /** The model's own frame (nose along +x), turned to face +z. */
   private readonly body = new Group();
-  /** Each wheel turns in its holder (steering); the holder also carries a front guard. */
-  private readonly wheels: { holder: Group; mesh: Mesh; front: boolean }[] = [];
+  /**
+   * Each wheel turns in its holder (steering); the holder rides up and down
+   * with the suspension and carries the wheel's guard.
+   */
+  private readonly wheels: {
+    holder: Group;
+    mesh: Mesh;
+    front: boolean;
+    /** The hub's place in the model frame at rest (x along the car, z across). */
+    x: number;
+    z: number;
+  }[] = [];
+  /** The four coil springs and the four lower arms, one draw each. */
+  private readonly coils: InstancedMesh;
+  private readonly arms: InstancedMesh;
   private readonly material: MeshLambertNodeMaterial;
   private readonly geos: BufferGeometry[] = [];
   readonly fromFile: boolean;
@@ -200,24 +241,49 @@ export class JeepModel {
     const guard = wheelGuard();
     const guardLeft = mirroredGuard();
     this.geos.push(guard, guardLeft);
-    for (const p of wheelParts) {
+    for (let i = 0; i < 4; i++) {
+      const [vx, vz] = WHEELS[i]!;
+      // Vehicle frame (x right, z forward) to model frame (x forward, z left).
+      const x = vz;
+      const z = -vx;
+      const part =
+        wheelParts.find((p) => p.name === WHEEL_NAMES[i]) ?? wheelParts[i % Math.max(1, wheelParts.length)];
       const holder = new Group();
-      holder.position.set(...p.t);
+      holder.position.set(x, WHEEL_REST_Y, z);
       holder.rotation.order = "YXZ";
       this.body.add(holder);
-      const front = p.name.startsWith("Wheel_F");
-      const mesh = add(p.geo, holder);
-      mesh.rotation.order = "YXZ";
-      if (front) {
-        const g = new Mesh(p.t[2] >= 0 ? guard : guardLeft, m);
+      const front = i < 2;
+      if (part) {
+        const mesh = add(part.geo, holder);
+        // Md's wheel, scaled up to the new radius, a little wider too.
+        mesh.scale.set(WHEEL_SCALE.radial, WHEEL_SCALE.radial, WHEEL_SCALE.width);
+        mesh.rotation.order = "YXZ";
+        const g = new Mesh(z >= 0 ? guard : guardLeft, m);
         g.castShadow = true;
+        g.receiveShadow = true;
         holder.add(g);
+        this.wheels.push({ holder, mesh, front, x, z });
       }
-      this.wheels.push({ holder, mesh, front });
     }
+    const coilGeo = coilover();
+    const armGeo = suspensionArm();
+    this.geos.push(coilGeo, armGeo);
+    this.coils = new InstancedMesh(coilGeo, m, 4);
+    this.arms = new InstancedMesh(armGeo, m, 4);
+    for (const im of [this.coils, this.arms]) {
+      im.castShadow = true;
+      im.receiveShadow = true;
+      im.frustumCulled = false;
+      this.body.add(im);
+    }
+    this.placeSuspension([SUSPENSION_REST, SUSPENSION_REST, SUSPENSION_REST, SUSPENSION_REST]);
     let tris = 0;
     this.body.traverse((o) => {
-      if (o instanceof Mesh) tris += o.geometry.getAttribute("position").count / 3;
+      if (o instanceof Mesh) {
+        const g = o.geometry;
+        const n = g.index ? g.index.count : g.getAttribute("position").count;
+        tris += (n / 3) * (o instanceof InstancedMesh ? o.count : 1);
+      }
     });
     this.triangles = tris;
   }
@@ -238,15 +304,50 @@ export class JeepModel {
   sync(v: Vehicle): void {
     this.root.position.set(v.x, v.y, v.z);
     this.base.value = v.y;
-    this.root.rotation.set(0, 0, 0);
-    this.root.rotation.order = "YXZ";
-    this.root.rotation.y = v.heading;
-    this.root.rotation.x = -v.pitch;
-    this.root.rotation.z = -v.roll;
+    if (v.quaternion) {
+      // The model's root frame is the vehicle's frame, so its turn copies straight over.
+      this.root.quaternion.set(...v.quaternion);
+    } else {
+      this.root.rotation.set(0, 0, 0);
+      this.root.rotation.order = "YXZ";
+      this.root.rotation.y = v.heading;
+      this.root.rotation.x = -v.pitch;
+      this.root.rotation.z = -v.roll;
+    }
     for (const w of this.wheels) {
       w.holder.rotation.y = w.front ? v.steerAngle : 0;
       w.mesh.rotation.z = -v.wheelSpin;
     }
+    if (v.suspension) this.placeSuspension(v.suspension);
+  }
+
+  /**
+   * Moves each wheel to its spring's length and stretches its coil and arm
+   * to reach it, so the suspension visibly works over bumps and landings.
+   */
+  private placeSuspension(lengths: ArrayLike<number>): void {
+    const mountY = WHEEL_REST_Y + SUSPENSION_REST;
+    for (let i = 0; i < this.wheels.length; i++) {
+      const w = this.wheels[i]!;
+      const hubY = mountY - (lengths[i] ?? SUSPENSION_REST);
+      w.holder.position.y = hubY;
+      const side = Math.sign(w.z) || 1;
+      // Coil: straight up from the hub to its tower.
+      _p.set(w.x, hubY, COIL_Z * side);
+      _s.set(1, Math.max(0.05, COIL_TOP_Y - hubY), 1);
+      _m.compose(_p, _q.identity(), _s);
+      this.coils.setMatrixAt(i, _m);
+      // Arm: from the chassis pivot out to the bottom of the hub.
+      _p.set(w.x, ARM_PIVOT.y, ARM_PIVOT.z * side);
+      _d.set(0, hubY - 0.06 - ARM_PIVOT.y, (Math.abs(w.z) - 0.06 - ARM_PIVOT.z) * side);
+      const len = _d.length();
+      _q.setFromUnitVectors(_zAxis, _d.normalize());
+      _s.set(1, 1, len);
+      _m.compose(_p, _q, _s);
+      this.arms.setMatrixAt(i, _m);
+    }
+    this.coils.instanceMatrix.needsUpdate = true;
+    this.arms.instanceMatrix.needsUpdate = true;
   }
 
   dispose(): void {

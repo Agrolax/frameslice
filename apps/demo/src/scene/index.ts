@@ -75,7 +75,7 @@ import { Landmarks } from "./landmarks";
 import { Decals, markKind } from "./decals";
 import { SnowCover } from "./snow";
 import { SeasonClock, SEASON_LENGTH, type SeasonName } from "./seasons";
-import { rampLift, SPEED_LIMIT_KMH } from "./road";
+import { RAMP_STEP, rampLift, rampZ, SPEED_LIMIT_KMH } from "./road";
 import {
   MAIN_VIEW_LAYER,
   MAP_LAYER,
@@ -259,6 +259,13 @@ export interface Demo {
   readonly loads: Readonly<Record<HeavyJob, number>>;
   /** While held, every frame moves the world by exactly 1/60 s (for stepping one frame at a time). */
   setHeld(on: boolean): void;
+  /** For tests and screenshots: the car's physics, and where the next live ramp is. */
+  readonly debug: {
+    vehicle: Vehicle;
+    /** Steps the car by n 1/60 s frames (the autopilot drives, boost as given) and snaps the camera to it. */
+    advance(n: number, boost?: boolean): void;
+    nextRamp(z: number): number | null;
+  };
   info(): WorldInfo;
   dispose(): void;
 }
@@ -646,7 +653,7 @@ export async function createDemo(
     // Wheel samples every frame (his VisualVehicle update); the picture is redrawn by the job.
     for (let i = 0; i < WHEELS.length; i++) {
       const [wx, wz] = vehicle.toWorld(WHEELS[i]![0], WHEELS[i]![1]);
-      wheelTracks[i]!.update(t, wx, wz, true);
+      wheelTracks[i]!.update(t, wx, wz, vehicle.contact[i]!);
     }
     tracks.focusPoint.set(vehicle.x, vehicle.z);
     placeCamera(dt);
@@ -824,7 +831,16 @@ export async function createDemo(
         p[1] = world.height(x, z) + 0.25;
         p[2] = z;
       }
-      dust.emit(wheelDust, vehicle.speed, dt);
+      // No dust in the air; a burst as the wheels come down after a jump.
+      dust.emit(
+        wheelDust,
+        vehicle.airborne
+          ? 0
+          : vehicle.sinceLanding < 0.25
+            ? Math.max(Math.abs(vehicle.speed), 60)
+            : vehicle.speed,
+        dt,
+      );
       // Heavy setting: the same simulation in more, smaller steps.
       const n = loads.dust;
       for (let k = 0; k < n; k++) {
@@ -1173,6 +1189,20 @@ export async function createDemo(
     },
     setView(deg) {
       viewAngle = deg;
+    },
+    debug: {
+      vehicle,
+      advance(n, boost = false) {
+        for (let i = 0; i < n; i++) vehicle.update(1 / 60, pilot.input(vehicle, boost));
+        placeCamera(0);
+      },
+      nextRamp(z) {
+        for (let i = Math.floor(z / RAMP_STEP); i < Math.floor(z / RAMP_STEP) + 8; i++) {
+          const r = rampZ(world, i);
+          if (r !== null && r > z) return r;
+        }
+        return null;
+      },
     },
     get autopilot() {
       return autopilot;

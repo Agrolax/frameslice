@@ -38,6 +38,12 @@ folio-2025, and include material taken from it:
   ribbons, their rotation matrix and gradient colours), the speed lines from
   `View.js`, and the stronger engine and higher top speed from
   `Physics/PhysicsVehicle.js` (in `apps/demo/src/scene/vehicle.ts`).
+- `apps/demo/src/scene/vehicle.ts` also follows his self-righting from
+  `Physics/PhysicsVehicle.js` and `Player.js`: when the car lies on its side
+  or roof for a moment, an upward impulse plus a turn about its long axis
+  puts it back on its wheels (`flip.jump`). Its wheel radius and suspension
+  travel are taken from his settings; the rigid-body maths is our own (no
+  physics engine).
 - `apps/demo/src/scene/chunks.ts` and the terrain material in
   `apps/demo/src/scene/index.ts` use his floor (`World/Floor.js`) and the grass
   and dirt colours from `World/Terrain.js`.

@@ -1,12 +1,19 @@
 /**
- * The jeep's driving model: an arcade car that sits on the height field.
- * No physics engine and nothing that can flip or tunnel: each fixed step
- * moves the jeep along its heading, pulls it down slopes, turns it with a
- * bicycle model, and lets the body pitch, roll and bounce on springs towards
- * the ground under its four wheels. Plain math, so it runs (and is tested)
- * anywhere. Heading 0 faces +z, the road's direction.
+ * The jeep's driving model: a rigid body on four sprung wheels over the
+ * height field. Plain math, no physics engine, so it runs (and is tested)
+ * anywhere. Heading 0 faces +z, the road's direction; the body frame is
+ * x right, y up, z forward.
+ *
+ * Driving stays arcade: on its wheels the jeep moves along its heading at
+ * `speed` and turns with a bicycle model, as before. Up and down is real
+ * physics now: each wheel is a spring and damper pushing on the body where
+ * it is mounted, gravity pulls, and nothing holds the jeep to the ground.
+ * Off a crest, a cliff or a ramp it flies until the wheels come down, and
+ * the springs take the landing. If it ends up on its side or its roof, it
+ * hops and turns itself back upright after a moment, the way Bruno Simon's
+ * car does (folio-2025, PhysicsVehicle `flip.jump`, MIT; see
+ * THIRD_PARTY_NOTICES.md).
  */
-import { RAMP_HEIGHT, RAMP_LENGTH } from "./road";
 import type { World } from "./terrain";
 
 export interface DriveInput {
@@ -21,17 +28,51 @@ export interface DriveInput {
 
 /** Wheel positions in the jeep's frame: x right, z forward (metres). FL, FR, RL, RR. */
 export const WHEELS: readonly (readonly [number, number])[] = [
-  [-0.646, 0.836],
-  [0.646, 0.836],
-  [-0.646, -0.836],
-  [0.646, -0.836],
+  [-0.74, 0.836],
+  [0.74, 0.836],
+  [-0.74, -0.836],
+  [0.74, -0.836],
 ];
-export const WHEEL_RADIUS = 0.31;
+export const WHEEL_RADIUS = 0.4;
+/** Height of a wheel's centre below the body origin with the springs at rest. */
+export const WHEEL_REST_Y = -0.639;
+/** Spring length at rest; the wheel can drop SUSPENSION_DROOP below that and rise SUSPENSION_BUMP above it. */
+export const SUSPENSION_REST = 0.28;
+export const SUSPENSION_DROOP = 0.12;
+export const SUSPENSION_BUMP = 0.2;
+const MOUNT_Y = WHEEL_REST_Y + SUSPENSION_REST;
+const L_MAX = SUSPENSION_REST + SUSPENSION_DROOP;
+const L_BUMP = SUSPENSION_REST - SUSPENSION_BUMP;
 const WHEELBASE = 1.672;
-/** Height of the body origin above the mean ground under the wheels, at rest. */
-const RIDE_HEIGHT = 0.95;
 const STEP = 1 / 120;
 const G = 9.8;
+/** Per wheel, per kilogram of jeep: spring rate, its preload length, damping. */
+const K_SPRING = 40;
+const L_FREE = SUSPENSION_REST + G / 4 / K_SPRING;
+const C_SPRING = 3.4;
+/** The bump stop past SUSPENSION_BUMP, and the most one wheel can push. */
+const K_BUMP = 420;
+const MAX_WHEEL_FORCE = 48;
+/** Inertia per kilogram about the body's x (pitch), y (yaw) and z (roll) axes. */
+const INERTIA: readonly [number, number, number] = [0.9, 0.9, 0.42];
+/** Points of the body that can touch the ground when the wheels can't (sides, roof, wheel rims). */
+const HULL: readonly (readonly [number, number, number])[] = (() => {
+  const pts: [number, number, number][] = [];
+  for (const x of [-0.6, 0.6])
+    for (const y of [-0.55, 0.88])
+      for (const z of [-1.45, 1.45]) pts.push([x, y, z]);
+  for (const [r, f] of [
+    [-0.74, 0.836],
+    [0.74, 0.836],
+    [-0.74, -0.836],
+    [0.74, -0.836],
+  ] as const)
+    pts.push([r * 1.18, WHEEL_REST_Y, f]);
+  return pts;
+})();
+const K_HULL = 600;
+const C_HULL = 24;
+const HULL_FRICTION = 0.7;
 const ENGINE = 7.5;
 const BRAKE = 14;
 const MAX_SPEED = 24;
@@ -41,57 +82,151 @@ export const MAX_BOOST_SPEED = 36;
 const BOOST_MULTIPLIER = 2;
 const MAX_REVERSE = 6;
 const MAX_STEER = 0.55;
-/** A jump ramp's rise per metre. */
-const RAMP_RISE = RAMP_HEIGHT / RAMP_LENGTH;
+/** His upsideDown test: up·(0,-1,0)·0.5 + 0.5 over 0.3, i.e. the roof's up axis under 0.4. */
+const UPSIDE_DOWN_UP = 0.4;
+/** How long it lies there before hopping back (his Player waits 3 s; Md wanted "a moment"). */
+export const FLIP_DELAY = 1.6;
+/** On the wheels: the pull towards the slope under them (rad/s² per rad) and its damping (1/s). */
+const GROUND_ALIGN = 60;
+const GROUND_DAMP = 3;
+/** In the air: how fast the spin dies down (1/s), and the pull towards level (rad/s²). */
+const AIR_DAMP = 1.8;
+const AIR_LEVEL = 8;
+/** His flip.force: the upward kick, in m/s. */
+const FLIP_KICK = 5.5;
+
+type V3 = [number, number, number];
+type Quat = [number, number, number, number];
+
+/** Rotates v by the unit quaternion q. */
+function rotate(q: Quat, x: number, y: number, z: number): V3 {
+  const [qx, qy, qz, qw] = q;
+  const ix = qw * x + qy * z - qz * y;
+  const iy = qw * y + qz * x - qx * z;
+  const iz = qw * z + qx * y - qy * x;
+  const iw = -qx * x - qy * y - qz * z;
+  return [
+    ix * qw + iw * -qx + iy * -qz - iz * -qy,
+    iy * qw + iw * -qy + iz * -qx - ix * -qz,
+    iz * qw + iw * -qz + ix * -qy - iy * -qx,
+  ];
+}
+
+/** a ⊗ b */
+function mul(a: Quat, b: Quat): Quat {
+  const [ax, ay, az, aw] = a;
+  const [bx, by, bz, bw] = b;
+  return [
+    ax * bw + aw * bx + ay * bz - az * by,
+    ay * bw + aw * by + az * bx - ax * bz,
+    az * bw + aw * bz + ax * by - ay * bx,
+    aw * bw - ax * bx - ay * by - az * bz,
+  ];
+}
+
+function axisAngle(x: number, y: number, z: number, a: number): Quat {
+  const s = Math.sin(a / 2);
+  return [x * s, y * s, z * s, Math.cos(a / 2)];
+}
+
+function normalize(q: Quat): Quat {
+  const l = Math.hypot(q[0], q[1], q[2], q[3]) || 1;
+  return [q[0] / l, q[1] / l, q[2] / l, q[3] / l];
+}
 
 export class Vehicle {
   x = 0;
   z = 0;
-  /** Body origin height (smoothed). */
+  /** Body origin height. */
   y = 0;
   heading = 0;
   /** Forward speed in m/s (negative when reversing). */
   speed = 0;
   /** Smoothed steering angle (radians). */
   steerAngle = 0;
+  /** Nose up, and left side up (radians), read off the orientation. */
   pitch = 0;
   roll = 0;
+  /** The body's orientation (x, y, z, w), for drawing. */
+  quaternion: Quat = [0, 0, 0, 1];
   /** Spin of the wheels (radians), for drawing. */
   wheelSpin = 0;
+  /** Each wheel's spring length now (FL, FR, RL, RR): 0 at full bump, SUSPENSION_REST + SUSPENSION_DROOP hanging. */
+  readonly suspension = WHEELS.map(() => SUSPENSION_REST);
+  /** Which wheels are on the ground. */
+  readonly contact = WHEELS.map(() => true);
   /** Metres driven so far. */
   odometer = 0;
   /** True while the boost is held and the jeep is driving forward under throttle. */
   boosting = false;
   /** True while the brakes are on at speed. */
   braking = false;
-  /** Off the ground after a ramp. */
+  /** No wheel on the ground. */
   airborne = false;
+  /** Seconds in the air so far (0 on the ground). */
+  airTime = 0;
   /** Seconds since the wheels last came down after a jump (Infinity before any). */
   sinceLanding = Infinity;
   /** Sideways pull in a turn (m/s²), for the skid marks. */
   lateral = 0;
+  /** The body's up axis against the world's: 1 upright, 0 on its side, -1 on its roof. */
+  upright = 1;
+  /** Times it has hopped back onto its wheels. */
+  flips = 0;
+  /** Seconds since the last self-righting hop (Infinity before any). */
+  sinceFlip = Infinity;
   /**
    * Extra height on top of the ground at (x, z): the jump ramps. Set by the
    * scene; ramps the landmarks job has not built yet give 0.
    */
   lift: (x: number, z: number) => number = () => 0;
+  private vx = 0;
   private vy = 0;
-  private vAir = 0;
-  private lastLift = 0;
-  private vPitch = 0;
-  private vRoll = 0;
+  private vz = 0;
+  /** Angular velocity, world frame (rad/s). */
+  private w: V3 = [0, 0, 0];
+  private readonly prevLen = WHEELS.map(() => SUSPENSION_REST);
+  private readonly underWheels = WHEELS.map(() => 0);
+  private lying = 0;
+  private righting = 0;
   private acc = 0;
 
   constructor(private readonly world: World) {}
 
-  /** Puts the jeep on the road at depth z, facing along it. */
+  private ground(x: number, z: number): number {
+    return this.world.height(x, z) + this.lift(x, z);
+  }
+
+  /** Puts the jeep on the road at depth z, facing along it, resting on its springs. */
   placeOnRoad(z: number): void {
     this.z = z;
     this.x = this.world.roadX(z);
     this.heading = Math.atan(this.world.roadSlope(z));
     this.speed = 0;
-    this.y = this.groundUnder().y;
-    this.vy = this.vPitch = this.vRoll = 0;
+    this.quaternion = axisAngle(0, 1, 0, this.heading);
+    const h = WHEELS.map(([r, f]) => {
+      const [wx, wz] = this.toWorld(r, f);
+      return this.ground(wx, wz);
+    });
+    const front = (h[0]! + h[1]!) / 2;
+    const rear = (h[2]! + h[3]!) / 2;
+    const left = (h[0]! + h[2]!) / 2;
+    const right = (h[1]! + h[3]!) / 2;
+    const pitch = Math.atan2(front - rear, WHEELBASE);
+    const roll = Math.atan2(left - right, 2 * WHEELS[1]![0]);
+    this.quaternion = normalize(
+      mul(mul(axisAngle(0, 1, 0, this.heading), axisAngle(1, 0, 0, -pitch)), axisAngle(0, 0, 1, -roll)),
+    );
+    this.y = (front + rear) / 2 + WHEEL_RADIUS - WHEEL_REST_Y;
+    this.vx = this.vy = this.vz = 0;
+    this.w = [0, 0, 0];
+    this.suspension.fill(SUSPENSION_REST);
+    this.prevLen.fill(SUSPENSION_REST);
+    this.airborne = false;
+    this.airTime = 0;
+    this.lying = 0;
+    this.righting = 0;
+    this.readAngles();
   }
 
   get forwardX(): number {
@@ -102,28 +237,23 @@ export class Vehicle {
     return Math.cos(this.heading);
   }
 
-  /** World x, z of a point given in the jeep's frame (right, forward). */
+  /** World x, z of a point given in the jeep's frame (right, forward), on the ground plane. */
   toWorld(right: number, fwd: number): [number, number] {
     const s = Math.sin(this.heading);
     const c = Math.cos(this.heading);
     return [this.x + fwd * s + right * c, this.z + fwd * c - right * s];
   }
 
-  /** Mean ground height under the wheels and the pitch and roll that fit it. */
-  private groundUnder(): { y: number; pitch: number; roll: number } {
-    const h = WHEELS.map(([r, f]) => {
-      const [wx, wz] = this.toWorld(r, f);
-      return this.world.height(wx, wz) + this.lift(wx, wz);
-    });
-    const front = (h[0]! + h[1]!) / 2;
-    const rear = (h[2]! + h[3]!) / 2;
-    const left = (h[0]! + h[2]!) / 2;
-    const right = (h[1]! + h[3]!) / 2;
-    return {
-      y: (front + rear) / 2 + RIDE_HEIGHT,
-      pitch: Math.atan2(front - rear, WHEELBASE),
-      roll: Math.atan2(left - right, 1.292),
-    };
+  /** Heading, pitch and roll from the orientation (three's YXZ order). */
+  private readAngles(): void {
+    const q = this.quaternion;
+    const f = rotate(q, 0, 0, 1);
+    const r = rotate(q, 1, 0, 0);
+    const u = rotate(q, 0, 1, 0);
+    if (Math.abs(f[1]) < 0.999) this.heading = Math.atan2(f[0], f[2]);
+    this.pitch = Math.asin(Math.max(-1, Math.min(1, f[1])));
+    this.roll = -Math.atan2(r[1], u[1]);
+    this.upright = u[1];
   }
 
   /** Advances by dt seconds (in fixed steps, so the result does not depend on the frame rate). */
@@ -136,90 +266,273 @@ export class Vehicle {
   }
 
   private step(dt: number, input: DriveInput): void {
+    const q = this.quaternion;
+    const R = rotate(q, 1, 0, 0);
+    const U = rotate(q, 0, 1, 0);
+    const F = rotate(q, 0, 0, 1);
+    const [wx, wy, wz] = this.w;
+    let fx = 0;
+    let fy = 0;
+    let fz = 0;
+    let tx = 0;
+    let ty = 0;
+    let tz = 0;
+    const push = (rx: number, ry: number, rz: number, px: number, py: number, pz: number) => {
+      fx += px;
+      fy += py;
+      fz += pz;
+      tx += ry * pz - rz * py;
+      ty += rz * px - rx * pz;
+      tz += rx * py - ry * px;
+    };
+
+    // The wheels: a spring and damper each, mounted on the body, pushing it up.
+    // They work while the jeep is the right way up and fade out as it tips over.
+    const grip = Math.max(0, Math.min(1, (U[1] - 0.25) / 0.3));
+    let onGround = 0;
+    const under = this.underWheels;
+    for (let i = 0; i < WHEELS.length; i++) {
+      const [r, f] = WHEELS[i]!;
+      const ox = R[0] * r + U[0] * MOUNT_Y + F[0] * f;
+      const oy = R[1] * r + U[1] * MOUNT_Y + F[1] * f;
+      const oz = R[2] * r + U[2] * MOUNT_Y + F[2] * f;
+      const mx = this.x + ox;
+      const mz = this.z + oz;
+      const gy = this.ground(mx, mz);
+      under[i] = gy;
+      const len =
+        U[1] > 0.2 ? (this.y + oy - gy) / U[1] - WHEEL_RADIUS : L_MAX + 1;
+      const was = Math.min(this.prevLen[i]!, L_MAX);
+      this.prevLen[i] = len;
+      if (len >= L_MAX || grip === 0) {
+        this.contact[i] = false;
+        this.suspension[i] = L_MAX;
+        continue;
+      }
+      this.contact[i] = true;
+      onGround++;
+      const rate = (was - len) / dt; // > 0 while compressing
+      let force = K_SPRING * (L_FREE - len) + C_SPRING * rate;
+      if (len < L_BUMP) force += K_BUMP * (L_BUMP - len) + 4 * C_SPRING * rate;
+      force = Math.max(0, Math.min(MAX_WHEEL_FORCE, force)) * grip;
+      this.suspension[i] = Math.max(0.02, len);
+      push(ox, oy, oz, 0, force, 0);
+    }
+
+    // The body itself on the ground: corners, roof and wheel rims, each a stiff
+    // spring with friction. Holds it when it lands on its side or its roof.
+    let hullTouch = 0;
+    for (const [hx, hy, hz] of HULL) {
+      const ox = R[0] * hx + U[0] * hy + F[0] * hz;
+      const oy = R[1] * hx + U[1] * hy + F[1] * hz;
+      const oz = R[2] * hx + U[2] * hy + F[2] * hz;
+      const gy = this.ground(this.x + ox, this.z + oz);
+      const pen = gy - (this.y + oy);
+      if (pen <= 0) continue;
+      hullTouch++;
+      // Velocity of that point: v + w × r.
+      const pvx = this.vx + (wy * oz - wz * oy);
+      const pvy = this.vy + (wz * ox - wx * oz);
+      const pvz = this.vz + (wx * oy - wy * ox);
+      const n = Math.max(0, K_HULL * Math.min(pen, 0.3) - C_HULL * pvy);
+      // Friction only while no wheel holds it: on its wheels the tyres set the
+      // sideways motion, and a scraping bumper must not trip it over its nose.
+      const h = Math.hypot(pvx, pvz);
+      const k = h > 1e-4 && onGround === 0 ? Math.min((HULL_FRICTION * n) / h, 12) : 0;
+      push(ox, oy, oz, -pvx * k, n, -pvz * k);
+    }
+
+    // Driving: arcade on the wheels, as before.
+    const wheels = onGround > 0;
     const w = this.world;
-    // Slope along the heading pulls the jeep downhill.
-    const fx = this.forwardX;
-    const fz = this.forwardZ;
-    const slope =
-      (w.height(this.x + fx, this.z + fz) -
-        w.height(this.x - fx, this.z - fz)) /
-      2;
-    let a =
-      -G * slope * 0.6 -
-      0.012 * this.speed * Math.abs(this.speed) -
-      0.15 * this.speed;
+    const hfx = Math.sin(this.heading);
+    const hfz = Math.cos(this.heading);
     const t = Math.max(-1, Math.min(1, input.throttle));
     const braking =
-      input.brake ||
-      (t < 0 && this.speed > 0.5) ||
-      (t > 0 && this.speed < -0.5);
-    this.braking = braking && Math.abs(this.speed) > 4;
-    if (this.airborne) {
-      // No grip in the air: the jeep keeps its speed.
-    } else if (braking) {
-      a -= Math.sign(this.speed) * BRAKE;
-      if (Math.abs(this.speed) < BRAKE * dt) this.speed = 0;
-    } else {
-      a += t * ENGINE * (input.boost && t > 0 ? 1 + BOOST_MULTIPLIER : 1);
+      input.brake || (t < 0 && this.speed > 0.5) || (t > 0 && this.speed < -0.5);
+    this.braking = wheels && braking && Math.abs(this.speed) > 4;
+    let turn = 0;
+    if (wheels) {
+      const slope =
+        (w.height(this.x + hfx, this.z + hfz) - w.height(this.x - hfx, this.z - hfz)) / 2;
+      let a = -G * slope * 0.6 - 0.012 * this.speed * Math.abs(this.speed) - 0.15 * this.speed;
+      if (braking) {
+        a -= Math.sign(this.speed) * BRAKE;
+        if (Math.abs(this.speed) < BRAKE * dt) this.speed = 0;
+      } else if (t === 0 && Math.abs(this.speed) < 2.5 && Math.abs(slope) < 0.4) {
+        // Left alone at a crawl, it holds still (in gear) instead of rolling down the hill.
+        a = -this.speed / Math.max(dt, 0.25);
+      } else {
+        a += t * ENGINE * (input.boost && t > 0 ? 1 + BOOST_MULTIPLIER : 1);
+      }
+      // Past the top speed (after letting go of the boost) the jeep coasts down to it rather than snapping.
+      const top = input.boost ? MAX_BOOST_SPEED : MAX_SPEED;
+      const next = this.speed + a * dt;
+      const cap = this.speed > top ? Math.max(top, this.speed - 4 * dt) : top;
+      this.speed = Math.max(-MAX_REVERSE, Math.min(cap, next));
     }
-    this.boosting = !!input.boost && t > 0 && this.speed > 0;
-    // Past the top speed (after letting go of the boost) the jeep coasts down to it rather than snapping.
-    const top = input.boost ? MAX_BOOST_SPEED : MAX_SPEED;
-    const next = this.speed + a * dt;
-    const cap = this.speed > top ? Math.max(top, this.speed - 4 * dt) : top;
-    this.speed = Math.max(-MAX_REVERSE, Math.min(cap, next));
-
+    this.boosting = !!input.boost && t > 0 && this.speed > 0 && wheels;
     // Steering: smoothed, and less lock at speed so the jeep stays drivable.
     const lock = MAX_STEER / (1 + Math.abs(this.speed) / 14);
     const target = Math.max(-1, Math.min(1, input.steer)) * lock;
     this.steerAngle += (target - this.steerAngle) * Math.min(1, dt * 8);
-    const turn = (this.speed * Math.tan(this.steerAngle)) / WHEELBASE;
+    if (wheels) turn = (this.speed * Math.tan(this.steerAngle)) / WHEELBASE;
     this.lateral = Math.abs(turn * this.speed);
-    if (!this.airborne) this.heading += turn * dt;
-
-    const d = this.speed * dt;
-    this.x += Math.sin(this.heading) * d;
-    this.z += Math.cos(this.heading) * d;
-    this.odometer += Math.abs(d);
-    this.wheelSpin += d / WHEEL_RADIUS;
-
-    // Body springs towards the ground under the wheels (bounce on bumps).
-    const g = this.groundUnder();
-    const k = 160;
-    const c = 2 * Math.sqrt(k) * 0.55;
-    this.sinceLanding += dt;
-    // Ours: off the end of a ramp the ground drops away and the jeep flies on
-    // what the ramp gave it upwards, under gravity, until the wheels come down.
-    const lift = this.lift(this.x, this.z);
-    if (!this.airborne && this.lastLift > 0.3 && lift === 0 && this.speed > 4) {
-      this.airborne = true;
-      this.vAir = this.speed * (RAMP_RISE + 0.04);
+    // Leaning out of turns (the old model's lean), as a torque about the nose axis.
+    if (wheels) {
+      const lean = -Math.tan(this.steerAngle) * this.speed * this.speed * 0.0016;
+      const t2 = -lean * 60 * grip;
+      tx += F[0] * t2;
+      ty += F[1] * t2;
+      tz += F[2] * t2;
     }
-    this.lastLift = lift;
-    if (this.airborne) {
-      this.vAir -= G * dt;
-      this.y += this.vAir * dt;
-      // Nose drops a little in the air.
-      this.vPitch += (-0.12 - this.pitch) * 3 * dt;
-      this.pitch += this.vPitch * dt;
-      if (this.y <= g.y) {
-        this.airborne = false;
-        this.sinceLanding = 0;
-        // The springs take the landing (a bounce), then settle as usual.
-        this.vy = this.vAir * 0.35;
-        this.y = g.y - 0.12;
-      }
-      return;
+
+    // Linear motion: gravity and the pushes; on the wheels the tyres hold it to its heading.
+    this.vy += (fy - G) * dt;
+    if (wheels) {
+      this.vx = this.speed * hfx;
+      this.vz = this.speed * hfz;
+    } else {
+      this.vx += fx * dt;
+      this.vz += fz * dt;
+      if (hullTouch > 0) this.speed = this.vx * hfx + this.vz * hfz;
     }
-    if (this.y < g.y - 0.25) this.y = g.y - 0.25; // never sink into a hill
-    this.vy += ((g.y - this.y) * k - this.vy * c) * dt;
+    this.x += this.vx * dt;
     this.y += this.vy * dt;
-    this.vPitch += ((g.pitch - this.pitch) * k - this.vPitch * c) * dt;
-    this.pitch += this.vPitch * dt;
-    // Lean out of turns a little.
-    const lean = -Math.tan(this.steerAngle) * this.speed * this.speed * 0.0016;
-    this.vRoll += ((g.roll + lean - this.roll) * k - this.vRoll * c) * dt;
-    this.roll += this.vRoll * dt;
+    this.z += this.vz * dt;
+    const d = Math.hypot(this.vx, this.vz) * dt * Math.sign(this.speed || 1);
+    this.odometer += Math.abs(d);
+    if (wheels || this.airborne) this.wheelSpin += (this.speed * dt) / WHEEL_RADIUS;
+
+    // Turning: torques through the inertia (body frame), then integrate.
+    const tb: V3 = [
+      tx * R[0] + ty * R[1] + tz * R[2],
+      tx * U[0] + ty * U[1] + tz * U[2],
+      tx * F[0] + ty * F[1] + tz * F[2],
+    ];
+    const a0 = tb[0] / INERTIA[0];
+    const a1 = tb[1] / INERTIA[1];
+    const a2 = tb[2] / INERTIA[2];
+    let nwx = wx + (R[0] * a0 + U[0] * a1 + F[0] * a2) * dt;
+    let nwy = wy + (R[1] * a0 + U[1] * a1 + F[1] * a2) * dt;
+    let nwz = wz + (R[2] * a0 + U[2] * a1 + F[2] * a2) * dt;
+    if (wheels) {
+      // The tyres decide the yaw: drop any spin about the body's own up axis.
+      const s = nwx * U[0] + nwy * U[1] + nwz * U[2];
+      nwx -= U[0] * s;
+      nwy -= U[1] * s;
+      nwz -= U[2] * s;
+      // Ours, for the hills: while its wheels are down the body is pulled
+      // towards the slope under them (the old model's spring to the ground's
+      // pitch and roll), so driving into a steep bank climbs it instead of
+      // wheelieing over backwards, and a hillside does not roll it.
+      const along = (under[0]! + under[1]! - under[2]! - under[3]!) / 2 / WHEELBASE;
+      const across = (under[1]! + under[3]! - under[0]! - under[2]!) / 2 / (2 * WHEELS[1]![0]);
+      const hrx = Math.cos(this.heading);
+      const hrz = -Math.sin(this.heading);
+      let n0 = -hfx * along - hrx * across;
+      let n2 = -hfz * along - hrz * across;
+      const nl = Math.hypot(n0, 1, n2);
+      n0 /= nl;
+      const n1 = 1 / nl;
+      n2 /= nl;
+      // up × n, scaled by how many wheels are down.
+      const k = GROUND_ALIGN * grip * (onGround / 4);
+      nwx += (U[1] * n2 - U[2] * n1) * k * dt - nwx * GROUND_DAMP * dt;
+      nwy += (U[2] * n0 - U[0] * n2) * k * dt - nwy * GROUND_DAMP * dt;
+      nwz += (U[0] * n1 - U[1] * n0) * k * dt - nwz * GROUND_DAMP * dt;
+    }
+    // Self-righting: while the hop lasts, a pull back to upright (up × world up) with damping.
+    if (this.righting > 0) {
+      this.righting -= dt;
+      const cx = -U[2];
+      const cz = U[0];
+      const k = U[1] < 0 && Math.hypot(cx, cz) < 0.3 ? 0 : 26;
+      nwx += (k * cx - 3.5 * nwx) * dt;
+      nwy += -3.5 * nwy * dt;
+      nwz += (k * cz - 3.5 * nwz) * dt;
+      if (wheels && U[1] > 0.85) this.righting = 0;
+    } else if (!wheels && hullTouch === 0) {
+      // In the air: the spin dies down a little and the jeep is pulled gently
+      // towards level, so an ordinary jump lands on its wheels (an arcade
+      // touch; a hard crash still tips it over).
+      const k = 1 - AIR_DAMP * dt;
+      nwx = nwx * k - U[2] * AIR_LEVEL * dt;
+      nwy *= k;
+      nwz = nwz * k + U[0] * AIR_LEVEL * dt;
+    }
+    this.w = [nwx, nwy, nwz];
+    let nq = this.quaternion;
+    if (turn !== 0) nq = mul(axisAngle(0, 1, 0, turn * dt), nq);
+    const dq = mul([nwx, nwy, nwz, 0], nq);
+    nq = normalize([
+      nq[0] + 0.5 * dq[0] * dt,
+      nq[1] + 0.5 * dq[1] * dt,
+      nq[2] + 0.5 * dq[2] * dt,
+      nq[3] + 0.5 * dq[3] * dt,
+    ]);
+    this.quaternion = nq;
+    this.readAngles();
+
+    // Air time and landings.
+    this.sinceLanding += dt;
+    if (!wheels) {
+      this.airTime += dt;
+    } else {
+      if (this.airTime > 0.25) this.sinceLanding = 0;
+      this.airTime = 0;
+    }
+    this.airborne = !wheels;
+    this.sinceFlip += dt;
+
+    // Bruno's flip: lying on its side or roof for a moment, it hops up and turns over.
+    // (Ours: also when it rests on its body with no wheel down, so it can't get stuck half over.)
+    if ((this.upright < UPSIDE_DOWN_UP || !wheels) && hullTouch > 0) this.lying += dt;
+    else if (wheels || this.upright >= UPSIDE_DOWN_UP) this.lying = 0;
+    if (this.lying > FLIP_DELAY) this.flip();
+
+    // Never lost: if the numbers ever break, or it ends up under the ground, put it back on the road.
+    if (
+      !Number.isFinite(this.x + this.y + this.z + this.quaternion[3]) ||
+      this.y < this.world.height(this.x, this.z) - 4
+    )
+      this.placeOnRoad(Number.isFinite(this.z) ? this.z : 0);
+  }
+
+  /** Bruno's flip.jump: an upward kick, and a turn about the axis that brings the roof up. */
+  private flip(): void {
+    const U = rotate(this.quaternion, 0, 1, 0);
+    const F = rotate(this.quaternion, 0, 0, 1);
+    this.vy = Math.max(this.vy, 0) + FLIP_KICK;
+    const angle = Math.acos(Math.max(-1, Math.min(1, U[1])));
+    // Axis that turns `up` towards the sky: up × (0,1,0).
+    let ax = -U[2];
+    let az = U[0];
+    let ay = 0;
+    const l = Math.hypot(ax, az);
+    if (l < 0.3) {
+      // Flat on the roof: roll over about the nose axis, like his upside-down case.
+      ax = F[0];
+      ay = F[1];
+      az = F[2];
+    } else {
+      ax /= l;
+      az /= l;
+    }
+    const spin = angle / 0.75;
+    this.w = [ax * spin, ay * spin, az * spin];
+    this.speed *= 0.3;
+    this.lying = 0;
+    this.righting = 1.6;
+    this.flips++;
+    this.sinceFlip = 0;
+  }
+
+  /** Test hook: tips the jeep over by `roll` radians about its nose axis (and lifts it clear). */
+  tip(roll: number, lift = 0.6): void {
+    this.quaternion = normalize(mul(this.quaternion, axisAngle(0, 0, 1, -roll)));
+    this.y += lift;
+    this.readAngles();
   }
 }
 
