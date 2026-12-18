@@ -154,15 +154,71 @@ describe('barrel roll', () => {
     v.y += 2.5;
     let held = false;
     let landed = false;
-    for (let i = 0; i < 4 * 60; i++) {
+    // Each roll kicks it up again, so the flight runs a few seconds.
+    for (let i = 0; i < 8 * 60; i++) {
       // Press every other frame until it first lands.
       if (!v.airborne && v.barrelRolls > 0) landed = true;
       held = !landed && v.airTime > 0.1 && !held;
       v.update(DT, { ...idle, roll: held });
     }
     expect(v.barrelRolls).toBeGreaterThan(0);
-    expect(v.barrelRolls).toBeLessThanOrEqual(4);
+    expect(v.barrelRolls).toBeLessThanOrEqual(10);
     expect(v.upright).toBeGreaterThan(0.9);
     expect(v.flips).toBe(0);
+  });
+
+  it('a well-timed chain of rolls flies far higher than one roll or mashing, and still lands', () => {
+    const fly = (mode: 'one' | 'mash' | 'timed') => {
+      const v = new Vehicle(new World(1337));
+      v.placeOnRoad(0);
+      v.y += 3;
+      const y0 = v.y;
+      let held = false;
+      let landed = false;
+      let top = 0;
+      for (let i = 0; i < 14 * 60; i++) {
+        if (!v.airborne && v.barrelRolls > 0) landed = true;
+        let press = false;
+        if (!landed && v.airborne && v.airTime > 0.1) {
+          if (mode === 'one') press = v.barrelRolls === 0;
+          if (mode === 'mash') press = !held;
+          if (mode === 'timed')
+            press = v.rollLeft > 0 ? v.rollLeft < 0.4 * Math.PI && !held : !held && Math.abs(v.verticalSpeed) < 2;
+        }
+        held = press;
+        v.update(DT, { ...idle, roll: press });
+        top = Math.max(top, v.y - y0);
+      }
+      return { top, v };
+    };
+    const one = fly('one');
+    const mash = fly('mash');
+    const timed = fly('timed');
+    expect(timed.top).toBeGreaterThan(2 * mash.top);
+    expect(mash.top).toBeGreaterThan(one.top);
+    expect(timed.v.perfectRolls).toBeGreaterThan(3);
+    for (const r of [one, mash, timed]) {
+      expect(r.v.upright).toBeGreaterThan(0.9);
+      expect(r.v.flips).toBe(0);
+    }
+  });
+
+  it('can be steered in the air', () => {
+    const v = new Vehicle(new World(1337));
+    v.placeOnRoad(0);
+    v.y += 8;
+    const h0 = v.heading;
+    for (let i = 0; i < 40; i++) v.update(DT, { ...idle, steer: 1 });
+    expect(v.airborne).toBe(true);
+    expect(v.heading - h0).toBeGreaterThan(0.5);
+  });
+
+  it('does no rolls while stunts are off (a bench run)', () => {
+    const v = new Vehicle(new World(1337));
+    v.placeOnRoad(0);
+    v.y += 7;
+    v.stunts = false;
+    for (let i = 0; i < 60; i++) v.update(DT, { ...idle, roll: i % 2 === 0 && v.airTime > 0.15 });
+    expect(v.barrelRolls).toBe(0);
   });
 });
