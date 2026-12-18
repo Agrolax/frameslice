@@ -27,11 +27,11 @@ import type { BenchControl } from '../bench';
 
 export type Tab = 'control' | 'sim' | 'monitor' | 'timeline' | 'graph' | 'deadlock' | 'bench' | 'helper' | 'about';
 /** Blender-style workspaces: each one lays the same panels out for one job. */
-export type Workspace = 'live' | 'bench' | 'learn';
+export type Workspace = 'live' | 'bench' | 'learn' | 'ask';
 export type InspectorTab = 'scheduler' | 'load' | 'scene';
 export type DockTab = 'monitor' | 'timeline' | 'graph' | 'deadlock';
 /** The one pane a phone shows under the game. */
-export type Focus = DockTab | InspectorTab | 'bench' | 'learn';
+export type Focus = DockTab | InspectorTab | 'bench' | 'learn' | 'ask';
 export type LockOrder = 'off' | 'same' | 'opposite';
 export type Recovery = 'preempt' | 'wait';
 export type Avoidance = 'none' | 'bankers';
@@ -74,7 +74,6 @@ export class DashStore {
   workspace: Workspace = 'live';
   inspector: InspectorTab = 'scheduler';
   dock: DockTab = 'monitor';
-  askOpen = false;
   /** The stats overlay on the game (I toggles it). */
   statsOn = loadStatsPref();
   focus: Focus = 'monitor';
@@ -108,7 +107,7 @@ export class DashStore {
     if (opts.startTab) this.go(opts.startTab);
     if (opts.bench) this.offs.push(opts.bench.subscribe(() => this.bump()));
     this.slot = doc.createElement('div');
-    this.slot.className = 'fs-dash fsx-helper';
+    this.slot.className = 'fs-dash fsx-helper fs-chat-host';
     const f0 = currentFrame(sched.getTrace());
     for (const j of sched.getJobs()) this.log.seed(j.id, j.state, f0);
     this.offs.push(
@@ -160,8 +159,8 @@ export class DashStore {
 
   /**
    * Opens an old tab id in the new layout: control and sim are inspector tabs,
-   * monitor to deadlock are dock tabs, bench and about are workspaces, helper
-   * is the Ask panel. Links and ?tab= still use the old ids.
+   * monitor to deadlock are dock tabs, bench, about and helper are
+   * workspaces. Links and ?tab= still use the old ids.
    */
   go(tab: Tab): void {
     this.tab = tab;
@@ -170,7 +169,7 @@ export class DashStore {
     else if (tab === 'monitor' || tab === 'timeline' || tab === 'graph' || tab === 'deadlock') this.show(tab);
     else if (tab === 'bench') this.show('bench');
     else if (tab === 'about') this.show('learn');
-    else if (tab === 'helper') (this.askOpen = true), this.bump();
+    else if (tab === 'helper') this.show('ask');
   }
 
   /** Shows one pane: on the phone it is the pane under the game; on desktop it opens its workspace and tab. */
@@ -178,12 +177,13 @@ export class DashStore {
     this.focus = f;
     if (f === 'bench') this.workspace = 'bench';
     else if (f === 'learn') this.workspace = 'learn';
+    else if (f === 'ask') this.workspace = 'ask';
     else if (f === 'scheduler' || f === 'load' || f === 'scene') this.inspector = f;
     else (this.workspace = 'live'), (this.dock = f);
     this.bump();
   }
 
-  set<K extends 'tab' | 'selectedJob' | 'window' | 'calm' | 'workspace' | 'inspector' | 'dock' | 'askOpen'>(key: K, value: DashStore[K]): void {
+  set<K extends 'tab' | 'selectedJob' | 'window' | 'calm' | 'workspace' | 'inspector' | 'dock'>(key: K, value: DashStore[K]): void {
     (this as DashStore)[key] = value;
     this.bump();
   }

@@ -11,7 +11,6 @@ import { fmtMs } from '@frameslice/dashboard';
 import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Sheet, SheetContent } from '@/components/ui/sheet';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
@@ -33,6 +32,7 @@ const WORKSPACES: { id: Workspace; label: string; hint: string }[] = [
   { id: 'live', label: 'Live', hint: 'The scheduler at work, frame by frame' },
   { id: 'bench', label: 'Bench', hint: 'Measure this device with and without the scheduler' },
   { id: 'learn', label: 'Learn', hint: 'What is real, what is made up, and the docs' },
+  { id: 'ask', label: 'Ask', hint: 'Chat with the AI helper: it reads the scheduler and can press its controls' },
 ];
 const INSPECTOR: { id: InspectorTab; label: string }[] = [
   { id: 'scheduler', label: 'Scheduler' },
@@ -77,11 +77,6 @@ function Shell() {
     <div className="fsx dark flex h-full min-h-0 flex-col bg-background text-foreground">
       <TopBar phone={phone} />
       {phone ? <PhoneBody /> : <DesktopBody />}
-      <Sheet open={store.askOpen} onOpenChange={v => store.set('askOpen', v)}>
-        <SheetContent title="Ask the helper">
-          <HelperView />
-        </SheetContent>
-      </Sheet>
     </div>
   );
 }
@@ -233,10 +228,6 @@ function StageHost({ className }: { className?: string }) {
   }, []);
   return (
     <div ref={ref} className={cn('fsx-stage-host relative min-h-0 min-w-0 overflow-hidden bg-black', className)}>
-      <button type="button" className="stage-ask" onClick={() => store.set('askOpen', true)} aria-label="Ask the AI helper">
-        <Bot aria-hidden />
-        <span>Ask</span>
-      </button>
       <StatsOverlay />
     </div>
   );
@@ -307,18 +298,18 @@ function DesktopBody() {
   // Drags arrive faster than React commits, so keep the running values in refs.
   const live = useRef({ sideW, frac });
   live.current = { sideW, frac };
+  const ask = store.workspace === 'ask';
+  const resize = (dx: number) => {
+    live.current.sideW = Math.min(560, Math.max(300, live.current.sideW - dx));
+    setSide(live.current.sideW);
+  };
   return (
-    <div ref={box} className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1">
+    <div ref={box} className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex min-h-0" style={{ flex: `0 0 ${frac * 100}%` }}>
         <StageHost className="flex-1" />
-        <Splitter
-          dir="x"
-          label="Resize the inspector"
-          onDrag={dx => {
-            live.current.sideW = Math.min(560, Math.max(300, live.current.sideW - dx));
-            setSide(live.current.sideW);
-          }}
-        />
+        {!ask && <Splitter dir="x" label="Resize the inspector" onDrag={resize} />}
+        {ask ? null : (
         <aside aria-label="Inspector" className="flex min-h-0 shrink-0 flex-col bg-card" style={{ width: sideW }}>
           <Tabs value={store.inspector} onValueChange={v => store.show(v as InspectorTab)} className="flex-1">
             <TabsList>
@@ -339,6 +330,7 @@ function DesktopBody() {
             </TabsContent>
           </Tabs>
         </aside>
+        )}
       </div>
       <Splitter
         dir="y"
@@ -350,8 +342,8 @@ function DesktopBody() {
         }}
       />
       <section aria-label="Dock" className="flex min-h-0 flex-1 flex-col bg-card">
-        {store.workspace === 'live' && <FrameStrip />}
-        {store.workspace === 'live' && <LiveDock />}
+        {(store.workspace === 'live' || store.workspace === 'ask') && <FrameStrip />}
+        {(store.workspace === 'live' || store.workspace === 'ask') && <LiveDock />}
         {store.workspace === 'bench' && (
           <Scroll>
             <BenchPane />
@@ -363,6 +355,13 @@ function DesktopBody() {
           </Scroll>
         )}
       </section>
+    </div>
+    {ask && <Splitter dir="x" label="Resize the chat" onDrag={resize} />}
+    {ask && (
+      <aside aria-label="Ask the helper" className="flex min-h-0 shrink-0 flex-col bg-card" style={{ width: Math.max(360, sideW) }}>
+        <HelperView />
+      </aside>
+    )}
     </div>
   );
 }
@@ -457,7 +456,7 @@ function LearnView() {
 
 // ------------------------------------------------------------ phone
 
-type PhoneTab = 'monitor' | 'scheduler' | 'load' | 'more';
+type PhoneTab = 'monitor' | 'scheduler' | 'load' | 'ask' | 'more';
 const MORE: { id: Focus; label: string }[] = [
   { id: 'timeline', label: 'Timeline' },
   { id: 'graph', label: 'Graph' },
@@ -470,7 +469,7 @@ const MORE: { id: Focus; label: string }[] = [
 function PhoneBody() {
   const store = useDash();
   const f = store.focus;
-  const tab: PhoneTab = f === 'monitor' || f === 'scheduler' || f === 'load' ? f : 'more';
+  const tab: PhoneTab = f === 'monitor' || f === 'scheduler' || f === 'load' || f === 'ask' ? f : 'more';
   const lastMore = useRef<Focus>('timeline');
   if (tab === 'more') lastMore.current = f;
   return (
@@ -484,6 +483,7 @@ function PhoneBody() {
               ['monitor', 'Jobs'],
               ['scheduler', 'Sched'],
               ['load', 'Load'],
+              ['ask', 'Ask'],
               ['more', 'More'],
             ] as const
           ).map(([id, label]) => (
@@ -527,6 +527,7 @@ function PhoneBody() {
               <LearnView />
             </div>
           )}
+          {f === 'ask' && <HelperView />}
         </div>
       </Tabs>
     </div>

@@ -163,14 +163,4 @@
   opacity: 0.5;
   cursor: default;
 }
-.fsx-helper .fs-agent-models,
-.fsx-helper .fs-agent-off {
-  background: #2b2b2b;
-  border-color: #3f3f3f;
-}
-.fsx-helper .fs-agent-you {
-  background: #3a3a3a;
-}
-.fsx-helper .fs-agent-log {
-  max-height: none;
-}
+

@@ -48,41 +48,52 @@ export function answeredLine(picked: string, by: readonly string[]): string {
 }
 
 const CSS = `
-.fs-dash .fs-agent { display: grid; gap: 10px; }
-.fs-dash .fs-agent-head { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; justify-content: space-between; }
-.fs-dash .fs-agent-models { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px; border-radius: 14px; background: #fff4dc; border: 1px solid #f1dfb8; }
-.fs-dash .fs-agent-models[hidden] { display: none; }
-.fs-dash .fs-agent-models button { flex: 1 1 0; min-width: 96px; display: grid; gap: 1px; justify-items: center; font: inherit; padding: 6px 10px; border-radius: 10px; border: 1px solid transparent; background: transparent; color: var(--fs-ink-2); cursor: pointer; transition: background .15s, border-color .15s, box-shadow .15s; }
-.fs-dash .fs-agent-models button b { font-size: 13.5px; font-weight: 600; }
-.fs-dash .fs-agent-models button small { font-size: 11.5px; color: var(--fs-ink-3); }
-.fs-dash .fs-agent-models button:hover:not(:disabled) { background: #fffaf1; }
-.fs-dash .fs-agent-models button[aria-checked="true"] { background: #fff; border-color: var(--fs-accent); color: var(--fs-ink); box-shadow: 0 1px 2px rgba(150, 90, 20, .08); }
-.fs-dash .fs-agent-models button[aria-checked="true"] small { color: var(--fs-accent); }
-.fs-dash .fs-agent-models button:disabled { opacity: .55; cursor: default; }
-.fs-dash .fs-agent-models button:focus-visible { outline: 2px solid var(--fs-accent); outline-offset: 1px; }
-.fs-dash .fs-agent-by { font-size: 12px; color: var(--fs-ink-3); padding-left: 4px; margin-top: -4px; }
-.fs-dash .fs-agent-by[data-backup] { color: #a8620b; }
-.fs-dash .fs-agent-switch { justify-self: center; font-size: 12px; color: var(--fs-ink-3); background: #fffaf1; border: 1px solid var(--fs-line); border-radius: 999px; padding: 2px 10px; }
-.fs-dash .fs-agent-off { font-size: 14px; line-height: 1.5; color: var(--fs-ink-2); background: #fff4dc; border: 1px solid #f1d9a6; border-radius: 10px; padding: 10px 12px; }
-.fs-dash .fs-agent-off code { font-size: 13px; background: #fffaf1; padding: 1px 4px; border-radius: 4px; }
-.fs-dash .fs-agent-quick { display: flex; flex-wrap: wrap; gap: 6px; }
-.fs-dash .fs-agent-quick button { font: inherit; font-size: 13px; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--fs-line); background: #fffaf1; color: var(--fs-ink-2); cursor: pointer; }
-.fs-dash .fs-agent-quick button:hover { border-color: var(--fs-accent); color: var(--fs-ink); }
-.fs-dash .fs-agent-quick button:disabled { opacity: 0.45; cursor: default; }
-.fs-dash .fs-agent-log { display: grid; gap: 8px; max-height: 420px; overflow-y: auto; scrollbar-gutter: stable; padding-right: 4px; }
-.fs-dash .fs-agent-log:empty { display: none; }
-.fs-dash .fs-agent-you { justify-self: end; max-width: 85%; background: #ffefcc; border-radius: 12px 12px 2px 12px; padding: 7px 11px; font-size: 14px; line-height: 1.45; }
-.fs-dash .fs-agent-say { max-width: 95%; background: #fff; border: 1px solid var(--fs-line); border-radius: 12px 12px 12px 2px; padding: 8px 12px; font-size: 14px; line-height: 1.5; }
-.fs-dash .fs-agent-say p { margin: 0 0 6px; }
-.fs-dash .fs-agent-say p:last-child, .fs-dash .fs-agent-say ul:last-child { margin-bottom: 0; }
-.fs-dash .fs-agent-say ul { margin: 0 0 6px; padding-left: 18px; }
-.fs-dash .fs-agent-did { font-size: 12.5px; color: var(--fs-ink-3); padding-left: 4px; }
-.fs-dash .fs-agent-did[data-state="running"]::after { content: " …"; }
-.fs-dash .fs-agent-err { font-size: 13.5px; color: var(--fs-bad); padding-left: 4px; }
-.fs-dash .fs-agent-form { display: flex; gap: 8px; align-items: flex-end; }
-.fs-dash .fs-agent-form textarea { flex: 1; min-width: 0; font: inherit; font-size: 14px; line-height: 1.4; resize: vertical; min-height: 40px; max-height: 160px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--fs-line); background: #fff; color: var(--fs-ink); }
-.fs-dash .fs-agent-form textarea:focus-visible { outline: 2px solid var(--fs-accent); outline-offset: 1px; }
-.fs-dash .fs-agent-foot { font-size: 12.5px; color: var(--fs-ink-3); }
+.fs-chat-host { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.fs-chat { display: flex; flex-direction: column; flex: 1; min-height: 0; color: #e6e6e6; font-size: 14px; line-height: 1.55; }
+.fs-chat-head { display: flex; align-items: center; gap: 8px; height: 40px; flex-shrink: 0; padding: 0 8px 0 16px; border-bottom: 1px solid #3f3f3f; }
+.fs-chat-head h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.fs-chat-head span { font-size: 12px; color: #a6a6a6; }
+.fs-chat-icon { margin-left: auto; display: inline-grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 6px; background: transparent; color: #a6a6a6; cursor: pointer; }
+.fs-chat-icon:hover:not(:disabled) { background: #3a3a3a; color: #e6e6e6; }
+.fs-chat-icon:disabled { opacity: .4; cursor: default; }
+.fs-chat-icon svg, .fs-chat-send svg { width: 16px; height: 16px; }
+.fs-chat button:focus-visible, .fs-chat select:focus-visible { outline: 2px solid #e8833a; outline-offset: 1px; }
+.fs-chat-thread { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+.fs-chat-empty { margin: auto 0; display: grid; gap: 8px; }
+.fs-chat-empty h4 { margin: 0; font-size: 17px; font-weight: 600; }
+.fs-chat-empty p { margin: 0 0 8px; font-size: 13px; color: #a6a6a6; }
+.fs-chat-starters { display: grid; gap: 8px; }
+.fs-chat-starters button { text-align: left; font: inherit; font-size: 13px; padding: 8px 12px; border: 1px solid #3f3f3f; border-radius: 8px; background: transparent; color: #c4c4c4; cursor: pointer; }
+.fs-chat-starters button:hover:not(:disabled) { background: #333; color: #e6e6e6; }
+.fs-chat-starters button:disabled { opacity: .45; cursor: default; }
+.fs-chat-off { font-size: 13px; color: #c4c4c4; border: 1px solid #3f3f3f; border-radius: 8px; padding: 12px; }
+.fs-chat-off code { font-size: 12px; background: #1d1d1d; padding: 1px 4px; border-radius: 4px; }
+.fs-msg-you { align-self: flex-end; max-width: 85%; background: #3a3a3a; border-radius: 16px; padding: 8px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fs-msg-ai { overflow-wrap: anywhere; }
+.fs-msg-ai p { margin: 0 0 8px; }
+.fs-msg-ai ul { margin: 0 0 8px; padding-left: 20px; }
+.fs-msg-ai p:last-child, .fs-msg-ai ul:last-child { margin-bottom: 0; }
+.fs-msg-ai b { font-weight: 600; }
+.fs-msg-did { margin-top: -8px; font-size: 12px; color: #a6a6a6; border-left: 2px solid #3f3f3f; padding-left: 8px; }
+.fs-msg-did[data-state="running"] { color: #c4c4c4; border-left-color: #e8833a; }
+.fs-msg-did[data-state="running"]::after { content: " …"; }
+.fs-msg-wait { font-size: 13px; color: #a6a6a6; }
+.fs-msg-by { margin-top: -10px; font-size: 12px; color: #8c8c8c; }
+.fs-msg-by[data-backup] { color: #e8833a; }
+.fs-msg-err { font-size: 13px; color: #e8833a; }
+.fs-msg-switch { align-self: center; font-size: 12px; color: #a6a6a6; }
+.fs-chat-composer { margin: 0 12px; flex-shrink: 0; border: 1px solid #3f3f3f; border-radius: 12px; background: #1d1d1d; transition: border-color .15s; }
+.fs-chat-composer:focus-within { border-color: #6a6a6a; }
+.fs-chat-composer textarea { display: block; width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; line-height: 1.45; resize: none; min-height: 44px; max-height: 160px; padding: 12px 14px 4px; border: 0; background: transparent; color: #e6e6e6; outline: none; }
+.fs-chat-composer textarea::placeholder { color: #8c8c8c; }
+.fs-chat-bar { display: flex; align-items: center; gap: 8px; padding: 4px 8px 8px; }
+.fs-chat-model { font: inherit; font-size: 12px; color: #a6a6a6; background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%23a6a6a6' stroke-width='2.5'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 8px center; border: 0; border-radius: 6px; padding: 4px 24px 4px 8px; appearance: none; -webkit-appearance: none; cursor: pointer; max-width: 70%; }
+.fs-chat-model:hover:not(:disabled) { background-color: #2b2b2b; color: #e6e6e6; }
+.fs-chat-model option { background: #2b2b2b; color: #e6e6e6; }
+.fs-chat-model[hidden] { display: none; }
+.fs-chat-send { margin-left: auto; display: inline-grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 8px; background: #e8833a; color: #1d1d1d; cursor: pointer; }
+.fs-chat-send:disabled { background: #3a3a3a; color: #8c8c8c; cursor: default; }
+.fs-chat-foot { flex-shrink: 0; padding: 8px 16px 12px; font-size: 11.5px; color: #8c8c8c; text-align: center; }
 `;
 
 /** One line for each function the helper ran, so the person sees what it did to the page. */
@@ -170,6 +181,33 @@ export interface AgentPanel {
   destroy(): void;
 }
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+/** A small line icon (lucide shapes), built as DOM. */
+function icon(doc: Document, paths: string[]): SVGSVGElement {
+  const svg = doc.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const d of paths) {
+    const p = doc.createElementNS(SVG_NS, 'path');
+    p.setAttribute('d', d);
+    svg.append(p);
+  }
+  return svg;
+}
+const ICON_SEND = ['m5 12 7-7 7 7', 'M12 19V5'];
+const ICON_NEW = ['M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7', 'M18.4 2.6a2.1 2.1 0 1 1 3 3L12 15l-4 1 1-4Z'];
+
+/**
+ * "Ask": a chat laid out like Claude's. A thread of turns, a composer at the
+ * bottom with the model picker inside it, and starter questions while the
+ * chat is empty. It lives in a node the dashboard store owns, so the chat
+ * survives moving between the Ask workspace and the phone's Ask tab.
+ */
 export function mountAgent(dash: DashboardHandle, host: Omit<AgentHost, 'control'>, fetchImpl?: typeof fetch): AgentPanel {
   const slot = dash.slot;
   const doc = slot.ownerDocument;
@@ -189,102 +227,135 @@ export function mountAgent(dash: DashboardHandle, host: Omit<AgentHost, 'control
   const fullHost: AgentHost = { ...host, control: dash.control };
   const session = new AgentSession(makeTools(fullHost), '/api/agent', fetchImpl);
 
-  const card = el('section', 'fs-card fs-agent');
-  const head = el('div', 'fs-agent-head');
-  head.append(el('h3', 'fs-h', 'Ask the helper'));
-  const aside = el('span', 'fs-h-aside', 'Checking which AI service is set up…');
-  head.append(aside);
-  const models = el('div', 'fs-agent-models');
-  models.setAttribute('role', 'radiogroup');
-  models.setAttribute('aria-label', 'Model that answers');
-  models.hidden = true;
+  const root = el('section', 'fs-chat');
+  root.setAttribute('aria-label', 'Ask the helper');
 
-  const off = el('div', 'fs-agent-off');
+  const head = el('div', 'fs-chat-head');
+  const service = el('span', undefined, '');
+  const newBtn = el('button', 'fs-chat-icon');
+  newBtn.type = 'button';
+  newBtn.title = 'New chat';
+  newBtn.setAttribute('aria-label', 'New chat');
+  newBtn.append(icon(doc, ICON_NEW));
+  head.append(el('h3', undefined, 'Ask the helper'), service, newBtn);
+
+  const thread = el('div', 'fs-chat-thread');
+  thread.setAttribute('aria-live', 'polite');
+  const empty = el('div', 'fs-chat-empty');
+  const off = el('div', 'fs-chat-off');
   off.hidden = true;
-  const quick = el('div', 'fs-agent-quick');
-  const log = el('div', 'fs-agent-log');
-  log.setAttribute('aria-live', 'polite');
-  const form = el('form', 'fs-agent-form');
+  const starters = el('div', 'fs-chat-starters');
+  empty.append(
+    el('h4', undefined, 'What should we look at?'),
+    el('p', undefined, 'It reads the scheduler and can pause, step, switch policy and make jobs heavy. It tells you each thing it did.'),
+    off,
+    starters,
+  );
+  thread.append(empty);
+
+  const form = el('form', 'fs-chat-composer');
   const input = el('textarea');
-  input.rows = 2;
+  input.rows = 1;
   input.maxLength = 2000;
   input.placeholder = 'Ask about the scheduler, or ask it to try something';
   input.setAttribute('aria-label', 'Question for the helper');
-  const askBtn = el('button', 'fs-btn', 'Ask');
-  askBtn.type = 'submit';
-  const newBtn = el('button', 'fs-btn', 'New chat');
-  newBtn.type = 'button';
-  form.append(input, askBtn, newBtn);
-  const foot = el(
-    'div',
-    'fs-agent-foot',
-    'It can pause, step, switch policy and make jobs heavy on this page, and it tells you each thing it did. It sees numbers from the scheduler, not the picture.',
-  );
-  card.append(head, models, off, quick, log, form, foot);
-  slot.append(card);
+  const bar = el('div', 'fs-chat-bar');
+  const model = el('select', 'fs-chat-model');
+  model.setAttribute('aria-label', 'Model that answers');
+  model.hidden = true;
+  const send = el('button', 'fs-chat-send');
+  send.type = 'submit';
+  send.setAttribute('aria-label', 'Send');
+  send.title = 'Send';
+  send.append(icon(doc, ICON_SEND));
+  bar.append(model, send);
+  form.append(input, bar);
+  const foot = el('div', 'fs-chat-foot', 'It sees numbers from the scheduler, not the picture.');
+  root.append(head, thread, form, foot);
+  slot.append(root);
 
   let busy = false;
   let ready = false;
-  const setBusy = (b: boolean) => {
-    busy = b;
-    askBtn.disabled = b || !ready;
-    askBtn.textContent = b ? 'Thinking…' : 'Ask';
+  const sync = () => {
+    send.disabled = busy || !ready || !input.value.trim();
     input.disabled = !ready;
-    newBtn.disabled = b;
-    for (const q of quick.querySelectorAll('button')) q.disabled = b || !ready;
-    for (const m of models.querySelectorAll('button')) m.disabled = b;
+    newBtn.disabled = busy || thread.childElementCount <= 1;
+    model.disabled = busy;
+    for (const q of starters.querySelectorAll('button')) q.disabled = busy || !ready;
+  };
+  const grow = () => {
+    input.style.height = 'auto';
+    input.style.height = `${Math.min(160, input.scrollHeight)}px`;
   };
   for (const q of QUICK) {
     const b = el('button', undefined, q);
     b.type = 'button';
     b.addEventListener('click', () => void ask(q));
-    quick.append(b);
+    starters.append(b);
   }
-  const scroll = () => (log.scrollTop = log.scrollHeight);
+  const scroll = () => (thread.scrollTop = thread.scrollHeight);
+  const add = (node: HTMLElement) => {
+    empty.hidden = true;
+    thread.append(node);
+    scroll();
+    return node;
+  };
+  const clear = () => {
+    thread.replaceChildren(empty);
+    empty.hidden = false;
+  };
 
   async function ask(q: string): Promise<void> {
     q = q.trim();
     if (!q || busy || !ready) return;
-    setBusy(true);
+    busy = true;
     input.value = '';
-    log.append(el('div', 'fs-agent-you', q));
-    scroll();
+    grow();
+    sync();
+    add(el('div', 'fs-msg-you', q));
+    const wait = add(el('div', 'fs-msg-wait', 'Thinking…'));
     const running = new Map<string, HTMLElement>();
+    const before = (node: HTMLElement) => {
+      thread.insertBefore(node, wait);
+      scroll();
+      return node;
+    };
     try {
       const answer = await session.ask(q, {
         onToolStart: (name, args) => {
-          const line = el('div', 'fs-agent-did', describeTool(name, args, undefined, host.labels).replace(/^Comparing policies$/, `Comparing policies live (${Array.isArray(args.policies) ? args.policies.length : 5} of them)`));
+          const line = el('div', 'fs-msg-did', describeTool(name, args, undefined, host.labels).replace(/^Comparing policies$/, `Comparing policies live (${Array.isArray(args.policies) ? args.policies.length : 5} of them)`));
           line.dataset.state = 'running';
           running.set(name, line);
-          log.append(line);
-          scroll();
+          before(line);
         },
         onTool: (name, args, result) => {
-          const line = running.get(name) ?? log.appendChild(el('div', 'fs-agent-did'));
+          const line = running.get(name) ?? before(el('div', 'fs-msg-did'));
           running.delete(name);
           line.dataset.state = 'done';
           line.textContent = describeTool(name, args, result, host.labels);
           scroll();
         },
         onThought: text => {
-          const say = el('div', 'fs-agent-say');
+          const say = el('div', 'fs-msg-ai');
           say.append(renderText(doc, text));
-          log.append(say);
-          scroll();
+          before(say);
         },
       });
-      const say = el('div', 'fs-agent-say');
+      wait.remove();
+      const say = el('div', 'fs-msg-ai');
       say.append(renderText(doc, answer));
-      log.append(say);
+      add(say);
       const pickedNow = session.picked ?? statuses?.[session.provider]?.model ?? '';
-      const by = el('div', 'fs-agent-by', answeredLine(pickedNow, session.answeredBy));
+      const by = el('div', 'fs-msg-by', answeredLine(pickedNow, session.answeredBy));
       if (session.answeredBy.some(m => m !== pickedNow)) by.dataset.backup = '';
-      if (by.textContent) log.append(by);
+      if (by.textContent) add(by);
     } catch (err) {
+      wait.remove();
       for (const line of running.values()) line.dataset.state = 'done';
-      log.append(el('div', 'fs-agent-err', err instanceof Error ? err.message : String(err)));
+      add(el('div', 'fs-msg-err', err instanceof Error ? err.message : String(err)));
     } finally {
-      setBusy(false);
+      busy = false;
+      sync();
       scroll();
     }
   }
@@ -296,7 +367,11 @@ export function mountAgent(dash: DashboardHandle, host: Omit<AgentHost, 'control
     if (typeof q !== 'string' || !q.trim()) return;
     if (ready && !busy) void ask(q);
     else if (!ready && statuses === null) waiting = q;
-    else input.value = q;
+    else {
+      input.value = q;
+      grow();
+      sync();
+    }
   };
   doc.defaultView?.addEventListener(ASK_EVENT, fromPage);
 
@@ -304,86 +379,75 @@ export function mountAgent(dash: DashboardHandle, host: Omit<AgentHost, 'control
     e.preventDefault();
     void ask(input.value);
   });
+  input.addEventListener('input', () => {
+    grow();
+    sync();
+  });
   input.addEventListener('keydown', e => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       void ask(input.value);
     }
   });
   newBtn.addEventListener('click', () => {
     session.reset();
-    log.replaceChildren();
+    clear();
+    sync();
+    input.focus();
   });
+
   let statuses: Record<ProviderName, ProviderStatus> | null = null;
+  const current = () => `${session.provider}|${session.picked ?? statuses?.[session.provider]?.model ?? ''}`;
   const showModel = () => {
-    aside.textContent = statuses ? NAMES[session.provider] : '';
-    const current = session.picked ?? statuses?.[session.provider]?.model;
-    for (const b of models.querySelectorAll<HTMLButtonElement>('button')) {
-      const on = b.dataset.provider === session.provider && b.dataset.model === current;
-      b.setAttribute('aria-checked', String(on));
-      b.tabIndex = on ? 0 : -1;
+    service.textContent = statuses ? NAMES[session.provider] : '';
+    model.value = current();
+  };
+  model.addEventListener('change', () => {
+    const [p, m] = model.value.split('|') as [ProviderName, string];
+    const s = statuses?.[p];
+    if (!s || busy) return showModel();
+    if (p !== session.provider) {
+      session.setProvider(p); // another company: a fresh chat
+      clear();
     }
-  };
-
-  const choose = (provider: ProviderName, model: string) => {
-    const s = statuses?.[provider];
-    if (!s || busy) return;
-    const before = session.picked ?? statuses?.[session.provider]?.model;
-    if (provider !== session.provider) {
-      session.setProvider(provider); // another company: a fresh chat
-      log.replaceChildren();
-    } else if (model === before) return;
-    session.pick(model === s.model ? null : model);
-    if (log.childElementCount) log.append(el('div', 'fs-agent-switch', `Now asking ${modelName(model)}`));
+    session.pick(m === s.model ? null : m);
+    // Mid-chat, say who answers from here on.
+    if (empty.hidden) add(el('div', 'fs-msg-switch', `Now asking ${modelName(m)}`));
     showModel();
-    scroll();
-  };
+    sync();
+  });
 
-  /** One button per model the server allows, for every service that has a key. */
+  /** One choice per model the server allows, for every service that has a key. */
   const buildPicker = (usable: ProviderName[]) => {
     const both = usable.length > 1;
     for (const p of usable) {
       const s = statuses![p];
+      const group = both ? Object.assign(el('optgroup'), { label: NAMES[p] }) : null;
       for (const m of s.choices ?? [s.model]) {
-        const b = el('button');
-        b.type = 'button';
-        b.setAttribute('role', 'radio');
-        b.dataset.provider = p;
-        b.dataset.model = m;
-        b.title = m;
-        const name = (both && p === 'gemini' ? 'Gemini ' : '') + modelName(m);
-        b.append(el('b', undefined, name), el('small', undefined, HINTS[m] ?? (m === s.model ? 'main' : 'backup')));
-        b.addEventListener('click', () => choose(p, m));
-        models.append(b);
+        const o = el('option');
+        o.value = `${p}|${m}`;
+        const hint = HINTS[m] ?? (m === s.model ? 'main' : 'backup');
+        o.textContent = `${both && p === 'gemini' ? 'Gemini ' : ''}${modelName(m)} (${hint})`;
+        (group ?? model).append(o);
       }
+      if (group) model.append(group);
     }
-    // Arrow keys move between the choices, like any radio group.
-    models.addEventListener('keydown', e => {
-      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
-      const all = [...models.querySelectorAll<HTMLButtonElement>('button')];
-      const i = all.indexOf(doc.activeElement as HTMLButtonElement);
-      if (i < 0) return;
-      e.preventDefault();
-      const next = all[(i + (e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? all.length - 1 : 1)) % all.length]!;
-      next.focus();
-      next.click();
-    });
-    models.hidden = models.childElementCount < 2;
+    model.hidden = model.querySelectorAll('option').length < 2;
   };
 
-  setBusy(false);
+  sync();
   void session.status().then(st => {
     statuses = st;
     if (!st) {
-      aside.textContent = '';
       off.hidden = false;
+      starters.hidden = true;
       off.textContent = 'The helper could not reach its server route (/api/agent). It works on the deployed site, not on a plain local build.';
       return;
     }
     const usable = (Object.keys(st) as ProviderName[]).filter(p => st[p].ready);
     if (usable.length === 0) {
-      aside.textContent = '';
       off.hidden = false;
+      starters.hidden = true;
       off.replaceChildren(
         doc.createTextNode('The helper is off: no AI key is set on the server. Add '),
         Object.assign(el('code'), { textContent: 'GEMINI_API_KEY' }),
@@ -399,7 +463,7 @@ export function mountAgent(dash: DashboardHandle, host: Omit<AgentHost, 'control
     session.setProvider(usable[0]!);
     buildPicker(usable);
     showModel();
-    setBusy(false);
+    sync();
     if (waiting) void ask(waiting);
     waiting = null;
   });
@@ -407,7 +471,7 @@ export function mountAgent(dash: DashboardHandle, host: Omit<AgentHost, 'control
   return {
     destroy() {
       doc.defaultView?.removeEventListener(ASK_EVENT, fromPage);
-      card.remove();
+      root.remove();
     },
   };
 }

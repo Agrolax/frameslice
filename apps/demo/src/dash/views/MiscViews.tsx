@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Bot, Info } from 'lucide-react';
+import { Info } from 'lucide-react';
 import { H, useDash } from '../bits';
 
 /** The AI helper keeps its own DOM (and its chat) in a node the store owns. */
@@ -12,14 +12,7 @@ export function HelperView() {
     el.append(store.slot);
     return () => store.slot.remove();
   }, [store]);
-  return (
-    <div className="grid max-w-[860px] gap-4">
-      <H icon={Bot} aside="Reads the scheduler and can press its controls">
-        Ask the helper
-      </H>
-      <div ref={host} />
-    </div>
-  );
+  return <div ref={host} className="flex h-full min-h-0 flex-col" />;
 }
 
 export function AboutView() {

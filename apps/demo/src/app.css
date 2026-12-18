@@ -198,15 +198,7 @@ body.has-room .fsx-stage-host .stage { position: absolute; inset: 0; height: 100
 body.has-room .stage.is-pseudo-full { position: fixed; }
 
 /* Ask the helper: a quiet chip on the game, next to the full-screen button. */
-.stage-ask { position: absolute; right: 64px; bottom: 16px; z-index: 3; height: 40px; display: inline-flex; align-items: center; gap: 8px;
-  padding: 0 12px; border: 1px solid var(--line); border-radius: 4px; background: rgba(43, 43, 43, 0.9); color: var(--ink);
-  font: 500 13px/1 var(--sans); cursor: pointer; }
-.stage-ask svg { width: 16px; height: 16px; }
-.stage-ask:hover { background: #454545; }
-.stage-ask:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
-body.has-touchpad .stage-ask { right: auto; left: 64px; top: 16px; bottom: auto; padding: 0 10px; }
 body.has-touchpad .touchpad-hint { bottom: auto; top: 72px; }
-.stage.is-full ~ .stage-ask, .stage.is-pseudo-full ~ .stage-ask { display: none; }
 
 /* A phone held sideways: the game fills the screen under the bar, and the
    panels sit below it, one swipe down. */
