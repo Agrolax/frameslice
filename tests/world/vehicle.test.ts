@@ -155,62 +155,134 @@ describe('barrel roll', () => {
     let held = false;
     let landed = false;
     // Each roll kicks it up again, so the flight runs a few seconds.
-    for (let i = 0; i < 8 * 60; i++) {
+    for (let i = 0; i < 14 * 60; i++) {
       // Press every other frame until it first lands.
       if (!v.airborne && v.barrelRolls > 0) landed = true;
       held = !landed && v.airTime > 0.1 && !held;
       v.update(DT, { ...idle, roll: held });
     }
-    expect(v.barrelRolls).toBeGreaterThan(0);
-    expect(v.barrelRolls).toBeLessThanOrEqual(10);
+    expect(v.barrelRolls).toBeGreaterThan(3);
+    expect(v.barrelRolls).toBeLessThanOrEqual(24);
     expect(v.upright).toBeGreaterThan(0.9);
     expect(v.flips).toBe(0);
   });
 
-  it('a well-timed chain of rolls flies far higher than one roll or mashing, and still lands', () => {
-    const fly = (mode: 'one' | 'mash' | 'timed') => {
-      const v = new Vehicle(new World(1337));
-      v.placeOnRoad(0);
-      v.y += 3;
-      const y0 = v.y;
-      let held = false;
-      let landed = false;
-      let top = 0;
-      for (let i = 0; i < 14 * 60; i++) {
-        if (!v.airborne && v.barrelRolls > 0) landed = true;
-        let press = false;
-        if (!landed && v.airborne && v.airTime > 0.1) {
-          if (mode === 'one') press = v.barrelRolls === 0;
-          if (mode === 'mash') press = !held;
-          if (mode === 'timed')
-            press = v.rollLeft > 0 ? v.rollLeft < 0.4 * Math.PI && !held : !held && Math.abs(v.verticalSpeed) < 2;
-        }
-        held = press;
-        v.update(DT, { ...idle, roll: press });
-        top = Math.max(top, v.y - y0);
+  const fly = (mode: 'one' | 'mash' | 'timed') => {
+    const v = new Vehicle(new World(1337));
+    v.placeOnRoad(0);
+    v.y += 3;
+    const y0 = v.y;
+    let held = false;
+    let landed = false;
+    let top = 0;
+    const steps: number[] = [];
+    let rolls = 0;
+    for (let i = 0; i < 20 * 60; i++) {
+      if (!v.airborne && v.barrelRolls > 0) landed = true;
+      let press = false;
+      if (!landed && v.airborne && v.airTime > 0.1) {
+        if (mode === 'one') press = v.barrelRolls === 0;
+        if (mode === 'mash') press = !held;
+        if (mode === 'timed')
+          press = v.rollLeft > 0 ? v.rollLeft < 0.4 * Math.PI && !held : !held && Math.abs(v.verticalSpeed) < 2;
       }
-      return { top, v };
-    };
+      held = press;
+      v.update(DT, { ...idle, roll: press });
+      top = Math.max(top, v.y - y0);
+      // Height as each roll starts.
+      if (v.barrelRolls > rolls && v.airborne) steps.push(v.y - y0);
+      rolls = v.barrelRolls;
+    }
+    return { top, v, steps };
+  };
+
+  it('each roll pushes it up, so a chain of rolls climbs; timing it well climbs higher', () => {
     const one = fly('one');
     const mash = fly('mash');
     const timed = fly('timed');
-    expect(timed.top).toBeGreaterThan(2 * mash.top);
-    expect(mash.top).toBeGreaterThan(one.top);
+    expect(one.top).toBeGreaterThan(2.5);
+    expect(mash.top).toBeGreaterThan(2 * one.top);
+    expect(timed.top).toBeGreaterThan(mash.top);
     expect(timed.v.perfectRolls).toBeGreaterThan(3);
+    // Climbing the air: each of the first rolls ends higher than the last.
+    for (const r of [mash, timed]) {
+      expect(r.steps.length).toBeGreaterThan(4);
+      for (let i = 1; i < 4; i++) expect(r.steps[i]).toBeGreaterThan(r.steps[i - 1]! + 0.5);
+    }
     for (const r of [one, mash, timed]) {
       expect(r.v.upright).toBeGreaterThan(0.9);
       expect(r.v.flips).toBe(0);
     }
   });
 
-  it('can be steered in the air', () => {
+  const air = (input: Partial<typeof idle>, frames = 30) => {
     const v = new Vehicle(new World(1337));
     v.placeOnRoad(0);
-    v.y += 8;
-    const h0 = v.heading;
-    for (let i = 0; i < 40; i++) v.update(DT, { ...idle, steer: 1 });
-    expect(v.airborne).toBe(true);
-    expect(v.heading - h0).toBeGreaterThan(0.5);
+    v.airControl = true;
+    v.y += 12;
+    v.update(DT, idle);
+    const p0 = v.pitch;
+    for (let i = 0; i < frames; i++) v.update(DT, { ...idle, ...input });
+    return { v, dp: v.pitch - p0 };
+  };
+
+  it('in the air, S tips the nose up, W tips it down, left and right tilt it that way', () => {
+    const s = air({ throttle: -1 });
+    const wv = air({ throttle: 1 });
+    expect(s.v.airborne).toBe(true);
+    expect(s.dp).toBeGreaterThan(0.6);
+    expect(wv.dp).toBeLessThan(-0.6);
+    const left = air({ steer: 1 }, 20).v;
+    const right = air({ steer: -1 }, 20).v;
+    expect(Math.abs(left.roll)).toBeGreaterThan(0.6);
+    expect(Math.sign(left.roll)).toBe(-Math.sign(right.roll));
+    // Steering in the air tilts; it doesn't turn the heading.
+    expect(Math.abs(left.heading - right.heading)).toBeLessThan(0.3);
+  });
+
+  it('ignores W held since the take-off, and the autopilot gets no air control', () => {
+    const v = new Vehicle(new World(1337));
+    v.placeOnRoad(0);
+    v.airControl = true;
+    for (let i = 0; i < 10; i++) v.update(DT, { ...idle, throttle: 1 });
+    v.y += 12;
+    const p0 = v.pitch;
+    for (let i = 0; i < 30; i++) v.update(DT, { ...idle, throttle: 1 });
+    expect(Math.abs(v.pitch - p0)).toBeLessThan(0.2);
+    // Let go and press again: now it tips.
+    v.update(DT, idle);
+    for (let i = 0; i < 30; i++) v.update(DT, { ...idle, throttle: 1 });
+    expect(v.pitch - p0).toBeLessThan(-0.6);
+    const q = new Vehicle(new World(1337));
+    q.placeOnRoad(0);
+    q.y += 12;
+    const p1 = q.pitch;
+    for (let i = 0; i < 30; i++) q.update(DT, { ...idle, throttle: -1 });
+    expect(Math.abs(q.pitch - p1)).toBeLessThan(0.2);
+  });
+
+  it('boost in the air pushes along the nose, so nose up and boost climbs, for a short while', () => {
+    const climb = (boost: boolean) => {
+      const v = new Vehicle(new World(1337));
+      v.placeOnRoad(0);
+      v.airControl = true;
+      v.y += 12;
+      v.update(DT, idle);
+      // Nose up first, then boost.
+      for (let i = 0; i < 18; i++) v.update(DT, { ...idle, throttle: -1 });
+      const y0 = v.y;
+      let top = 0;
+      for (let i = 0; i < 120; i++) {
+        v.update(DT, { ...idle, throttle: -1, boost });
+        top = Math.max(top, v.y - y0);
+      }
+      return { top, v };
+    };
+    const on = climb(true);
+    const off = climb(false);
+    expect(on.v.pitch).toBeGreaterThan(0);
+    expect(on.top).toBeGreaterThan(off.top + 1.5);
+    expect(on.v.airBoostLeft).toBeLessThanOrEqual(0);
   });
 
   it('does no rolls while stunts are off (a bench run)', () => {

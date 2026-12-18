@@ -100,31 +100,38 @@ const FLIP_KICK = 5.5;
 export const ROLL_TIME = 0.55;
 const ROLL_RATE = (2 * Math.PI) / ROLL_TIME;
 /**
- * Each roll is a kick, like a small double jump: this many m/s, aimed 45
- * degrees above where the nose points (a push from behind and below).
+ * Each roll is a kick, like a small double jump: it stops the fall and then
+ * pushes this many m/s, aimed 45 degrees above where the nose points, so a
+ * chain of rolls climbs the air step by step.
  */
-export const ROLL_KICK = 9;
-/** Each further roll in the same jump kicks this much less (x0.8, x0.64, ...). */
-const ROLL_KICK_FADE = 0.8;
-/** A well-timed roll kicks harder and cancels the fall first. */
-export const ROLL_PERFECT = 1.35;
-/** A roll pressed early, while the last one is still turning, kicks this weakly. */
-const ROLL_EARLY = 0.35;
+export const ROLL_KICK = 8.5;
+/** Each further roll in the same jump kicks this much less (x0.88, x0.77, ...). */
+const ROLL_KICK_FADE = 0.88;
+/** Only the first this many rolls of a jump stop the fall; later ones just add. */
+const ROLL_CATCHES = 6;
+/** A well-timed roll (at the top of the jump, or pressed as the last one ends) kicks harder. */
+export const ROLL_PERFECT = 1.3;
 /** Rising faster than this (m/s) is not allowed, so it can't fly off for ever. */
-const ROLL_MAX_VY = 18;
+const ROLL_MAX_VY = 16;
 /** The last part of a roll (rad) where pressing again counts as well timed. */
 const ROLL_WINDOW = 0.6 * Math.PI;
 /** Fastest a roll spins when it has to finish before the landing (rad/s). */
 const ROLL_MAX_RATE = 3 * ROLL_RATE;
-/** The roll's axis: this far to the side of the body (m), so it swings round it like a stunt car ... */
-const ROLL_RADIUS = 1.5;
-/** ... and this far below its origin, where the centre of mass is (m). */
-const ROLL_COM_DROP = 0.3;
 /** How much the springs bounce during a roll (m). */
 const ROLL_WOBBLE = 0.07;
-/** Air control: turning rate with the steering (rad/s), and how far W and S tip the nose (rad). */
-const AIR_YAW = 2.2;
-const AIR_PITCH = 0.5;
+/**
+ * Air control, Rocket League style: W tips the nose down and S (or pulling
+ * back) tips it up, left and right tilt the jeep that way (rad/s).
+ */
+const AIR_PITCH_RATE = 3.2;
+const AIR_TILT_RATE = 3.6;
+/** ... up to these angles (rad), so it can be aimed but not tumbled; the R roll is the full turn. */
+const AIR_PITCH_MAX = 1.2;
+const AIR_TILT_MAX = 1.0;
+/** Boost in the air pushes along the nose (m/s²; more than gravity, so nose up climbs) ... */
+export const AIR_BOOST = 17;
+/** ... for this many seconds per jump. */
+export const AIR_BOOST_TIME = 1.6;
 /** Fastest the rolls can push it (m/s). */
 export const ROLL_MAX_SPEED = 52;
 
@@ -216,15 +223,22 @@ export class Vehicle {
   private rollDir = 1;
   /** How far the current roll has turned (rad, signed), its axis and the arm from that axis to the body's origin. */
   private rollAngle = 0;
-  private readonly rollAxis: V3 = [0, 0, 1];
-  private readonly rollArm: V3 = [0, 0, 0];
   private rollHeld = false;
   /** Rolls in this jump, well-timed rolls so far, and whether the current roll saw an early press. */
   rollsThisAir = 0;
   perfectRolls = 0;
   lastRollPerfect = false;
+  private rollQueued = false;
+  /** Pressed too early in this roll: the next one still follows, but not as a well-timed one. */
   private rollEarly = false;
   private sinceRollEnd = Infinity;
+  /** Air steering, W/S and boost are on (the page turns them on while you drive yourself). */
+  airControl = false;
+  /** Seconds of air boost left in this jump. */
+  airBoostLeft = AIR_BOOST_TIME;
+  /** Throttle and steering held since the take-off are ignored until let go, so driving off a ramp doesn't tip the nose. */
+  private latchTh = 0;
+  private latchSt = 0;
   /** Off while a bench runs: no barrel rolls (and the scene keeps no score). */
   stunts = true;
   /**
@@ -459,6 +473,18 @@ export class Vehicle {
       this.vx += fx * dt;
       this.vz += fz * dt;
       if (hullTouch > 0) this.speed = this.vx * hfx + this.vz * hfz;
+      // Ours: boost in the air pushes along the nose, so nose up and boost climbs.
+      if (input.boost && this.airControl && this.stunts && this.airBoostLeft > 0 && hullTouch === 0) {
+        this.airBoostLeft -= dt;
+        const a = AIR_BOOST * dt;
+        this.vy = Math.min(ROLL_MAX_VY, this.vy + F[1] * a);
+        const along = (F[0] * hfx + F[2] * hfz) * a;
+        const add = Math.max(0, Math.min(along, MAX_BOOST_SPEED - this.speed));
+        this.speed += add;
+        this.vx += hfx * add;
+        this.vz += hfz * add;
+        this.boosting = true;
+      }
     }
     this.x += this.vx * dt;
     this.y += this.vy * dt;
@@ -538,10 +564,8 @@ export class Vehicle {
       nwy += -F[1] * cf * dt;
       nwz += (cz - F[2] * cf) * dt;
       this.rollLeft -= Math.abs(rate) * dt;
-      // A real barrel roll: the body turns about an axis beside and below it
-      // (its centre of mass sits low, near the chassis), so it swings up and
-      // over in a corkscrew instead of spinning in place.
-      this.corkscrew(rate * dt);
+      // It turns about its own centre of mass (the body's middle).
+      this.rollAngle += rate * dt;
       if (this.rollLeft <= 0) {
         // Done: stop the roll, keep the rest.
         nwx -= F[0] * rate;
@@ -549,32 +573,37 @@ export class Vehicle {
         nwz -= F[2] * rate;
         this.rollLeft = 0;
         this.sinceRollEnd = 0;
+        // A press during the roll starts the next one now.
+        if (this.rollQueued) {
+          this.rollQueued = false;
+          this.startRoll(this.rollDir, false);
+        }
       }
     } else if (!wheels && hullTouch === 0) {
       // In the air: the spin dies down a little and the jeep is pulled gently
       // towards level, so an ordinary jump lands on its wheels (an arcade
       // touch; a hard crash still tips it over).
-      // Ours, Rocket League style: the steering turns the nose left and right,
-      // and W and S tip it down and up, so a flight can be aimed.
-      const st = Math.max(-1, Math.min(1, input.steer));
-      const th = this.airTime > 0.25 ? Math.max(-1, Math.min(1, input.throttle)) : 0;
+      // Ours, Rocket League style: W tips the nose down and S tips it up, left
+      // and right tilt the jeep that way, while they are held.
+      const [th, st] = this.airSticks(input);
       const aiming = Math.max(Math.abs(st), Math.abs(th));
       const k = 1 - AIR_DAMP * dt;
-      const level = AIR_LEVEL * (1 - 0.85 * aiming);
+      const level = AIR_LEVEL * (1 - aiming);
       nwx = nwx * k - U[2] * level * dt;
       nwy *= k;
       nwz = nwz * k + U[0] * level * dt;
-      const ease = Math.min(1, 8 * dt);
-      if (Math.abs(st) > 0.05) nwy += (st * AIR_YAW - nwy) * ease;
-      if (Math.abs(th) > 0.05) {
-        // A spin about the body's right axis tips the nose down.
-        const want = (this.pitch + th * AIR_PITCH) * 4;
-        const s = nwx * R[0] + nwy * R[1] + nwz * R[2];
-        const d = (want - s) * ease;
-        nwx += R[0] * d;
-        nwy += R[1] * d;
-        nwz += R[2] * d;
-      }
+      const ease = Math.min(1, 10 * dt);
+      // A spin about the body's right axis tips the nose down; about the nose axis, tilts left.
+      const spin = (ax: V3, want: number) => {
+        const d = (want - (nwx * ax[0] + nwy * ax[1] + nwz * ax[2])) * ease;
+        nwx += ax[0] * d;
+        nwy += ax[1] * d;
+        nwz += ax[2] * d;
+      };
+      // Held, they turn it up to a limit and hold it there; let go, it eases back to level.
+      if (Math.abs(th) > 0.05) spin(R, (th < 0 ? this.pitch < AIR_PITCH_MAX : this.pitch > -AIR_PITCH_MAX) ? th * AIR_PITCH_RATE : 0);
+      const tilt = Math.asin(Math.max(-1, Math.min(1, R[1])));
+      if (Math.abs(st) > 0.05) spin(F, (st > 0 ? tilt < AIR_TILT_MAX : tilt > -AIR_TILT_MAX) ? st * AIR_TILT_RATE : 0);
     }
     this.w = [nwx, nwy, nwz];
     let nq = this.quaternion;
@@ -595,7 +624,11 @@ export class Vehicle {
       this.airTime += dt;
     } else {
       this.rollLeft = 0;
+      this.rollQueued = false;
       this.rollsThisAir = 0;
+      this.airBoostLeft = AIR_BOOST_TIME;
+      this.latchTh = Math.abs(input.throttle) > 0.3 ? Math.sign(input.throttle) : 0;
+      this.latchSt = Math.abs(input.steer) > 0.3 ? Math.sign(input.steer) : 0;
       if (this.airTime > 0.25) this.sinceLanding = 0;
       this.airTime = 0;
     }
@@ -617,55 +650,48 @@ export class Vehicle {
   }
 
   /**
-   * Ours: a barrel roll, only in the air, and a kick like a small double jump.
-   * Steering left rolls left, otherwise right. Each roll pushes the jeep 45
-   * degrees above where its nose points. Timed well (at the top of the jump,
-   * or just as the last roll ends) it kicks harder and stops the fall first;
-   * pressed early it only queues one more turn with a weak kick. Each roll in
-   * the same jump kicks a little less, so it comes down in the end.
+   * Ours: a barrel roll, only in the air, about the jeep's centre of mass, and
+   * a kick like a small double jump. Steering left rolls left, otherwise right.
+   * Each roll stops the fall and pushes the jeep up, 45 degrees above where
+   * its nose points, so a chain of rolls climbs. Pressed at the top of the
+   * jump, or as the last roll ends, it kicks harder. Pressed early, it rolls
+   * again as soon as this roll ends. Each roll in the same jump kicks a little
+   * less, so it comes down in the end.
    */
   barrelRoll(steer = 0): boolean {
     if (!this.stunts || !this.airborne || this.airTime < 0.08 || this.righting > 0) return false;
-    const rolling = this.rollLeft > 0;
-    // One turn queued at most.
-    if (this.rollLeft > 2 * Math.PI) return false;
-    const early = rolling && (this.rollLeft > ROLL_WINDOW || this.rollEarly);
-    const perfect = rolling
-      ? !early
-      : this.sinceRollEnd < 0.3 || (this.rollsThisAir === 0 && Math.abs(this.vy) < 2.5);
-    const kick =
-      ROLL_KICK * Math.pow(ROLL_KICK_FADE, this.rollsThisAir) * (perfect ? ROLL_PERFECT : early ? ROLL_EARLY : 1);
-    // Aimed 45 degrees above the nose, but never past straight up.
-    const aim = Math.min(1.45, Math.max(0.2, this.pitch + Math.PI / 4));
+    if (this.rollLeft > 0) {
+      if (this.rollLeft > ROLL_WINDOW || this.rollEarly) {
+        this.rollQueued = true;
+        this.rollEarly = true;
+        return true;
+      }
+      // In the last part of the roll: the next one follows on, well timed.
+      if (!this.startRoll(this.rollDir, true, true)) this.rollQueued = true;
+      return true;
+    }
+    const perfect = this.sinceRollEnd < 0.3 || (this.rollsThisAir === 0 && Math.abs(this.vy) < 2.5);
+    return this.startRoll(steer > 0.2 ? 1 : -1, perfect);
+  }
+
+  /** The kick and the turn of one roll; false when it couldn't finish before the landing. */
+  private startRoll(dir: number, perfect: boolean, chained = false): boolean {
+    const kick = ROLL_KICK * Math.pow(ROLL_KICK_FADE, this.rollsThisAir) * (perfect ? ROLL_PERFECT : 1);
+    // Aimed 45 degrees above the nose, but never past straight up or below level.
+    const aim = Math.min(1.45, Math.max(0.35, this.pitch + Math.PI / 4));
     const up = kick * Math.sin(aim);
     const along = kick * Math.cos(aim);
-    // A well-timed roll stops the fall first, for the first three rolls of a jump.
-    const vy = Math.min(ROLL_MAX_VY, (perfect && this.rollsThisAir < 3 ? Math.max(this.vy, 0) : this.vy) + up);
+    const vy = Math.min(ROLL_MAX_VY, (this.rollsThisAir < ROLL_CATCHES ? Math.max(this.vy, 0) : this.vy) + up);
+    const left = (chained ? this.rollLeft : 0) + 2 * Math.PI;
     // A roll that can't finish before the landing, even at full spin, is refused,
     // so mashing the button doesn't end on the roof.
-    if (this.rollLeft + 2 * Math.PI > 0.7 * ROLL_MAX_RATE * this.timeToLand(vy - this.vy)) {
-      if (rolling) this.rollEarly = true;
-      return false;
-    }
-    if (rolling) {
-      if (early) this.rollEarly = true;
-    } else {
-      this.rollEarly = false;
-      this.rollDir = steer > 0.2 ? 1 : -1;
-      // Axis along the heading; the arm from it to the body points up from
-      // the centre of mass and to the side, so the first move is up and over.
-      const fx = Math.sin(this.heading);
-      const fz = Math.cos(this.heading);
-      this.rollAxis[0] = fx;
-      this.rollAxis[1] = 0;
-      this.rollAxis[2] = fz;
-      // up x F = (fz, 0, -fx), scaled by the roll's direction.
-      this.rollArm[0] = this.rollDir * ROLL_RADIUS * fz;
-      this.rollArm[1] = ROLL_COM_DROP;
-      this.rollArm[2] = -this.rollDir * ROLL_RADIUS * fx;
+    if (left > 0.7 * ROLL_MAX_RATE * this.timeToLand(vy - this.vy)) return false;
+    if (!chained) {
+      this.rollDir = dir;
       this.rollAngle = 0;
     }
-    this.rollLeft += 2 * Math.PI;
+    this.rollEarly = false;
+    this.rollLeft = left;
     this.vy = vy;
     const hfx = Math.sin(this.heading);
     const hfz = Math.cos(this.heading);
@@ -681,51 +707,24 @@ export class Vehicle {
     return true;
   }
 
-  /**
-   * How far the corkscrew has carried the body from the roll's line (m), so
-   * the camera can stay on that line and show the jeep swinging round it.
-   */
-  get rollOffset(): V3 {
-    if (this.rollLeft <= 0) return [0, 0, 0];
-    const a = this.rollArm;
-    const k = this.rollAxis;
-    const t = this.rollAngle;
-    const c = Math.cos(t) - 1;
-    const s = Math.sin(t);
-    return [
-      a[0] * c + (k[1] * a[2] - k[2] * a[1]) * s,
-      a[1] * c + (k[2] * a[0] - k[0] * a[2]) * s,
-      a[2] * c + (k[0] * a[1] - k[1] * a[0]) * s,
-    ];
-  }
-
-  /** Moves the body along the roll's corkscrew as it turns by d (rad, signed). */
-  private corkscrew(d: number): void {
-    const a = this.rollArm;
-    const k = this.rollAxis;
-    // k x a (the arm is at right angles to the axis).
-    const cx = k[1] * a[2] - k[2] * a[1];
-    const cy = k[2] * a[0] - k[0] * a[2];
-    const cz = k[0] * a[1] - k[1] * a[0];
-    const at = (t: number): V3 => [a[0] * Math.cos(t) + cx * Math.sin(t), a[1] * Math.cos(t) + cy * Math.sin(t), a[2] * Math.cos(t) + cz * Math.sin(t)];
-    const p0 = at(this.rollAngle);
-    this.rollAngle += d;
-    const p1 = at(this.rollAngle);
-    this.x += p1[0] - p0[0];
-    this.y += p1[1] - p0[1];
-    this.z += p1[2] - p0[2];
+  /** W/S and steering in the air, less anything held since the take-off (until let go). */
+  private airSticks(input: DriveInput): [number, number] {
+    if (!this.airControl || !this.stunts) return [0, 0];
+    let th = Math.max(-1, Math.min(1, input.throttle));
+    let st = Math.max(-1, Math.min(1, input.steer));
+    if (this.latchTh !== 0 && (Math.abs(th) < 0.3 || Math.sign(th) !== this.latchTh)) this.latchTh = 0;
+    if (this.latchSt !== 0 && (Math.abs(st) < 0.3 || Math.sign(st) !== this.latchSt)) this.latchSt = 0;
+    if (this.latchTh !== 0) th = 0;
+    if (this.latchSt !== 0) st = 0;
+    return [th, st];
   }
 
   /** Seconds until the body falls to riding height over the ground below it (a guess: flat ground, no drag). */
   private timeToLand(extraVy = 0): number {
-    // Leave out the corkscrew's swing: it comes back by the end of the turn.
-    const t = this.rollAngle;
-    const swing = this.rollLeft > 0 ? this.rollArm[1] * (Math.cos(t) - 1) + this.rollDir * ROLL_RADIUS * Math.sin(t) : 0;
     // The ground here or a little ahead, whichever is higher (it lands sooner on a rise).
     const g = Math.max(this.ground(this.x, this.z), this.ground(this.x + this.vx * 0.4, this.z + this.vz * 0.4));
-    // The swing round the axis can carry the body this far below where it started, so allow for it.
-    const low = Math.hypot(ROLL_RADIUS, ROLL_COM_DROP) + ROLL_COM_DROP;
-    const h = Math.max(0, this.y - swing - low - g - (WHEEL_RADIUS - WHEEL_REST_Y));
+    // Rolled on its side, the body reaches a little lower than the wheels do, so allow for it.
+    const h = Math.max(0, this.y - 0.3 - g - (WHEEL_RADIUS - WHEEL_REST_Y));
     const vy = this.vy + extraVy;
     return (vy + Math.sqrt(vy * vy + 2 * G * h)) / G;
   }

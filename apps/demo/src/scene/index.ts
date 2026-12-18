@@ -410,7 +410,6 @@ export async function createDemo(
   const airScore = new AirScore(readBest());
   let stunts = true;
   /** Where the camera aims during a barrel roll: on the roll's line, not the swinging body. */
-  const camOff = new Vector3();
 
   // --- Scene ---------------------------------------------------------------
   const scene = new Scene();
@@ -614,16 +613,9 @@ export async function createDemo(
     const back = viewAngle === null ? 8.5 : 5.2;
     const bx = fx * Math.cos(a) - fz * Math.sin(a);
     const bz = fz * Math.cos(a) + fx * Math.sin(a);
-    // Ours: during a barrel roll the camera stays on the roll's line, so the
-    // jeep is seen swinging round it like a stunt car instead of spinning in place.
-    const ro = vehicle.rollOffset;
-    const rk = vehicle.rollLeft > 0 ? 1 : dt <= 0 ? 1 : 1 - Math.exp(-dt * 3);
-    camOff.x += (ro[0] - camOff.x) * rk;
-    camOff.y += (ro[1] - camOff.y) * rk;
-    camOff.z += (ro[2] - camOff.z) * rk;
-    const cx = vehicle.x - camOff.x;
-    const cy = vehicle.y - camOff.y;
-    const cz = vehicle.z - camOff.z;
+    const cx = vehicle.x;
+    const cy = vehicle.y;
+    const cz = vehicle.z;
     const wantX = cx - bx * back;
     const wantZ = cz - bz * back;
     let wantY = cy + (viewAngle === null ? 3.4 : 1.5);
@@ -653,6 +645,7 @@ export async function createDemo(
         ? 0
         : Math.min(0.1, Math.max(0, t - lastT));
     lastT = t;
+    vehicle.airControl = !autopilot;
     vehicle.update(
       dt,
       autopilot
