@@ -1,5 +1,7 @@
 # Frameslice
 
+[![npm](https://img.shields.io/npm/v/@frameslice/kit?label=%40frameslice%2Fkit&color=cb3837&logo=npm)](https://www.npmjs.com/package/@frameslice/kit)
+
 A cooperative, frame-level job scheduler for WebGPU, built as a CSE 323
 (Operating Systems) project at NSU. Render work is split into jobs. Each job is
 treated like a process with a PCB, a state machine, a priority and a measured
