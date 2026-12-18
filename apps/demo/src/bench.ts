@@ -241,6 +241,49 @@ function deviceFindings(r: BenchResult): string[] {
   return [];
 }
 
+/**
+ * One sentence that answers "did the scheduler help here?", shown above the
+ * detailed findings. Compares the heaviest step the plain loop struggled at.
+ */
+export function verdict(r: BenchResult): string {
+  if (r.device.software) return 'Not a scheduler result: the browser drew this on the CPU, not the graphics card.';
+  if (r.kind === 'governor') {
+    const loads = ['heavy', 'medium', 'light', undefined] as const;
+    for (const load of loads) {
+      const man = r.rows.find(x => x.load === load && x.setup === 'manual');
+      const auto = r.rows.find(x => x.load === load && x.setup === 'auto');
+      if (!man || !auto) continue;
+      const at = load ? `at ${load} load` : 'under load';
+      const m = man.missesPerMin ?? 0;
+      const a = auto.missesPerMin ?? 0;
+      if (a < m * 0.8 && m - a >= 30)
+        return `The governor beat the hand-picked policy ${at}: ${a.toFixed(0)} missed frames a minute against ${m.toFixed(0)}.`;
+      if (a > m * 1.25 && a - m >= 30)
+        return `The governor did worse than the hand-picked policy ${at}: ${a.toFixed(0)} missed frames a minute against ${m.toFixed(0)}.`;
+      return `The governor and the hand-picked policy did about the same ${at}.`;
+    }
+    return 'This run is missing a row, so there is nothing to compare.';
+  }
+  const ps = pairs(r);
+  const strained = ps.filter(p => drawn(p.base) < 57);
+  if (!strained.length) return 'This device kept 60 fps without the scheduler at every load tried, so it had nothing to leave out.';
+  const best = strained.reduce((a, b) => (drawn(b.sched) - drawn(b.base) > drawn(a.sched) - drawn(a.base) ? b : a));
+  const gain = drawn(best.sched) - drawn(best.base);
+  const easy = ps.filter(p => drawn(p.base) >= 57 && drawn(p.base) - drawn(p.sched) >= NOISE_FPS);
+  const where = `${best.quality} ×${best.pressure}`;
+  if (gain >= NOISE_FPS)
+    return (
+      `The scheduler helped once the frame ran out of time: ${drawn(best.sched).toFixed(0)} fps against ${drawn(best.base).toFixed(0)} at ${where}` +
+      (easy.length
+        ? ', but it cost a little where there was time to spare.'
+        : ps.length > strained.length
+          ? ', and matched the plain loop where there was time to spare.'
+          : '.')
+    );
+  if (gain <= -NOISE_FPS) return `The scheduler did not help on this device: ${drawn(best.sched).toFixed(0)} fps against ${drawn(best.base).toFixed(0)} at ${where}.`;
+  return 'The scheduler did no better than the plain loop on this device.';
+}
+
 export function findings(r: BenchResult): string[] {
   return [...deviceFindings(r), ...budgetFindings(r), ...sceneFindings(r)];
 }

@@ -8,6 +8,7 @@ import {
   pairs,
   summary,
   toCsv,
+  verdict,
   type BenchDevice,
   type BenchRowData,
 } from '../../apps/demo/src/bench';
@@ -104,6 +105,15 @@ describe('bench sweep', () => {
     expect(f[0]).toContain('the scheduler kept 58 fps against 41');
     expect(f[1]).toMatch(/^High: the baseline kept 60 fps up to pressure ×1/);
     expect(toCsv([r]).trim().split('\n')).toHaveLength(7);
+  });
+
+  it('sums the run up in one sentence', () => {
+    expect(verdict(r)).toBe(
+      'The scheduler helped once the frame ran out of time: 58 fps against 41 at low ×8, and matched the plain loop where there was time to spare.',
+    );
+    const easy = { ...r, rows: sweep.filter(x => x.pressure === 1) };
+    expect(verdict(easy)).toMatch(/^This device kept 60 fps without the scheduler/);
+    expect(verdict({ ...r, device: { ...device, software: true } })).toMatch(/^Not a scheduler result/);
   });
 });
 

@@ -11,6 +11,7 @@ import {
   FRAME_MS,
   drawn,
   findings,
+  verdict,
   headroom,
   helperQuestion,
   pairs,
@@ -68,6 +69,12 @@ export function BenchView() {
   return <Bench bench={bench} />;
 }
 
+const KIND_TEXT: Record<BenchKind, string> = {
+  quick: 'Runs the scene at this quality with and without the scheduler while the GPU load climbs.',
+  full: 'Same as Quick at low, medium and high. The page reloads for each quality so each one gets its own grass, shadows and view distance.',
+  governor: 'Compares the policy you picked, the governor, and the governor with dynamic resolution, first at the scene’s own load and then with every GPU layer drawn 8 times.',
+};
+
 function Bench({ bench }: { bench: BenchControl }) {
   const store = useDash();
   const s = useBench(bench);
@@ -101,47 +108,39 @@ function Bench({ bench }: { bench: BenchControl }) {
         <H icon={Gauge} aside={kind === 'full' ? 'Up to 2 minutes' : kind === 'governor' ? 'About 45 seconds' : 'About 25 seconds'}>
           <span id="bench-h">Benchmark this device</span>
         </H>
-        <p className="max-w-[62ch] text-[15px] leading-6 text-muted-foreground">
-          {kind === 'governor'
-            ? 'Measures three setups, first at the scene’s own load, then with every GPU layer drawn 8 times over: the policy you picked, the governor, and the governor with dynamic resolution. Keep this tab in front.'
-            : 'Runs the scene with and without the scheduler while the GPU load climbs, until this device runs out of time per frame. Keep this tab in front.'}
-        </p>
-        <div className="mt-4 grid gap-4 sm:grid-cols-[max-content_1fr] sm:items-center">
+        <div className="grid gap-4">
           <ToggleGroup
             type="single"
             value={kind}
             onValueChange={v => v && setKind(v as BenchKind)}
             disabled={running}
             aria-label="How much to measure"
-            className="flex-wrap"
+            className="grid w-full grid-cols-3 sm:w-[384px]"
           >
-            <ToggleGroupItem value="quick" className="h-10 flex-none px-4">
-              Quick: this quality
+            <ToggleGroupItem value="quick" className="h-10 px-4">
+              Quick
             </ToggleGroupItem>
-            <ToggleGroupItem value="full" className="h-10 flex-none px-4">
-              Full: low, medium, high
+            <ToggleGroupItem value="full" className="h-10 px-4">
+              Full
             </ToggleGroupItem>
-            <ToggleGroupItem value="governor" className="h-10 flex-none px-4">
+            <ToggleGroupItem value="governor" className="h-10 px-4">
               Governor
             </ToggleGroupItem>
           </ToggleGroup>
-          <div className={cn('flex items-center gap-2', kind === 'governor' && 'invisible')}>
-            <Switch id="bench-tight" checked={tight} onCheckedChange={setTight} disabled={running} />
-            <Label htmlFor="bench-tight" className="text-[14px] font-normal">
-              Give the scheduler only 8 ms (stress test, not like for like)
-            </Label>
-          </div>
+          <p className="m-0 max-w-[62ch] text-[15px] leading-6 text-muted-foreground">{KIND_TEXT[kind]} Keep this tab in front.</p>
+          {kind === 'governor' ? (
+            <p className="m-0 max-w-[62ch] text-[14px] leading-6 text-muted-foreground">
+              Simulation sliders stay on for every step. Set them to zero to measure the scene alone.
+            </p>
+          ) : (
+            <div className="flex items-center gap-2">
+              <Switch id="bench-tight" checked={tight} onCheckedChange={setTight} disabled={running} />
+              <Label htmlFor="bench-tight" className="text-[14px] font-normal">
+                Stress test: give the scheduler only 8 ms
+              </Label>
+            </div>
+          )}
         </div>
-        {kind === 'governor' && (
-          <p className="mt-2 max-w-[62ch] text-[14px] leading-6 text-muted-foreground">
-            Any Simulation load you set stays on for every step. Set the sliders to zero for the scene alone.
-          </p>
-        )}
-        {kind === 'full' && (
-          <p className="mt-2 max-w-[62ch] text-[14px] leading-6 text-muted-foreground">
-            The page reloads once for each quality, so each one is measured with its own grass, shadows and view distance.
-          </p>
-        )}
         <div className="mt-4 flex flex-wrap items-center gap-4">
           <Button onClick={() => bench.start({ kind, ...(tight && kind !== 'governor' ? { budgetMs: 8 } : {}) })} disabled={!bench.canRun}>
             <Play />
@@ -331,6 +330,7 @@ function Findings({ r }: { r: BenchResult }) {
   const maxHeld = held.length ? Math.max(...held) : 0;
   return (
     <div className="grid gap-2 rounded-[4px] border bg-card px-4 py-4">
+      <p className="m-0 max-w-[70ch] text-[16px] leading-6 font-medium">{verdict(r)}</p>
       {lines.map(l => (
         <p key={l} className="m-0 max-w-[70ch] text-[15px] leading-6">
           {l}

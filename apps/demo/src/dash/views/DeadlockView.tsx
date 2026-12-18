@@ -167,10 +167,9 @@ export function DeadlockView() {
       </section>
 
       <p className="max-w-[80ch] rounded-[4px] bg-muted/60 px-4 py-2 text-[13px] leading-relaxed text-muted-foreground">
-        What is real: the scheduler enforces these resources (a job cannot run until it holds every unit it declared, and keeps what it took
-        while it waits), finds the loop, breaks it or avoids it with Banker’s algorithm, and in the 3D view the minimap, glow and wheel tracks
-        really stop updating while they are stuck. What is set up for the demo: which job needs which resource. The renderer does not make
-        these jobs share buffers, so the staging buffers, render target and depth copy stand in for real shared ones.
+        Real: the scheduler enforces the locks, finds the loop and breaks or avoids it, and the minimap, glow and wheel tracks really stop
+        updating while they are stuck. Set up for the demo: which job needs which lock. The renderer does not make these jobs share
+        buffers, so the four resources stand in for real shared ones.
       </p>
     </div>
   );

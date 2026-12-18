@@ -207,11 +207,11 @@ export function summarizeNow(trace: readonly FrameRecord[], jobs: readonly PCB[]
       const effect = opts.effects?.[j.name];
       const why =
         lastSkip?.outcome === 'behind-miss'
-          ? 'it is stuck behind a job that does not fit (FCFS stops at the first miss)'
-          : `it needs about ${fmtMs(lastSkip?.costEstMs ?? j.costEstMs)} ms and never finds that much budget left after the jobs ahead of it`;
+          ? 'It waits behind a job that does not fit, because FCFS stops at the first miss'
+          : `It needs about ${fmtMs(lastSkip?.costEstMs ?? j.costEstMs)} ms, and the jobs ahead of it use up the budget first`;
       out.push(
-        `${label} is starved: it has had work but has not run for ${lastRan < 0 ? `the last ${since}` : since} frames${secs(since)}, because ${why}.` +
-          (effect ? ` In the scene: ${effect}.` : ''),
+        `${label} is starved: it has had work but no turn for ${since} frames${secs(since)}. ${why}.` +
+          (effect ? ` In the scene, ${effect}.` : ''),
       );
     }
   }
