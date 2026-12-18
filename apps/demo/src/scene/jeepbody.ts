@@ -26,7 +26,23 @@ import {
 } from "three/webgpu";
 
 /** Where the wheels sit (their centres at rest) and their radius. */
-export const WHEEL = { x: 0.836, y: -0.639, z: 0.74, r: 0.4 };
+export const WHEEL = { x: 0.836, y: -0.639, z: 0.84, r: 0.4 };
+/**
+ * The body is drawn at its old width and then widened across by this much,
+ * so the back (what the chase camera sees) is broad and square, out towards
+ * the wheels. Round parts (lamps, the spare) are pre-squeezed so they stay round.
+ */
+export const BODY_WIDEN = 1.22;
+
+/** Pre-squeezes a round piece across (about its own centre) so the body's widening leaves it round. */
+function keepRound(g: BufferGeometry): BufferGeometry {
+  g.computeBoundingBox();
+  const cz = (g.boundingBox!.min.z + g.boundingBox!.max.z) / 2;
+  g.translate(0, 0, -cz);
+  g.scale(1, 1, 1 / BODY_WIDEN);
+  g.translate(0, 0, cz);
+  return g;
+}
 /** Md's wheel as stored in jeep.bin: its radius and width. */
 export const MD_WHEEL = { r: 0.31, width: 0.22 };
 /** Md's wheel is scaled up to WHEEL.r, and a little wider. */
@@ -188,7 +204,7 @@ function lamp(x: number, y: number, z: number, r: number, dir: 1 | -1): BufferGe
   const g = new CylinderGeometry(r, r, 0.03, 8);
   g.rotateZ((-dir * Math.PI) / 2);
   g.translate(x, y, z);
-  return g;
+  return keepRound(g);
 }
 
 /**
@@ -388,7 +404,7 @@ export function jeepBody(spare: BufferGeometry | null): BufferGeometry {
     spare.scale(WHEEL_SCALE.radial, WHEEL_SCALE.radial, WHEEL_SCALE.width);
     spare.rotateY(Math.PI / 2);
     spare.translate(-1.42, 0.1, 0);
-    b.add(spare, "own");
+    b.add(keepRound(spare), "own");
   }
 
   // Door seams.
@@ -445,7 +461,7 @@ export function jeepBody(spare: BufferGeometry | null): BufferGeometry {
   both(b, (side) => boxZ(-1.47, -0.5, ...zs(side, 0.56, 0.66), -1.22, -0.28, 0.025), TRIM);
   b.add(box(-1.46, -0.46, -0.13, -1.445, -0.36, 0.13, 0.005), PLATE);
   b.add(box(-1.58, -0.45, -0.05, -1.43, -0.37, 0.05, 0.01), DARK);
-  both(b, (side) => boxZ(-1.3, -0.86, ...zs(side, 0.63, 0.84), -1.275, -0.44, 0.006), DARK);
+  both(b, (side) => boxZ(-1.3, -0.86, ...zs(side, 0.6, 0.78), -1.275, -0.44, 0.006), DARK);
 
   // Sides: door handles, a fuel cap, an aerial.
   for (const x of [-0.31, -1.02])
@@ -461,7 +477,7 @@ export function jeepBody(spare: BufferGeometry | null): BufferGeometry {
     const diff = new CylinderGeometry(0.12, 0.12, 0.16, 8);
     diff.rotateZ(Math.PI / 2);
     diff.translate(x, -0.62, 0.05);
-    b.add(diff, DARK);
+    b.add(keepRound(diff), DARK);
   }
   b.add(box(-0.75, -0.64, -0.035, 0.75, -0.57, 0.035, 0.01), METAL);
   b.add(box(-1.08, -0.62, -0.34, -0.56, -0.5, 0.12, 0.02), DARK);
@@ -473,7 +489,10 @@ export function jeepBody(spare: BufferGeometry | null): BufferGeometry {
   // Suspension towers: where each coilover's top bolts to the body.
   for (const x of [WHEEL.x, -WHEEL.x])
     both(b, (side) => boxZ(x - 0.08, -0.3, ...zs(side, 0.5, 0.6), x + 0.08, -0.2, 0.012), TRIM);
-  return b.build();
+  const g = b.build();
+  g.scale(1, 1, BODY_WIDEN);
+  g.computeBoundingSphere();
+  return g;
 }
 
 /** Mirrors a guard for the left side of the car (z to -z). */

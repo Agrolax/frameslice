@@ -35,6 +35,7 @@ import type { Node } from "three/webgpu";
 import type { Vehicle } from "./vehicle";
 import { LIGHT, defaultMaterial, type ShadingContext } from "./foliage";
 import {
+  BODY_WIDEN,
   WHEEL,
   WHEEL_SCALE,
   coilover,
@@ -48,9 +49,9 @@ import { SUSPENSION_REST, WHEELS, WHEEL_REST_Y } from "./vehicle";
 /** Where each spring's top bolts to the body (model frame, above the hub). */
 const COIL_TOP_Y = -0.22;
 /** The coil sits just inside the wheel, between it and the body. */
-const COIL_Z = 0.565;
+const COIL_Z = 0.565 * BODY_WIDEN;
 /** The lower arm's inner pivots on the chassis. */
-const ARM_PIVOT = { y: -0.52, z: 0.4 };
+const ARM_PIVOT = { y: -0.52, z: 0.4 * BODY_WIDEN };
 /** Wheel order in the vehicle (FL, FR, RL, RR) and the part each one takes. */
 const WHEEL_NAMES = ["Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"];
 

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { Group, InstancedMesh, Matrix4, Mesh, Vector3 } from 'three/webgpu';
 import { JeepModel } from '../../apps/demo/src/scene/jeep';
-import { jeepBody } from '../../apps/demo/src/scene/jeepbody';
+import { WHEEL, jeepBody } from '../../apps/demo/src/scene/jeepbody';
 import { WHEEL_REST_Y } from '../../apps/demo/src/scene/vehicle';
 
 const bin = readFileSync(new URL('../../apps/demo/src/scene/assets/jeep.bin', import.meta.url));
@@ -44,7 +44,9 @@ describe('jeep model', () => {
     expect(b.min.x).toBeGreaterThan(-1.7);
     expect(b.max.y).toBeLessThan(1);
     expect(b.min.y).toBeGreaterThan(-0.95); // nothing below the tyres
-    expect(Math.max(b.max.z, -b.min.z)).toBeLessThan(0.85);
+    // Wide, out towards the wheels, but nothing past the tyres' outer faces.
+    expect(Math.max(b.max.z, -b.min.z)).toBeGreaterThan(0.75);
+    expect(Math.max(b.max.z, -b.min.z)).toBeLessThan(WHEEL.z + 0.125);
   });
 
   it('steers the front wheels, spins every wheel and moves them with the springs', () => {

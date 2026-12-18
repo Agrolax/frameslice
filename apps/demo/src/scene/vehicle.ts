@@ -30,10 +30,10 @@ export interface DriveInput {
 
 /** Wheel positions in the jeep's frame: x right, z forward (metres). FL, FR, RL, RR. */
 export const WHEELS: readonly (readonly [number, number])[] = [
-  [-0.74, 0.836],
-  [0.74, 0.836],
-  [-0.74, -0.836],
-  [0.74, -0.836],
+  [-0.84, 0.836],
+  [0.84, 0.836],
+  [-0.84, -0.836],
+  [0.84, -0.836],
 ];
 export const WHEEL_RADIUS = 0.4;
 /** Height of a wheel's centre below the body origin with the springs at rest. */
@@ -60,16 +60,10 @@ const INERTIA: readonly [number, number, number] = [0.9, 0.9, 0.42];
 /** Points of the body that can touch the ground when the wheels can't (sides, roof, wheel rims). */
 const HULL: readonly (readonly [number, number, number])[] = (() => {
   const pts: [number, number, number][] = [];
-  for (const x of [-0.6, 0.6])
+  for (const x of [-0.72, 0.72])
     for (const y of [-0.55, 0.88])
       for (const z of [-1.45, 1.45]) pts.push([x, y, z]);
-  for (const [r, f] of [
-    [-0.74, 0.836],
-    [0.74, 0.836],
-    [-0.74, -0.836],
-    [0.74, -0.836],
-  ] as const)
-    pts.push([r * 1.18, WHEEL_REST_Y, f]);
+  for (const [r, f] of WHEELS) pts.push([r + Math.sign(r) * 0.13, WHEEL_REST_Y, f]);
   return pts;
 })();
 const K_HULL = 600;
