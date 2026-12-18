@@ -52,6 +52,14 @@ export interface DashOptions extends MountOptions {
 
 /** Transitions kept for the job traces (about 30 s of a busy scheduler). */
 const EVENT_CAP = 6000;
+
+function loadStatsPref(): boolean {
+  try {
+    return localStorage.getItem('fs-stats') === '1';
+  } catch {
+    return false;
+  }
+}
 const REFRESH_MS = 200;
 
 export class DashStore {
@@ -66,6 +74,8 @@ export class DashStore {
   inspector: InspectorTab = 'scheduler';
   dock: DockTab = 'monitor';
   askOpen = false;
+  /** The stats overlay on the game (I toggles it). */
+  statsOn = loadStatsPref();
   focus: Focus = 'monitor';
   paused = false;
   selectedFrame: number | null = null;

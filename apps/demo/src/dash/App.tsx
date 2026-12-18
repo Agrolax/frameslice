@@ -5,7 +5,7 @@
  * page; the phone keeps the game on top and scrolls only the panel under it.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Activity, Bot, BookOpen, ChartGantt, CircleHelp, Info, Lock, OctagonX, Pause, Play, StepForward, Waypoints } from 'lucide-react';
+import { Activity, Bot, BookOpen, Gauge, ChartGantt, CircleHelp, Info, Lock, OctagonX, Pause, Play, StepForward, Waypoints } from 'lucide-react';
 import { findDeadlock } from '@frameslice/core';
 import { fmtMs } from '@frameslice/dashboard';
 import { Button } from '@/components/ui/button';
@@ -27,6 +27,7 @@ import { BenchView } from './views/BenchView';
 import { LabCharts } from './views/SimulationView';
 import { LoadPanel, SchedulerPanel, ScenePanel } from './views/Inspector';
 import { FrameStrip } from './views/FrameStrip';
+import { StatsOverlay, toggleStats, useStatsKey } from './views/StatsOverlay';
 
 const WORKSPACES: { id: Workspace; label: string; hint: string }[] = [
   { id: 'live', label: 'Live', hint: 'The scheduler at work, frame by frame' },
@@ -193,6 +194,11 @@ function HelpMenu() {
             Docs
           </a>
         </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => toggleStats(store)}>
+          <Gauge />
+          {store.statsOn ? 'Hide stats' : 'Show stats'}
+          <span className="ml-auto pl-4 text-xs text-muted-foreground">I</span>
+        </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => store.go('helper')}>
           <Bot />
@@ -212,6 +218,7 @@ function HelpMenu() {
  */
 function StageHost({ className }: { className?: string }) {
   const store = useDash();
+  useStatsKey();
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const host = ref.current;
@@ -230,6 +237,7 @@ function StageHost({ className }: { className?: string }) {
         <Bot aria-hidden />
         <span>Ask</span>
       </button>
+      <StatsOverlay />
     </div>
   );
 }

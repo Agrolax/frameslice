@@ -413,13 +413,21 @@ export class ThreeAdapter implements Adapter {
             b.broken = true;
             continue;
           }
+          // Some drivers (seen in software WebGL on phones) hand back a
+          // wrapped 64-bit counter: a pass of 2^64 ns. Drop the whole batch.
+          const raw = pool.getTimestamp(uid);
+          if (!sane(raw)) {
+            b.broken = true;
+            continue;
+          }
           const span = spans?.get(uid);
-          b.passes.push(span ? { id, ms: pool.getTimestamp(uid), start: span[0], end: span[1] } : { id, ms: pool.getTimestamp(uid) });
+          b.passes.push(span ? { id, ms: raw, start: span[0], end: span[1] } : { id, ms: raw });
         }
         const sorted = [...batches.values()].filter(b => !b.broken && b.passes.length > 0).sort((a, b) => a.frame - b.frame);
         for (const b of sorted) {
           const kind = b.base ? 'base' : 'sched';
           const t = frameGpuTime(b.passes, this.lastEnd[kind]);
+          if (![...t.perJob.values()].every(sane)) continue;
           if (t.end !== null) this.lastEnd[kind] = t.end;
           for (const [id, ms] of t.perJob) this.latestMs.set(id, ms);
           this.latestSummedMs = t.summedMs;
@@ -432,4 +440,9 @@ export class ThreeAdapter implements Adapter {
         this.collecting = false;
       });
   }
+}
+
+/** A pass time we can believe: finite, not negative, under a second. */
+function sane(ms: number): boolean {
+  return Number.isFinite(ms) && ms >= 0 && ms < 1000;
 }

@@ -139,7 +139,7 @@ html.stage-pseudo-full, html.stage-pseudo-full body { overflow: hidden; }
 body.has-touchpad .touchpad { display: block; }
 body.has-touchpad .stage-keys { display: none; }
 body.has-touchpad .stage-full { right: auto; left: 16px; top: 16px; bottom: auto; }
-body.has-touchpad .stage-board { right: auto; left: 50%; transform: translateX(-50%); top: 16px; bottom: auto; }
+body.has-touchpad .stage-board { right: 16px; left: auto; top: 16px; bottom: auto; max-width: calc(100% - 160px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .touchpad-zone { position: absolute; left: 0; top: 64px; bottom: 0; width: 55%; pointer-events: auto; touch-action: none; }
 .touchpad-ring { position: absolute; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%;
   background: rgba(255, 255, 255, 0.28); border: 2px solid rgba(255, 255, 255, 0.75); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.3);
@@ -214,3 +214,8 @@ body.has-touchpad .touchpad-hint { bottom: auto; top: 72px; }
   .fsx-phone > .fsx-stage-host { height: calc(100dvh - 44px); }
   .fsx-phone > .fsx-phone-panels { min-height: calc(100dvh - 44px); flex: none; }
 }
+
+/* Stats overlay on the game (I toggles it). */
+.stage-stats { position:absolute; left:16px; top:16px; z-index:3; min-width:168px; padding:8px 12px; display:grid; gap:2px; background:rgba(29,29,29,.86); border:1px solid var(--line); border-radius:4px; color:#e6e6e6; font:13px/20px "IBM Plex Sans", system-ui, sans-serif; pointer-events:none; }
+body.has-touchpad .stage-stats { top:72px; }
+body.has-touchpad .stage-stats ~ .touchpad-hint, body.has-touchpad .fsx-stage-host:has(.stage-stats) .touchpad-hint { display:none; }
