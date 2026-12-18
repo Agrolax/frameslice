@@ -15,7 +15,8 @@
  * view instead: 128 x 128 cells of 0.5 m holding height, grass amount and a
  * key saying which 64 m square the cell was baked for. The map wraps like the
  * blades do, so moving on only re-bakes the strip of cells that came into
- * range. A blade whose cell is not baked yet (the job was starved) is hidden.
+ * range. A blade is hidden until the four cells its height is filtered from
+ * are baked (the job was starved, or the jeep outran it).
  * Blades shrink away towards the edge of the field because our camera looks
  * at the horizon, where his looks down.
  */
@@ -234,12 +235,23 @@ export class Grass {
 
       // Our ground map: height, grass amount, and whether the cell is baked for this square.
       const ground = texture(map, xz.div(SPAN)).toVar();
-      const cell = floor(xz.div(CELL));
-      const stored = texture(map, cell.add(0.5).div(MAP)).a;
-      const want = mod(floor(cell.x.div(MAP)), 4).add(
-        mod(floor(cell.y.div(MAP)), 4).mul(4),
-      );
-      const valid = step(abs(stored.sub(want)), 0.5);
+      // The height above is filtered from the 2 x 2 cells around the blade, so
+      // all four must be baked for this square. A neighbour still holding a
+      // cell from another square (64 m away, at another height) would pull the
+      // blade up into the sky until the job reached it.
+      const base = floor(xz.div(CELL).sub(0.5));
+      const bakedHere = (dx: number, dz: number) => {
+        const c = base.add(vec2(dx, dz));
+        const stored = texture(map, c.add(0.5).div(MAP)).a;
+        const want = mod(floor(c.x.div(MAP)), 4).add(
+          mod(floor(c.y.div(MAP)), 4).mul(4),
+        );
+        return step(abs(stored.sub(want)), 0.5);
+      };
+      const valid = bakedHere(0, 0)
+        .mul(bakedHere(1, 0))
+        .mul(bakedHere(0, 1))
+        .mul(bakedHere(1, 1));
       const grass = ground.g
         .mul(valid)
         .mul(grassFieldFade(xz, center, size))
