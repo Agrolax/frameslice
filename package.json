@@ -16,7 +16,9 @@
     "check": "npm run typecheck && npm test",
     "dev": "npm run dev -w @frameslice/demo",
     "build": "npm run build -w @frameslice/demo",
-    "preview": "npm run preview -w @frameslice/demo"
+    "preview": "npm run preview -w @frameslice/demo",
+    "build:kit": "node packages/kit/build.mjs",
+    "pack:kit": "npm run build:kit && npm pack --dry-run ./packages/kit/dist"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

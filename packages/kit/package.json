@@ -1,9 +1,25 @@
 {
   "name": "@frameslice/kit",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "description": "Frameslice as a package: wrap a game's per-frame work as jobs, call tick() once per frame. Optional floating panel (lil-gui) with policy, budget, bench and an AI helper.",
+  "author": "Md Mosabbir Hossain Khan",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Md-Mosabbir/frameslice.git",
+    "directory": "packages/kit"
+  },
+  "homepage": "https://frameslice.vercel.app",
+  "keywords": [
+    "scheduler",
+    "game-loop",
+    "frame-budget",
+    "webgpu",
+    "threejs",
+    "performance",
+    "operating-systems"
+  ],
   "exports": {
     ".": "./src/index.ts",
     "./panel": "./src/panel.ts"
@@ -13,5 +29,8 @@
     "@frameslice/core": "0.0.0",
     "lil-gui": "^0.20.0"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "scripts": {
+    "build": "node build.mjs"
+  }
 }

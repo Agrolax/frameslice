@@ -2,11 +2,22 @@
 
 Frameslice as a package for any browser game. You wrap each piece of
 per-frame work as a job, call `tick()` once per animation frame, and the
-scheduler from `@frameslice/core` decides which jobs fit this frame's time
-budget. Your game keeps its own renderer and loop.
+scheduler decides which jobs fit this frame's time budget. Your game keeps its
+own renderer and loop; the kit works with Three.js, Babylon, PixiJS, a plain
+canvas or anything else, because it only times and orders your functions.
 
-Beacon Island (`/demo-game`, code in `apps/demo/src/island/`) is a whole game
-built this way. It talks to the scheduler only through this API.
+Beacon Island ([live](https://frameslice.vercel.app/demo-game), code in
+[`apps/demo/src/island/`](https://github.com/Md-Mosabbir/frameslice/tree/main/apps/demo/src/island))
+is a whole game built this way. It talks to the scheduler only through this API.
+
+## Install
+
+```sh
+npm install @frameslice/kit
+```
+
+ES modules with TypeScript types. The core scheduler is bundled in; the only
+dependency is `lil-gui`, used by the optional panel.
 
 ## Use it
 
@@ -59,8 +70,11 @@ starved).
 
 `createPanel(kit, { title, closed, assistant })` adds a floating lil-gui
 panel: mode, policy, budget, pause, load sliders, a live job table, the
-bench, and with `assistant: { endpoint }` a box to ask the Gemini helper
-(see `api/island.ts`), which can read the live numbers and change settings.
+bench, and with `assistant: { endpoint }` a box to ask an AI helper that can
+read the live numbers and change settings. The helper needs a server route of
+your own that keeps the API key; the repository's
+[`api/island.ts`](https://github.com/Md-Mosabbir/frameslice/blob/main/api/island.ts)
+is one for Gemini. Leave `assistant` out and the panel has no helper.
 
 ## What the numbers mean
 
@@ -70,4 +84,4 @@ the browser does not report per job without timer queries. The main
 Frameslice demo measures GPU time through its Three.js adapter; the kit is
 the simple, renderer-free version.
 
-MIT licence, like the rest of the repository.
+MIT licence. Source: [github.com/Md-Mosabbir/frameslice](https://github.com/Md-Mosabbir/frameslice).

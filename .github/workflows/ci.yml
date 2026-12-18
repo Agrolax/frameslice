@@ -17,4 +17,5 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - run: npm run build:kit && npm pack --dry-run ./packages/kit/dist
       - run: npm run bench -- --frames 300 --seeds 2

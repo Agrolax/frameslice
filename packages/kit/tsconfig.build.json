@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "rootDir": "..",
+    "outDir": "dist/types",
+    "types": [],
+    "paths": { "@frameslice/core": ["../core/src/index.ts"] }
+  },
+  "include": ["src", "../core/src"]
+}
