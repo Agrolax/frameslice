@@ -41,6 +41,7 @@ import {
 } from "three/webgpu";
 import {
   Fn,
+  If,
   abs,
   atan,
   attribute,
@@ -76,6 +77,12 @@ export const GRASS_CELL = 0.5;
 const MAP = GRASS_MAP;
 const CELL = GRASS_CELL;
 const SPAN = MAP * CELL;
+/**
+ * How far the filtered key may sit from the cell's key and still count as
+ * baked. A stale neighbour off by one key with weight w shifts it by w and
+ * the height by w times the gap, so 0.01 keeps any lift under a few cm per m.
+ */
+export const GRASS_KEY_TOLERANCE = 0.01;
 /** Cells baked per unit of `layout(count)`. */
 const BATCH = 256;
 
@@ -239,19 +246,29 @@ export class Grass {
       // all four must be baked for this square. A neighbour still holding a
       // cell from another square (64 m away, at another height) would pull the
       // blade up into the sky until the job reached it.
+      // Inside one 64 m square all four cells share one key, so the filtered
+      // key we already read equals it only when all four are baked (an
+      // unbaked cell holds 255, a stale one another key). Only blades on the
+      // square's last row or column, where two keys meet, read the four cells
+      // one by one. That is 1 texture read a blade instead of 5.
       const base = floor(xz.div(CELL).sub(0.5));
-      const bakedHere = (dx: number, dz: number) => {
-        const c = base.add(vec2(dx, dz));
-        const stored = texture(map, c.add(0.5).div(MAP)).a;
-        const want = mod(floor(c.x.div(MAP)), 4).add(
-          mod(floor(c.y.div(MAP)), 4).mul(4),
+      const keyOf = (c: Node<"vec2">) =>
+        mod(floor(c.x.div(MAP)), 4).add(mod(floor(c.y.div(MAP)), 4).mul(4));
+      const valid = step(abs(ground.a.sub(keyOf(base))), GRASS_KEY_TOLERANCE).toVar();
+      const local = mod(base, MAP);
+      If(local.x.greaterThan(MAP - 1.5).or(local.y.greaterThan(MAP - 1.5)), () => {
+        const bakedHere = (dx: number, dz: number) => {
+          const c = base.add(vec2(dx, dz));
+          const stored = texture(map, c.add(0.5).div(MAP)).a;
+          return step(abs(stored.sub(keyOf(c))), 0.5);
+        };
+        valid.assign(
+          bakedHere(0, 0)
+            .mul(bakedHere(1, 0))
+            .mul(bakedHere(0, 1))
+            .mul(bakedHere(1, 1)),
         );
-        return step(abs(stored.sub(want)), 0.5);
-      };
-      const valid = bakedHere(0, 0)
-        .mul(bakedHere(1, 0))
-        .mul(bakedHere(0, 1))
-        .mul(bakedHere(1, 1));
+      });
       const grass = ground.g
         .mul(valid)
         .mul(grassFieldFade(xz, center, size))
