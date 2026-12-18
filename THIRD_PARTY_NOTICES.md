@@ -7,6 +7,11 @@ from `public/jeep.glb` in Md's own "Infinite Jeep World" project. That
 project does not record where the model first came from; check its licence
 before showing the demo outside the course.
 
+## Sounds
+
+None. Every sound is made in code at run time (`apps/demo/src/audio/`);
+there are no recordings or sound files. See [docs/sounds.md](docs/sounds.md).
+
 ## folio-2025 by Bruno Simon
 
 Source: https://github.com/brunosimon/folio-2025 (license file: `license.md`, MIT).

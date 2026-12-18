@@ -84,6 +84,7 @@ Live copy: https://frameslice.vercel.app
 | `tests` | Vitest unit, integration and world tests. |
 | `tools/headless` | Runs the real scene on WebGPU in Node (Dawn) for soak tests and screenshots. |
 | `docs/guide.md` | Start here. Maps every OS concept to the exact file and function, and explains how to run, test and deploy. |
+| `docs/sounds.md` | How each sound effect is made in code, with no recordings and no music. |
 
 ## Deploying
 

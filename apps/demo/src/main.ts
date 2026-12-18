@@ -45,6 +45,7 @@ import { LabStore } from "./lab";
 import { createLab, runLabBench } from "./tuner";
 import type { Tab } from "./dash/store";
 import { mountFullscreen } from "./fullscreen";
+import { startPageSound } from "./audio/page-sound";
 import {
   BURSTY,
   HEAVY_JOBS,
@@ -557,6 +558,7 @@ function showWeather(set: (w: string) => void, now: () => string | null): void {
 
 function showThread(inWorker: boolean): void {
   room.patch({ thread: inWorker ? "worker" : "main", canWorker });
+  if (inWorker) room.patch({ canSound: false, soundNote: "Main thread only" });
   linkRow(
     threadLine,
     "Scene runs on:",
@@ -768,6 +770,7 @@ async function tryMainThread(
 
   sim.stop();
   note.hidden = true;
+  const stopSound = startPageSound(room, r.demo, () => benchBusy);
   const tuner = createLab(r);
   lab.connect((p) => tuner.set(p));
   const labTimer = setInterval(() => lab.update(tuner.report()), 500);
@@ -900,6 +903,7 @@ async function tryMainThread(
       tuner.stop();
       lab.disconnect();
       stopAuto();
+      stopSound();
       stopControls();
       resize.disconnect();
       dash?.destroy();

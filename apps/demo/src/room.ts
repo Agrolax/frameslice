@@ -81,6 +81,13 @@ export interface RoomState {
   live: WorldLive | null;
   /** The last photo's state on this page: asked, saved, or failed with a reason. */
   photoNote: string | null;
+  /** Sound effects on, and their volume 0..1. */
+  soundOn: boolean;
+  soundVolume: number;
+  /** Why sound is quiet right now, or null while it plays (or can't play here). */
+  soundNote: string | null;
+  /** False when the scene can't make sound here (worker mode, no Web Audio). */
+  canSound: boolean;
 }
 
 export interface RoomActions {
@@ -88,6 +95,8 @@ export interface RoomActions {
   setWeather?: (w: string) => void;
   setSeason?: (s: string) => void;
   takePhoto?: () => void;
+  setSoundOn?: (on: boolean) => void;
+  setSoundVolume?: (v: number) => void;
 }
 
 export class Room {
@@ -109,6 +118,10 @@ export class Room {
     season: "auto",
     live: null,
     photoNote: null,
+    soundOn: true,
+    soundVolume: 0.7,
+    soundNote: null,
+    canSound: false,
   };
   actions: RoomActions = {};
   private listeners = new Set<() => void>();
@@ -148,6 +161,14 @@ export class Room {
   setSeason(s: string): void {
     this.actions.setSeason?.(s);
     this.patch({ season: s });
+  }
+
+  setSoundOn(on: boolean): void {
+    this.actions.setSoundOn?.(on);
+  }
+
+  setSoundVolume(v: number): void {
+    this.actions.setSoundVolume?.(v);
   }
 
   takePhoto(): void {

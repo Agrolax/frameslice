@@ -3,7 +3,8 @@
  * the simulated mode (no GPU) schedule exactly the same jobs as the scene.
  *
  * Eight jobs do CPU work that ends in a buffer upload (terrain chunks, props,
- * grass tiles, dust, weather, landmarks, skid marks, snow), five are GPU
+ * grass tiles, dust, weather, landmarks, skid marks, snow), one feeds the
+ * sound (engine pitch, wind, rain, thunder; it waits while sound is off), five are GPU
  * passes (wheel tracks, sky panorama, minimap, bloom, photo),
  * and "draw" renders the frame and is mandatory.
  */
@@ -21,6 +22,7 @@ export const JOB_NAMES = [
   "decals",
   "seasons",
   "photo",
+  "audio",
 ] as const;
 export type JobName = (typeof JOB_NAMES)[number];
 
@@ -39,6 +41,7 @@ export const JOB_COLORS: Readonly<Record<JobName | "draw", string>> = {
   decals: "#6b5a4a",
   seasons: "#e08b3c",
   photo: "#4fb3a9",
+  audio: "#8fb8d8",
   draw: "#8a8378",
 };
 
@@ -57,6 +60,7 @@ export const JOB_COST_HINTS: Readonly<Record<JobName | "draw", number>> = {
   decals: 0.3,
   seasons: 1.2,
   photo: 10,
+  audio: 0.2,
   draw: 6,
 };
 
@@ -78,6 +82,7 @@ export const JOB_PRIORITIES: Readonly<Record<JobName, number>> = {
   decals: 2,
   seasons: 1,
   photo: 0,
+  audio: 2,
 };
 
 /**
@@ -94,6 +99,7 @@ export const BURSTY: ReadonlySet<JobName> = new Set([
   "decals",
   "seasons",
   "photo",
+  "audio",
 ]);
 
 /** Plain names for the dashboard's lanes. */
@@ -111,6 +117,7 @@ export const JOB_LABELS: Readonly<Record<JobName | "draw", string>> = {
   decals: "Skid marks and mud",
   seasons: "Seasons and snow",
   photo: "Photo",
+  audio: "Sound",
   draw: "Draw the frame",
 };
 
@@ -129,6 +136,7 @@ export const JOB_KIND: Readonly<Record<JobName | "draw", "CPU" | "GPU">> = {
   decals: "CPU",
   seasons: "CPU",
   photo: "GPU",
+  audio: "CPU",
   draw: "GPU",
 };
 
@@ -154,6 +162,8 @@ export const JOB_EFFECTS: Readonly<Record<JobName, string>> = {
   seasons:
     "snow stops spreading across the ground (or stops melting) and the leaves keep their colour",
   photo: "a photo you asked for waits until the frame has room for it",
+  audio:
+    "the engine note stops following the jeep's speed and the rain and wind hold their last level; landings and thunder play late",
 };
 
 /** Jobs the page can make heavy on purpose, and what N times heavier means for each. */
@@ -171,7 +181,10 @@ export const HEAVY_JOBS = {
 } as const;
 export type HeavyJob = keyof typeof HEAVY_JOBS;
 
-/** The jobs the simulated mode (no GPU) runs: all but the photo, which only runs when asked. */
+/**
+ * The jobs the simulated mode (no GPU) runs: all but the photo, which only
+ * runs when asked, and the sound, which needs the real scene.
+ */
 export const SIM_JOB_NAMES: readonly JobName[] = JOB_NAMES.filter(
-  (n) => n !== "photo",
+  (n) => n !== "photo" && n !== "audio",
 );

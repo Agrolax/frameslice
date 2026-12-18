@@ -453,6 +453,26 @@ function SceneGroups({ room }: { room: Room }) {
         <Pick label="Weather" value={s.weather} items={WEATHERS} disabled={!room.actions.setWeather} onChange={v => room.setWeather(v)} />
         <Pick label="Season" value={s.season} items={SEASONS} disabled={!room.actions.setSeason} onChange={v => room.setSeason(v)} />
       </Group>
+      <Group title="Sound" aside={s.soundNote && <span className="text-[12px] text-muted-foreground">{s.soundNote}</span>}>
+        <SwitchRow
+          id="sound-on"
+          label="Effects"
+          hint={s.canSound ? 'Engine, tyres, wind and weather, all made in code. No music.' : 'Sound plays only when the scene runs on the main thread.'}
+          on={s.soundOn}
+          disabled={!s.canSound}
+          onChange={on => room.setSoundOn(on)}
+        />
+        <SliderRow
+          label="Volume"
+          value={`${Math.round(s.soundVolume * 100)}%`}
+          min={0}
+          max={1}
+          step={0.05}
+          v={s.soundVolume}
+          disabled={!s.canSound || !s.soundOn}
+          onChange={v => room.setSoundVolume(v)}
+        />
+      </Group>
       <Group title="Display" aside={<span className="text-[12px] text-muted-foreground">Reloads the page</span>}>
         <Row label="Quality" hint={s.qualityLowered ? 'Lowered by the page to keep up. Pick one to hold it.' : undefined}>
           <Pick

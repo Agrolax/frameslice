@@ -123,6 +123,7 @@ export { BOARDS, type NearBoard } from "./boards";
 export { WEATHER_NAMES, type WeatherName } from "./weather";
 export { SEASON_NAMES, type SeasonName } from "./seasons";
 import { type HeavyJob } from "./plan";
+import type { SoundState } from "../audio/jeep-sound";
 
 /** Staleness (frames since a job last ran) at which the minimap starts to grey out, and is fully grey. */
 export const STALE_FROM_FRAMES = 2;
@@ -259,6 +260,11 @@ export interface Demo {
   readonly loads: Readonly<Record<HeavyJob, number>>;
   /** While held, every frame moves the world by exactly 1/60 s (for stepping one frame at a time). */
   setHeld(on: boolean): void;
+  /**
+   * Hands the scene a sound player: the "audio" job feeds it every turn it
+   * gets, while active() says sound is on (off during bench runs).
+   */
+  setSound(play: ((s: SoundState, dt: number) => void) | null, active?: () => boolean): void;
   /** For tests and screenshots: the car's physics, and where the next live ramp is. */
   readonly debug: {
     vehicle: Vehicle;
@@ -802,6 +808,9 @@ export async function createDemo(
     [0, 0, 0],
     [0, 0, 0],
   ];
+  let sound: ((s: SoundState, dt: number) => void) | null = null;
+  let soundActive: () => boolean = () => false;
+  let lastSound = Number.NaN;
   const layers: Record<JobName | "draw", ThreeLayer> = {
     terrain: new CpuLayer(() => field.build(1, 4)),
     props: new CpuLayer(() => {
@@ -939,6 +948,29 @@ export async function createDemo(
         dt,
       );
     }),
+    audio: new CpuLayer((t) => {
+      const dt =
+        held || Number.isNaN(lastSound)
+          ? 1 / 60
+          : Math.min(0.1, Math.max(0, t - lastSound));
+      lastSound = t;
+      if (!sound) return;
+      sound({
+        speed: vehicle.speed,
+        boosting: vehicle.boosting,
+        braking: vehicle.braking,
+        airborne: vehicle.airborne,
+        lateral: vehicle.lateral,
+        contacts: vehicle.contact.reduce((n, c) => n + (c ? 1 : 0), 0),
+        vy: vehicle.verticalSpeed,
+        flips: vehicle.flips,
+        muddy: muddy(),
+        rain: weather.state.rain,
+        strikes: lightnings.strikes,
+        weather: weather.label,
+        snow: seasons.state.snow,
+      }, dt);
+    }),
     photo: new GpuLayer(
       (r) => takeShot(r),
       async () => {},
@@ -1037,6 +1069,8 @@ export async function createDemo(
         seasons.state.autumn,
       ),
     photo: () => photoWanted.length > 0,
+    // Waits like a blocked process while sound is off, muted or not yet unlocked.
+    audio: () => sound !== null && soundActive(),
     // Waits while the sky is clear: no drops to move, no strikes to start.
     weather: () =>
       weather.state.rain > 0.001 ||
@@ -1058,6 +1092,7 @@ export async function createDemo(
     "decals",
     "seasons",
     "photo",
+    "audio",
   ];
   const jobs: JobSpec<ThreeLayer>[] = optional.map((name) => ({
     name,
@@ -1189,6 +1224,10 @@ export async function createDemo(
     },
     setView(deg) {
       viewAngle = deg;
+    },
+    setSound(play, active) {
+      sound = play;
+      soundActive = active ?? (() => play !== null);
     },
     debug: {
       vehicle,

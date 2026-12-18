@@ -182,6 +182,10 @@ export class Vehicle {
   lift: (x: number, z: number) => number = () => 0;
   private vx = 0;
   private vy = 0;
+  /** Vertical speed, m/s (negative falling). */
+  get verticalSpeed(): number {
+    return this.vy;
+  }
   private vz = 0;
   /** Angular velocity, world frame (rad/s). */
   private w: V3 = [0, 0, 0];
