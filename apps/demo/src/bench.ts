@@ -49,6 +49,8 @@ export interface BenchRowData {
   scale?: number;
   /** Pixels drawn per frame (canvas drawing buffer); runs from Dec 17 night on. */
   pixels?: number;
+  /** Scheduler rows: each job's learned GPU cost in ms at the end of the row (runs from Dec 18 on). */
+  jobMs?: Record<string, number>;
   /** Governor runs: the policies that ran, in order. */
   policies?: string[];
   /** The frame time misses were counted against, for both modes (runs from Dec 17 night on). */
@@ -95,6 +97,8 @@ export interface BenchDevice {
   gpu?: string | null;
   /** True when the browser draws on the CPU (SwiftShader, llvmpipe and the like). */
   software?: boolean;
+  /** Why the page moved from WebGPU to WebGL 2 on its own, or null (runs from Dec 18 on). */
+  fallback?: string | null;
 }
 
 export interface BenchResult {

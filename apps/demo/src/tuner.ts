@@ -20,6 +20,7 @@ import { defaultPolicies } from "@frameslice/dashboard";
 import {
   BUDGET_MS,
   minimapWaitMs,
+  jobCosts,
   runBench,
   type BenchOptions,
   type BenchRow,
@@ -308,7 +309,35 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * sliders are at zero) and measures three setups on it: the policy picked by
  * hand, the governor, and the governor with dynamic resolution.
  */
+/**
+ * Runs a bench with the scene held still in the ways that change its cost:
+ * clear weather, midday, a fixed season. Rain, storms, snow and night lights
+ * add GPU work, and the weather changes every few minutes on its own, so
+ * without this two runs of the same build could disagree. Puts the user's
+ * weather, time and season back afterwards.
+ */
 export async function runLabBench(
+  run: SceneRun,
+  lab: Lab,
+  opts: BenchOptions,
+  onStep?: (done: number, total: number, label: string) => void,
+): Promise<BenchRow[]> {
+  const before = run.demo.info();
+  run.demo.setWeather("clear");
+  run.demo.setTimeOfDay("day", false);
+  run.demo.setSeason("summer");
+  // The weather eases over a few seconds; let it settle before the first row.
+  await new Promise((r) => setTimeout(r, 3000));
+  try {
+    return await runLabBenchSteady(run, lab, opts, onStep);
+  } finally {
+    run.demo.setWeather(before.weatherMode);
+    run.demo.setTimeOfDay(before.dayProgress, true);
+    run.demo.setSeason(before.seasonMode);
+  }
+}
+
+async function runLabBenchSteady(
   run: SceneRun,
   lab: Lab,
   opts: BenchOptions,
@@ -402,6 +431,7 @@ export async function runLabBench(
           ? scales.reduce((a, b) => a + b, 0) / scales.length
           : 1,
         policies,
+        jobMs: jobCosts(run.sched),
       });
     }
   } finally {

@@ -536,6 +536,17 @@ export async function startScene(canvas: HTMLCanvasElement | OffscreenCanvas, op
   return run;
 }
 
+/**
+ * Each job's learned GPU cost (ms, the scheduler's running average of its
+ * measured time, pressure included), for bench rows: it shows which part of
+ * the scene grew when a whole frame gets slower.
+ */
+export function jobCosts(sched: Scheduler): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const j of sched.getJobs()) if (j.state !== 'TERMINATED') out[j.name] = Math.round(j.costEstMs * 100) / 100;
+  return out;
+}
+
 /** Start of the fault text when WebGPU runs but far too slowly; main.ts keys on it. */
 export const TOO_SLOW = 'WebGPU too slow in this browser';
 
@@ -653,6 +664,8 @@ export interface BenchRow {
   scale?: number;
   /** Governor runs: the policies that ran, in order. */
   policies?: string[];
+  /** Scheduled runs: each job's measured GPU cost in ms when the run ended. */
+  jobMs?: Record<string, number>;
   /** Loop time per frame on the scene's thread: scheduling, CPU jobs and encoding GPU work. */
   cpuMs: number;
   /** GPU time per drawn frame from timestamp queries; null when the device cannot time it. */
@@ -787,6 +800,7 @@ export async function runBench(
             heldBack,
             leftOut,
             pixels: run.demo.drawPixels,
+            ...(mode === 'scheduled' ? { jobMs: jobCosts(run.sched) } : {}),
           };
           rows.push(row);
           done++;

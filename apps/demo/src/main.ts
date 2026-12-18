@@ -628,8 +628,12 @@ function benchDevice(
     touch: isTouchScreen(),
     gpu: gpu.name,
     software: gpu.software,
+    fallback: backendFallback,
   };
 }
+
+/** Why this page left WebGPU for WebGL 2, or null (kept in bench results). */
+let backendFallback: string | null = null;
 
 function showBenchRunning(): void {
   showNote("Measuring…", "<p>About 35 seconds. Keep this tab in front.</p>");
@@ -1170,6 +1174,7 @@ async function launch(
   forceWebGL: boolean,
   fellBack: string | null,
 ): Promise<void> {
+  backendFallback = fellBack;
   try {
     const live = await (inWorker ? tryWorker : tryMainThread)(
       sim,
@@ -1180,6 +1185,7 @@ async function launch(
         freshCanvas();
         if (webgpu) {
           const slow = reason.startsWith(TOO_SLOW);
+          backendFallback = reason;
           showNote(
             "Switching to WebGL 2…",
             slow
