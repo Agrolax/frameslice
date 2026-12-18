@@ -208,15 +208,23 @@ export class RainLines {
   /** His update: the weather sets how much rain or snow there is and how it falls. */
   apply(w: WeatherState, dt: number): void {
     const snowRatio = 1 - Math.pow(1 - Math.max(w.snow, 0), 4);
-    // A sandstorm draws no lines (Md: they looked clunky); it is the haze in
-    // the fog and sky plus a strong wind in the grass and the trees.
-    this.visibleRatio.value = Math.pow(w.rain, 2);
-    this.length.value = lerp(remapClamp(w.rain, 0, 1, 1, 3), 0.1, snowRatio);
-    this.speed = lerp(remapClamp(w.rain, 0, 1, 0.2, 0.4), 0.05, snowRatio);
-    this.incline.value = remapClamp(w.wind, 0, 1, 0.1, 0.4);
-    this.elevation.value = 20;
-    this.snowy.value = snowRatio;
-    this.sandy.value = 0;
+    // Ours: in a sandstorm the same lines carry sand, low and nearly flat in the wind.
+    const sand = remapClamp(w.dust, 0.15, 0.8, 0, 1);
+    this.visibleRatio.value = Math.max(Math.pow(w.rain, 2), sand * 0.85);
+    this.length.value = lerp(
+      lerp(remapClamp(w.rain, 0, 1, 1, 3), 0.1, snowRatio),
+      1.6,
+      sand,
+    );
+    this.speed = lerp(
+      lerp(remapClamp(w.rain, 0, 1, 0.2, 0.4), 0.05, snowRatio),
+      0.9,
+      sand,
+    );
+    this.incline.value = lerp(remapClamp(w.wind, 0, 1, 0.1, 0.4), 2.2, sand);
+    this.elevation.value = lerp(20, 5, sand);
+    this.snowy.value = snowRatio * (1 - sand);
+    this.sandy.value = sand;
     this.mesh.visible = this.visibleRatio.value > 0.00001;
     if (this.mesh.visible) this.localTime.value += dt * this.speed;
   }
