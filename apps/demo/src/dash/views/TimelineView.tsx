@@ -155,18 +155,12 @@ function Gantt() {
                 Calm
               </Label>
             </div>
-            {store.selectedFrame !== null && (
-              <Button size="sm" variant="outline" onClick={() => ((store.selectedFrame = null), control.setPaused(false))}>
-                <Radio />
-                Back to live
-              </Button>
-            )}
           </div>
         }
       >
         Every job, frame by frame
       </H>
-      <div ref={wrap} className="relative rounded-2xl border bg-card p-2 shadow-xs">
+      <div ref={wrap} className="relative rounded-[4px] border bg-card p-2">
         <canvas
           ref={canvas}
           className="block w-full cursor-crosshair"

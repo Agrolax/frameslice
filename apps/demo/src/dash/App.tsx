@@ -26,6 +26,7 @@ import { HelperView, AboutView } from './views/MiscViews';
 import { BenchView } from './views/BenchView';
 import { LabCharts } from './views/SimulationView';
 import { LoadPanel, SchedulerPanel, ScenePanel } from './views/Inspector';
+import { FrameStrip } from './views/FrameStrip';
 
 const WORKSPACES: { id: Workspace; label: string; hint: string }[] = [
   { id: 'live', label: 'Live', hint: 'The scheduler at work, frame by frame' },
@@ -341,6 +342,7 @@ function DesktopBody() {
         }}
       />
       <section aria-label="Dock" className="flex min-h-0 flex-1 flex-col bg-card">
+        {store.workspace === 'live' && <FrameStrip />}
         {store.workspace === 'live' && <LiveDock />}
         {store.workspace === 'bench' && (
           <Scroll>
@@ -466,6 +468,7 @@ function PhoneBody() {
   return (
     <div className="fsx-phone flex min-h-0 flex-1 flex-col">
       <StageHost className="h-[48svh] min-h-[280px] w-full shrink-0" />
+      <FrameStrip />
       <Tabs value={tab} onValueChange={v => store.show(v === 'more' ? lastMore.current : (v as Focus))} className="fsx-phone-panels min-h-0 flex-1 bg-card">
         <TabsList className="h-10">
           {(
