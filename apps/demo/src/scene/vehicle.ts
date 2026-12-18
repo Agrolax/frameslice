@@ -102,19 +102,9 @@ const FLIP_KICK = 5.5;
  * (rad/s, a full turn in about 0.9 s); let go and it stops where it is.
  */
 export const AIR_ROLL_RATE = 7;
-/**
- * Each half turn of rolling (the first a quarter turn in) is a kick, like a small double jump: it stops the
- * fall and pushes this many m/s, aimed 60 degrees above where the nose points,
- * so rolling climbs the air step by step.
- */
-export const ROLL_KICK = 6.5;
-/** Each further kick in the same jump is this much weaker (x0.9, x0.81, ...). */
-const ROLL_KICK_FADE = 0.95;
-/** Only the first this many kicks of a jump stop the fall; later ones just add. */
-const ROLL_CATCHES = 12;
-/** Rising faster than this (m/s) is not allowed, so it can't fly off for ever. */
+/** Rising faster than this (m/s) is not allowed (the air boost), so it can't fly off for ever. */
 const ROLL_MAX_VY = 16;
-/** Let go within this angle of upright (rad) after a full turn: a clean roll, with a bonus kick. */
+/** Let go within this angle of upright (rad) after a full turn: a clean roll. */
 const ROLL_CLEAN = 0.35;
 /** How much the springs bounce during a roll (m). */
 const ROLL_WOBBLE = 0.07;
@@ -131,8 +121,6 @@ const AIR_TILT_MAX = 1.0;
 export const AIR_BOOST = 17;
 /** ... for this many seconds per jump. */
 export const AIR_BOOST_TIME = 1.6;
-/** Fastest the rolls can push it (m/s). */
-export const ROLL_MAX_SPEED = 52;
 
 type V3 = [number, number, number];
 type Quat = [number, number, number, number];
@@ -217,8 +205,6 @@ export class Vehicle {
   /** Barrel rolls started so far, and seconds since the last one began. */
   barrelRolls = 0;
   sinceRoll = Infinity;
-  /** Kicks from rolling so far (one each half turn). */
-  rollKicks = 0;
   /** Radians of barrel roll still to turn (0 when not rolling). */
   /** True while an air roll is turning. */
   rolling = false;
@@ -226,7 +212,6 @@ export class Vehicle {
   /** How far the current roll has turned (rad, signed), its axis and the arm from that axis to the body's origin. */
   /** Rolls in this jump, well-timed rolls so far, and whether the current roll saw an early press. */
   rollsThisAir = 0;
-  private rollKicksThisAir = 0;
   perfectRolls = 0;
   lastRollPerfect = false;
   /** How far it has rolled in this jump (rad), and in the roll held now. */
@@ -602,7 +587,6 @@ export class Vehicle {
       if (this.rolling) this.endRoll(U[1]);
       this.rollTurned = 0;
       this.rollsThisAir = 0;
-      this.rollKicksThisAir = 0;
       this.airBoostLeft = AIR_BOOST_TIME;
       this.latchTh = Math.abs(input.throttle) > 0.3 ? Math.sign(input.throttle) : 0;
       this.latchSt = Math.abs(input.steer) > 0.3 ? Math.sign(input.steer) : 0;
@@ -627,8 +611,8 @@ export class Vehicle {
   }
 
   /**
-   * Ours: an air roll turned by d (rad). Each half turn kicks the jeep up, and
-   * each full turn counts as a barrel roll for the score.
+   * Ours: an air roll turned by d (rad). Each full turn counts as a barrel
+   * roll for the score. Rolling only turns the jeep; it doesn't push it.
    */
   private turnRoll(d: number): void {
     if (!this.rolling) {
@@ -638,8 +622,7 @@ export class Vehicle {
     const before = this.rollTurned;
     this.rollTurned += d;
     this.holdTurned += d;
-    const q = Math.PI / 2;
-    if (Math.floor((this.rollTurned + q) / Math.PI) > Math.floor((before + q) / Math.PI)) this.kick(1);
+    this.sinceRoll = 0;
     if (Math.floor(this.rollTurned / (2 * Math.PI)) > Math.floor(before / (2 * Math.PI))) {
       this.barrelRolls++;
       this.rollsThisAir++;
@@ -647,33 +630,14 @@ export class Vehicle {
     }
   }
 
-  /** Let go of the roll. After a full turn, stopping square counts as a clean roll and kicks once more. */
+  /** Let go of the roll. After a full turn, stopping square counts as a clean roll. */
   private endRoll(up: number): void {
     this.rolling = false;
     if (this.holdTurned >= 2 * Math.PI - 0.2 && up > Math.cos(ROLL_CLEAN)) {
       this.perfectRolls++;
       this.lastRollPerfect = true;
-      if (this.airborne) this.kick(0.5);
     }
     this.holdTurned = 0;
-  }
-
-  /** The climb: stop the fall (for the first kicks of a jump) and push up, 60 degrees above the nose. */
-  private kick(scale: number): void {
-    const n = this.rollKicksThisAir++;
-    const kick = ROLL_KICK * scale * Math.pow(ROLL_KICK_FADE, n);
-    const aim = Math.min(1.45, Math.max(0.6, this.pitch + Math.PI / 3));
-    const up = kick * Math.sin(aim);
-    const along = kick * Math.cos(aim);
-    this.vy = Math.min(ROLL_MAX_VY, (n < ROLL_CATCHES ? Math.max(this.vy, 0) : this.vy) + up);
-    const hfx = Math.sin(this.heading);
-    const hfz = Math.cos(this.heading);
-    const add = Math.max(0, Math.min(along, ROLL_MAX_SPEED - this.speed));
-    this.speed += add;
-    this.vx += hfx * add;
-    this.vz += hfz * add;
-    this.rollKicks++;
-    this.sinceRoll = 0;
   }
 
   /** Which way the jeep travels, for the camera: its heading on the ground, its flight in the air. */

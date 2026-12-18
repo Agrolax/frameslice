@@ -1038,7 +1038,6 @@ export async function createDemo(
         flips: vehicle.flips,
         rolls: vehicle.barrelRolls,
         perfects: vehicle.perfectRolls,
-        kicks: vehicle.rollKicks,
         tier: airScore.view.phase === "air" ? airScore.view.tier : -1,
         scored: airScore.view.scored,
         wiped: !!airScore.view.result?.wiped,

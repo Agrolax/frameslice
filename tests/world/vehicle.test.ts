@@ -150,7 +150,7 @@ describe('air roll (hold R)', () => {
   });
 
   it('held for a full turn, it goes upside down, counts one roll and lands on its wheels', () => {
-    const v = drop(8);
+    const v = drop(14);
     const r = run(v, (q) => q.barrelRolls === 0);
     expect(v.barrelRolls).toBe(1);
     expect(r.lowest).toBeLessThan(-0.8);
@@ -167,27 +167,24 @@ describe('air roll (hold R)', () => {
     expect(Math.sign(turn(1))).toBe(-Math.sign(turn(-1)));
   });
 
-  it('each half turn pushes it up, so holding the roll climbs the air', () => {
-    const hold = (n: number) => {
-      const v = drop(3);
-      // Hold for n turns, then let go as it comes round level.
-      const r = run(v, (q) => q.barrelRolls < n || (q.rolling && q.upright < 0.97 && q.barrelRolls < n + 1));
-      return { ...r, v };
+  it('rolling only turns it: no push up or forward, and letting go square counts as a clean roll', () => {
+    const fall = (roll: boolean) => {
+      const v = drop(16);
+      for (let i = 0; i < 50; i++) v.update(DT, { ...idle, roll });
+      return { y: v.y, vy: v.verticalSpeed, speed: v.speed };
     };
-    const none = run(drop(3), () => false);
-    const one = hold(1);
-    const many = hold(4);
-    expect(one.top).toBeGreaterThan(none.top + 1.5);
-    expect(many.top).toBeGreaterThan(2 * one.top);
-    expect(many.steps.length).toBeGreaterThanOrEqual(4);
-    for (let i = 1; i < 4; i++) expect(many.steps[i]).toBeGreaterThan(many.steps[i - 1]! + 0.5);
-    for (const r of [one, many]) {
-      // On its wheels (the road here runs uphill, so not quite level).
-      expect(r.v.upright).toBeGreaterThan(0.8);
-      expect(r.v.flips).toBe(0);
-    }
-    // Letting go square after a full turn is a clean roll.
-    expect(many.v.perfectRolls).toBeGreaterThanOrEqual(1);
+    const still = fall(false);
+    const rolled = fall(true);
+    // The same fall either way.
+    expect(Math.abs(rolled.y - still.y)).toBeLessThan(0.05);
+    expect(Math.abs(rolled.vy - still.vy)).toBeLessThan(0.05);
+    expect(Math.abs(rolled.speed - still.speed)).toBeLessThan(0.05);
+    const v = drop(16);
+    run(v, (q) => q.barrelRolls < 1 || (q.rolling && q.upright < 0.97 && q.barrelRolls < 2));
+    expect(v.barrelRolls).toBe(1);
+    expect(v.perfectRolls).toBe(1);
+    expect(v.upright).toBeGreaterThan(0.9);
+    expect(v.flips).toBe(0);
   });
 
   const air = (input: Partial<typeof idle>, frames = 30) => {
