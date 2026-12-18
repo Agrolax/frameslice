@@ -1,5 +1,7 @@
 # @frameslice/kit
 
+[![npm](https://img.shields.io/npm/v/@frameslice/kit?color=cb3837&logo=npm)](https://www.npmjs.com/package/@frameslice/kit)
+
 Frameslice as a package for any browser game. You wrap each piece of
 per-frame work as a job, call `tick()` once per animation frame, and the
 scheduler decides which jobs fit this frame's time budget. Your game keeps its
