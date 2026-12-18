@@ -1,11 +1,13 @@
 import { ema } from './estimator';
 import { assertAcyclic, depsSatisfied, topoSort } from './eligibility';
 import { Emitter } from './events';
-import { findDeadlock, lockOwners, pickVictim } from './locks';
+import { findDeadlock, pickVictim } from './locks';
+import { requestSafe, resourceTable, safetyCheck } from './bankers';
 import { computeMetrics, type Metrics } from './metrics';
 import { createPCB, transition } from './pcb';
 import type {
   Adapter,
+  BankerFrame,
   BatchResult,
   Deadlock,
   Decision,
@@ -50,6 +52,8 @@ export interface SchedulerOptions {
 }
 
 export type DeadlockRecovery = 'preempt' | 'wait';
+/** 'bankers' grants a resource unit only if a safe order remains (Banker's algorithm); 'none' grants any free unit. */
+export type DeadlockAvoidance = 'none' | 'bankers';
 
 /** Emitted on 'error' when a batch took longer than batchTimeoutMs. */
 export class BatchTimeoutError extends Error {
@@ -86,6 +90,10 @@ export class Scheduler {
    */
   budgetScale = 1;
   deadlockRecovery: DeadlockRecovery;
+  /** Deadlock avoidance for resource requests (see DeadlockAvoidance). */
+  avoidance: DeadlockAvoidance = 'none';
+  /** Units of each resource type; a type not listed has one unit. */
+  resources: Record<string, number> = {};
   oversizeWaitFrames: number;
 
   private readonly adapter: Adapter;
@@ -188,7 +196,7 @@ export class Scheduler {
    * job in the cycle. Works while paused too. Returns the job, or null.
    */
   breakDeadlock(): PCB | null {
-    const dl = findDeadlock(this.jobs);
+    const dl = findDeadlock(this.jobs, this.resources);
     if (!dl) return null;
     const victim = this.preempt(dl);
     const last = this.trace.at(-1);
@@ -205,7 +213,7 @@ export class Scheduler {
     this.settle(frame);
     this.admit(frame);
     this.parkIdle(frame);
-    this.acquireLocks(frame);
+    const banker = this.acquireLocks(frame);
     const deadlock = this.detectDeadlock();
 
     const record: FrameRecord = {
@@ -218,6 +226,7 @@ export class Scheduler {
       overheadMs: 0,
       timeMs: t0,
       ...(deadlock ? { deadlock } : {}),
+      ...(banker ? { banker } : {}),
     };
 
     if (this.inFlight.size >= this.maxInFlight || this.adapter.busy?.() === true) {
@@ -345,25 +354,42 @@ export class Scheduler {
   }
 
   /**
-   * Each job that needs locks takes the next free one, one per frame, and
-   * keeps it. A job missing any lock waits in BLOCKED; with all of them it
-   * is READY and can be picked. The job that has waited longest asks first,
-   * so a free lock goes to whoever wanted it longest (no lock starvation).
+   * Each job that needs resources takes the next unit on its list, one per
+   * frame, and keeps it (hold and wait). A job missing any unit waits in
+   * BLOCKED; with all of them it is READY and can be picked. The job that has
+   * waited longest asks first, so a free unit goes to whoever wanted it
+   * longest. With Banker's algorithm on, a free unit is granted only if a
+   * safe order still exists afterwards; otherwise the request waits.
    */
-  private acquireLocks(frame: number): void {
-    const owners = lockOwners(this.jobs);
+  private acquireLocks(frame: number): BankerFrame | null {
+    const inUse = new Map<string, number>();
+    for (const j of this.jobs) for (const l of j.held) inUse.set(l, (inUse.get(l) ?? 0) + 1);
+    const units = (t: string) => Math.max(1, this.resources[t] ?? 1);
+    const bankers = this.avoidance === 'bankers';
+    const denied: { id: number; lock: string }[] = [];
+    const granted: { id: number; lock: string }[] = [];
     const askers = this.jobs.filter(j => j.locks.length > 0).sort((a, b) => b.waitFrames - a.waitFrames || a.id - b.id);
     for (const j of askers) {
       if (j.locks.length === 0 || j.mandatory) continue;
       const waiting = j.state === 'BLOCKED' && j.waitingFor === 'lock';
       if (j.state !== 'READY' && !waiting) continue;
-      const next = j.locks.find(l => !j.held.includes(l));
+      const next = j.locks[j.held.length];
       const sittingOut = (this.backoff.get(j.id) ?? -1) >= frame;
-      if (next !== undefined && !owners.has(next) && !sittingOut) {
-        j.held.push(next);
-        owners.set(next, j.id);
+      if (next !== undefined && (inUse.get(next) ?? 0) < units(next) && !sittingOut) {
+        let ok = true;
+        if (bankers) {
+          const t = resourceTable(this.jobs, this.resources);
+          const row = t.jobs.indexOf(j.id);
+          const req = t.types.map(r => (r === next ? 1 : 0));
+          ok = row >= 0 && requestSafe(row, req, t.available, t.max, t.alloc).safe;
+        }
+        if (ok) {
+          j.held.push(next);
+          inUse.set(next, (inUse.get(next) ?? 0) + 1);
+          granted.push({ id: j.id, lock: next });
+        } else denied.push({ id: j.id, lock: next });
       }
-      const missing = j.locks.find(l => !j.held.includes(l)) ?? null;
+      const missing = j.locks[j.held.length] ?? null;
       j.wantsLock = missing;
       if (missing === null && waiting) {
         j.waitingFor = null;
@@ -373,11 +399,15 @@ export class Scheduler {
         this.move(j, 'BLOCKED', frame);
       }
     }
+    if (!bankers || !this.jobs.some(j => j.locks.length > 0)) return null;
+    const t = resourceTable(this.jobs, this.resources);
+    const check = safetyCheck(t.available, t.max, t.alloc);
+    return { denied, granted, safeSequence: check.safe ? check.sequence.map(i => t.jobs[i]!) : null };
   }
 
   /** Finds a wait-for cycle and, under 'preempt', breaks it at once. */
   private detectDeadlock(): Deadlock | null {
-    const dl = findDeadlock(this.jobs);
+    const dl = findDeadlock(this.jobs, this.resources);
     if (dl && this.deadlockRecovery === 'preempt') dl.broken = this.preempt(dl).id;
     return dl;
   }

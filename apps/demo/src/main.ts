@@ -29,6 +29,7 @@ import {
   DEADLOCK_JOBS,
   LOCK_LABELS,
   applyDeadlockMode,
+  DEADLOCK_RESOURCES,
   type DeadlockMode,
 } from "./deadlock";
 import { attachControls } from "./controls";
@@ -196,7 +197,8 @@ function deadlockOptions(
   return {
     jobs: DEADLOCK_JOBS,
     locks: LOCK_LABELS,
-    onMode: (order, recovery) => apply({ order, recovery }),
+    resources: DEADLOCK_RESOURCES,
+    onMode: (order, recovery, avoidance) => apply({ order, recovery, avoidance: avoidance ?? "none" }),
     onBreak: breakNow,
   };
 }
@@ -220,12 +222,12 @@ function watchDeadlock(sched: SchedulerView): () => void {
     if (dl && dl.broken === undefined) {
       deadlockBadge.hidden = false;
       deadlockBadge.dataset.kind = "stuck";
-      deadlockBadge.textContent = `Deadlock: ${dl.cycle.map(name).join(" and ")} each hold a lock the other needs`;
+      deadlockBadge.textContent = `Deadlock: ${dl.cycle.map(name).join(" and ")} each hold something the other needs`;
     } else if (dl) {
       flash = performance.now() + 1400;
       deadlockBadge.hidden = false;
       deadlockBadge.dataset.kind = "broken";
-      deadlockBadge.textContent = `Deadlock found and broken: ${name(dl.broken!)} gave its locks back`;
+      deadlockBadge.textContent = `Deadlock found and broken: ${name(dl.broken!)} gave its resources back`;
     } else if (performance.now() > flash) deadlockBadge.hidden = true;
   });
   return () => (off(), (deadlockBadge.hidden = true));

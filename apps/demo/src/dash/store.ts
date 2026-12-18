@@ -34,6 +34,7 @@ export type DockTab = 'monitor' | 'timeline' | 'graph' | 'deadlock';
 export type Focus = DockTab | InspectorTab | 'bench' | 'learn';
 export type LockOrder = 'off' | 'same' | 'opposite';
 export type Recovery = 'preempt' | 'wait';
+export type Avoidance = 'none' | 'bankers';
 
 export interface DashOptions extends MountOptions {
   /** CPU or GPU, by job name, for the Monitor and the graph. */
@@ -87,6 +88,7 @@ export class DashStore {
   heavyPick: string | null = null;
   lockOrder: LockOrder = 'off';
   recovery: Recovery = 'preempt';
+  avoidance: Avoidance = 'none';
   /** Kept outside React so tabs can come and go while the helper keeps its chat. */
   readonly slot: HTMLElement;
 
@@ -187,10 +189,11 @@ export class DashStore {
   }
 
   /** Sets up the deadlock demo: which lock order the two jobs use, and what the scheduler does about a cycle. */
-  setLockMode(order: LockOrder, recovery: Recovery): void {
+  setLockMode(order: LockOrder, recovery: Recovery, avoidance: Avoidance = this.avoidance): void {
     this.lockOrder = order;
     this.recovery = recovery;
-    this.opts.deadlock?.onMode(order, recovery);
+    this.avoidance = avoidance;
+    this.opts.deadlock?.onMode(order, recovery, avoidance);
     this.bump();
   }
 

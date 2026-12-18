@@ -98,3 +98,47 @@ describe('locks and deadlock', () => {
     expect(ran.get('glow')).toBeGreaterThan(0);
   });
 });
+
+describe("Banker's algorithm in the scheduler", () => {
+  /** Three jobs share 2 staging buffers, 1 render target and 1 depth copy; minimap and glow take the last two in opposite orders. */
+  function three(avoidance: 'none' | 'bankers') {
+    const s = new Scheduler({ policy: new PriorityAging(), adapter, frameBudgetMs: 16, deadlockRecovery: 'wait' });
+    s.avoidance = avoidance;
+    s.resources = { staging: 2 };
+    s.register({ name: 'minimap', handle: null, locks: ['staging', 'target', 'depth'] });
+    s.register({ name: 'glow', handle: null, locks: ['staging', 'depth', 'target'] });
+    s.register({ name: 'tracks', handle: null, locks: ['staging', 'staging'] });
+    return s;
+  }
+
+  it('without avoidance, opposite orders deadlock and a third job is stuck behind them', async () => {
+    const s = three('none');
+    const { deadlocks } = await run(s, 40);
+    expect(deadlocks).toBeGreaterThan(20);
+    const dl = findDeadlock(s.getJobs(), s.resources)!;
+    expect(dl.cycle.map(id => s.getJobs()[id]!.name).sort()).toEqual(['glow', 'minimap']);
+    expect(dl.stuck!.map(id => s.getJobs()[id]!.name).sort()).toEqual(['glow', 'minimap', 'tracks']);
+  });
+
+  it('with Banker\'s on, unsafe requests wait, nothing deadlocks and every job keeps running', async () => {
+    const s = three('bankers');
+    let denied = 0;
+    let unsafe = 0;
+    const ran = new Map<string, number>();
+    for (let i = 0; i < 200; i++) {
+      const r = s.tick();
+      expect(r.deadlock).toBeUndefined();
+      denied += r.banker?.denied.length ?? 0;
+      if (r.banker && r.banker.safeSequence === null) unsafe++;
+      for (const id of r.batch) {
+        const name = s.getJobs()[id]!.name;
+        ran.set(name, (ran.get(name) ?? 0) + 1);
+      }
+      await flush();
+    }
+    expect(unsafe).toBe(0);
+    expect(denied).toBeGreaterThan(0);
+    for (const name of ['minimap', 'glow', 'tracks']) expect(ran.get(name) ?? 0).toBeGreaterThan(10);
+  });
+});
+

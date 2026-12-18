@@ -7,39 +7,60 @@ export function lockOwners(jobs: readonly PCB[]): Map<string, JobId> {
   return owners;
 }
 
+/** Units of each resource held, across all jobs. */
+function heldCounts(jobs: readonly PCB[]): Map<string, number> {
+  const n = new Map<string, number>();
+  for (const j of jobs) for (const l of j.held) n.set(l, (n.get(l) ?? 0) + 1);
+  return n;
+}
+
 /**
- * Deadlock detection on the wait-for graph. Each job that waits for a lock
- * has one edge, to the job that holds it, so following the edges from every
- * waiting job either ends (someone free will finish) or loops back. A loop
- * is a deadlock: nobody in it can ever run, because each holds what the next
- * one needs. Returns the first cycle found, or null.
+ * Deadlock detection for resources with one or more units each (the
+ * textbook detection algorithm). Jobs that are not waiting for a resource
+ * will run and give back what they hold, and so will any waiting job whose
+ * unit is free once those have given theirs back. Whoever is left can never
+ * get what it waits for: those jobs are deadlocked. The cycle returned
+ * follows each stuck job to a stuck job holding a unit of what it wants.
+ * With one unit per lock this is the plain wait-for-graph cycle. Returns
+ * null when nobody is stuck.
  */
-export function findDeadlock(jobs: readonly PCB[]): Deadlock | null {
-  const owners = lockOwners(jobs);
-  const byId = new Map(jobs.map(j => [j.id, j]));
-  const waitsFor = (j: PCB): PCB | null => {
-    if (j.state !== 'BLOCKED' || j.waitingFor !== 'lock' || !j.wantsLock) return null;
-    const owner = owners.get(j.wantsLock);
-    return owner === undefined || owner === j.id ? null : (byId.get(owner) ?? null);
+export function findDeadlock(jobs: readonly PCB[], capacity: Readonly<Record<string, number>> = {}): Deadlock | null {
+  const cap = (t: string) => Math.max(1, capacity[t] ?? 1);
+  const held = heldCounts(jobs);
+  const waiting = (j: PCB) => j.state === 'BLOCKED' && j.waitingFor === 'lock' && !!j.wantsLock;
+  const work = new Map<string, number>();
+  const types = new Set<string>([...held.keys(), ...jobs.flatMap(j => (j.wantsLock ? [j.wantsLock] : []))]);
+  for (const t of types) work.set(t, cap(t) - (held.get(t) ?? 0));
+  const giveBack = (j: PCB) => {
+    for (const l of j.held) work.set(l, (work.get(l) ?? 0) + 1);
   };
-  const done = new Set<JobId>();
-  for (const start of jobs) {
-    if (done.has(start.id)) continue;
-    const path: PCB[] = [];
-    const onPath = new Map<JobId, number>();
-    let j: PCB | null = start;
-    while (j && !done.has(j.id)) {
-      if (onPath.has(j.id)) {
-        const cycle = path.slice(onPath.get(j.id));
-        return { cycle: cycle.map(c => c.id), locks: cycle.map(c => c.wantsLock!) };
-      }
-      onPath.set(j.id, path.length);
-      path.push(j);
-      j = waitsFor(j);
+  let left = jobs.filter(waiting);
+  for (const j of jobs) if (!waiting(j)) giveBack(j);
+  let progress = true;
+  while (progress && left.length) {
+    progress = false;
+    const still: PCB[] = [];
+    for (const j of left) {
+      if ((work.get(j.wantsLock!) ?? 0) > 0) {
+        giveBack(j);
+        progress = true;
+      } else still.push(j);
     }
-    for (const p of path) done.add(p.id);
+    left = still;
   }
-  return null;
+  if (!left.length) return null;
+  const stuck = new Set(left.map(j => j.id));
+  const next = (j: PCB): PCB | null => left.find(k => k.id !== j.id && k.held.includes(j.wantsLock!)) ?? null;
+  const path: PCB[] = [];
+  const onPath = new Map<JobId, number>();
+  let j: PCB | null = [...left].sort((a, b) => a.id - b.id)[0]!;
+  while (j && !onPath.has(j.id)) {
+    onPath.set(j.id, path.length);
+    path.push(j);
+    j = next(j);
+  }
+  const cycle = j ? path.slice(onPath.get(j.id)) : path.slice(-1);
+  return { cycle: cycle.map(c => c.id), locks: cycle.map(c => c.wantsLock!), stuck: [...stuck].sort((a, b) => a - b) };
 }
 
 /**

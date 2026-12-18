@@ -2,7 +2,7 @@
  * Pure data shaping for the React dashboard: the Monitor table, one job's
  * trace, and the resource graph. No DOM and no React, so it runs in Node tests.
  */
-import { findDeadlock, lockOwners, type DecisionOutcome, type FrameRecord, type JobId, type PCB, type State, type TransitionEvent } from '@frameslice/core';
+import { findDeadlock, type DecisionOutcome, type FrameRecord, type JobId, type PCB, type State, type TransitionEvent } from '@frameslice/core';
 import { jobColor, tail } from '@frameslice/dashboard';
 
 /** A job that is ready, or had work, but has not run for this many frames reads as starving. */
@@ -298,6 +298,8 @@ export interface GraphOptions {
   slots?: number;
   /** Lock id to plain name. */
   lockLabels?: Readonly<Record<string, string>>;
+  /** Units of each resource (one if not listed). */
+  capacity?: Readonly<Record<string, number>>;
 }
 
 export const GRAPH_W = 960;
@@ -389,27 +391,32 @@ function addLocks(
 ): void {
   const users = jobs.filter(j => j.locks.length > 0 && j.state !== 'TERMINATED');
   if (!users.length) return;
-  const locks = [...new Set(users.flatMap(j => j.locks))];
-  const owners = lockOwners(jobs);
-  const dl = findDeadlock(jobs);
-  const inCycle = new Set(dl?.cycle ?? []);
+  const locks = [...new Set(users.flatMap(j => j.locks))].sort();
+  const dl = findDeadlock(jobs, opts.capacity);
+  const inCycle = new Set(dl?.stuck ?? dl?.cycle ?? []);
   const pos = place(users.map(j => j.id));
+  const name = (j: PCB) => opts.labels?.[j.name] ?? j.name;
   locks.forEach((l, i) => {
-    const owner = owners.get(l);
-    const holder = owner === undefined ? null : jobs.find(j => j.id === owner);
+    const units = Math.max(1, opts.capacity?.[l] ?? 1);
+    const holders = users.filter(j => j.held.includes(l));
+    const used = users.reduce((n, j) => n + j.held.filter(h => h === l).length, 0);
     const waiters = users.filter(j => j.wantsLock === l && j.state === 'BLOCKED').length;
+    const who = holders.length ? `held by ${holders.map(name).join(', ')}` : 'free';
     nodes.push({
       id: `l:${l}`,
       kind: 'resource',
-      label: opts.lockLabels?.[l] ?? l,
-      sub: holder ? `held by ${opts.labels?.[holder.name] ?? holder.name}` + (waiters ? `, ${waiters} waiting` : '') : 'free',
+      label: (opts.lockLabels?.[l] ?? l) + (units > 1 ? ` ×${units}` : ''),
+      sub: (units > 1 ? `${used} of ${units} in use, ` : '') + who + (waiters ? `, ${waiters} waiting` : ''),
       ...pos(i, locks.length),
       color: dl && dl.locks.includes(l) ? '#e8833a' : '#8a8a8a',
-      load: holder ? 1 : 0,
+      load: used / units,
     });
   });
   for (const j of users) {
-    for (const l of j.held) edges.push({ id: `l:${l}:j:${j.id}`, from: `l:${l}`, to: `j:${j.id}`, kind: 'holds', hot: inCycle.has(j.id) });
+    const held = new Map<string, number>();
+    for (const l of j.held) held.set(l, (held.get(l) ?? 0) + 1);
+    for (const [l, n] of held)
+      edges.push({ id: `l:${l}:j:${j.id}`, from: `l:${l}`, to: `j:${j.id}`, kind: 'holds', hot: inCycle.has(j.id), ...(n > 1 ? { label: `${n} held` } : {}) });
     if (j.wantsLock && j.state === 'BLOCKED' && j.waitingFor === 'lock')
       edges.push({ id: `j:${j.id}:l:${j.wantsLock}`, from: `j:${j.id}`, to: `l:${j.wantsLock}`, kind: 'wants', label: 'waits', hot: inCycle.has(j.id) });
   }
@@ -435,10 +442,16 @@ export function buildLockGraph(jobs: readonly PCB[], trace: readonly FrameRecord
     { x: LOCK_W - 150, y: LOCK_H - 80 },
     { x: 150, y: LOCK_H - 80 },
   ];
-  users.slice(0, 2).forEach((r, i) => nodes.push(jobNode(r, corners[i * 2]!.x, corners[i * 2]!.y)));
-  addLocks(jobs, nodes, edges, opts, () => (i, n) =>
-    n <= 2 ? corners[i * 2 + 1]! : { x: LOCK_W / 2, y: 60 + (i * (LOCK_H - 120)) / Math.max(1, n - 1) },
-  );
+  const lockCount = new Set(users.flatMap(r => byId.get(r.id)!.locks)).size;
+  if (users.length <= 2 && lockCount <= 2) {
+    users.forEach((r, i) => nodes.push(jobNode(r, corners[i * 2]!.x, corners[i * 2]!.y)));
+    addLocks(jobs, nodes, edges, opts, () => i => corners[i * 2 + 1]!);
+  } else {
+    // Jobs down the left, resources down the right.
+    const col = (i: number, n: number) => 60 + (n === 1 ? (LOCK_H - 120) / 2 : (i * (LOCK_H - 120)) / (n - 1));
+    users.forEach((r, i) => nodes.push(jobNode(r, 150, col(i, users.length))));
+    addLocks(jobs, nodes, edges, opts, () => (i, n) => ({ x: LOCK_W - 150, y: col(i, n) }));
+  }
   return { width: LOCK_W, height: LOCK_H, nodes, edges };
 }
 

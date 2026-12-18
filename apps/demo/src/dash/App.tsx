@@ -97,7 +97,7 @@ function TopBar({ phone }: { phone: boolean }) {
   const used = last ? last.predictedMs : 0;
   const budget = sched.frameBudgetMs;
   const over = last?.actualMs != null && last.actualMs > last.budgetMs;
-  const stuck = findDeadlock(sched.getJobs()) !== null;
+  const stuck = findDeadlock(sched.getJobs(), store.opts.deadlock?.resources) !== null;
   const policy = control.policy() ?? '';
   return (
     <header className="flex h-12 shrink-0 items-center gap-4 border-b bg-card px-4 max-[760px]:h-11 max-[760px]:gap-2 max-[760px]:px-2">
@@ -392,7 +392,7 @@ function useStarving(): number {
 function DockTabs({ extra }: { extra?: ReactNode }) {
   const store = useDash();
   const starving = useStarving();
-  const stuck = findDeadlock(store.sched.getJobs()) !== null;
+  const stuck = findDeadlock(store.sched.getJobs(), store.opts.deadlock?.resources) !== null;
   return (
     <TabsList>
       {DOCK.map(t => (

@@ -47,7 +47,7 @@ export function GraphView() {
   const store = useDash();
   const { sched, opts } = store;
   const graph = useMemo(
-    () => buildGraph(sched.getJobs(), sched.getTrace(), { labels: opts.labels, kinds: opts.kinds, slots: opts.slots, lockLabels: opts.deadlock?.locks }),
+    () => buildGraph(sched.getJobs(), sched.getTrace(), { labels: opts.labels, kinds: opts.kinds, slots: opts.slots, lockLabels: opts.deadlock?.locks, capacity: opts.deadlock?.resources }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [store.version],
   );

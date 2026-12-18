@@ -135,6 +135,18 @@ export interface FrameRecord {
   decisions?: Decision[];
   /** Set when the wait-for graph had a cycle this frame. */
   deadlock?: Deadlock;
+  /** Banker's algorithm this frame, when it is on. */
+  banker?: BankerFrame;
+}
+
+/** What Banker's algorithm did in one frame. */
+export interface BankerFrame {
+  /** Requests turned down because granting them would leave no safe order. */
+  denied: { id: JobId; lock: string }[];
+  /** Requests granted (each left a safe order). */
+  granted: { id: JobId; lock: string }[];
+  /** A safe order for the jobs that use resources, after this frame's grants; null if none exists. */
+  safeSequence: JobId[] | null;
 }
 
 /** A cycle of jobs, each waiting for a lock the next one holds. */
@@ -145,6 +157,8 @@ export interface Deadlock {
   locks: string[];
   /** The job the scheduler took locks back from to break it, if it did. */
   broken?: JobId;
+  /** Every job that can never get what it waits for (the cycle and any job stuck behind it). */
+  stuck?: JobId[];
 }
 
 /**
