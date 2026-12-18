@@ -108,8 +108,9 @@ four wake up at once, which is exactly when a good policy matters.
 
 Other files: `plan.ts` (job names, colours, priorities and cost guesses, shared
 with the simulated mode and the benchmark), `vehicle.ts` (the arcade driving
-model and the autopilot, plain math), `jeep.ts` (the jeep model, from Md's own
-jeep game, see `THIRD_PARTY_NOTICES.md`), `palette.ts`, and `quality.ts` (three
+model and the autopilot, plain math), `jeep.ts` (the jeep: Md's wheels from his own
+jeep game, and a body built in code in `jeepbody.ts` after the layout of Bruno
+Simon's car, see `THIRD_PARTY_NOTICES.md`; `?view=90` looks at it from the side), `palette.ts`, and `quality.ts` (three
 tiers: pixel ratio, MSAA, view distance, grass count, prop density, shadow map
 size, fog distance). Controls are in `apps/demo/src/controls.ts`: arrows or WASD
 to drive, Space to brake, P for autopilot, and on a phone hold the left or right

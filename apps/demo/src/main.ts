@@ -162,7 +162,12 @@ const startSeason: SeasonName | undefined = (
 ).includes(seasonParam ?? "")
   ? (seasonParam as SeasonName)
   : undefined;
+/** ?view=degrees looks at the jeep from that angle (0 behind, 90 its side) instead of chasing it. */
+const viewParam = Number(params.get("view"));
+const startView =
+  params.has("view") && Number.isFinite(viewParam) ? viewParam : undefined;
 const demoStart = {
+  ...(startView !== undefined ? { view: startView } : {}),
   ...(startSeason ? { season: startSeason } : {}),
   ...(startWeather ? { weather: startWeather } : {}),
   ...(startTime !== undefined ? { time: startTime as "day" } : {}),

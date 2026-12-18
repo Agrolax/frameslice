@@ -157,6 +157,8 @@ export interface DemoOptions {
   weatherStart?: number;
   /** Season to start in and hold ("auto" runs the year). Default auto, from mid summer. */
   season?: SeasonName;
+  /** Camera angle around the jeep in degrees (0 behind, 90 on its right). Default: the chase camera. */
+  view?: number;
 }
 
 export interface WorldInfo {
@@ -239,6 +241,8 @@ export interface Demo {
   setInput(input: DriveInput): void;
   setAutopilot(on: boolean): void;
   readonly autopilot: boolean;
+  /** Camera angle around the jeep in degrees, or null for the chase camera. */
+  setView(deg: number | null): void;
   /** Jumps to a time of day; with running false the clock stops there. */
   setTimeOfDay(t: TimeName | number, running?: boolean): void;
   /** Picks a weather, or "auto" to follow its own script again. Eases over a few seconds. */
@@ -515,7 +519,7 @@ export async function createDemo(
     cycle.night,
     quality.radius >= 3 ? 140 : 90,
   );
-  const jeep = new JeepModel(await jeepData);
+  const jeep = new JeepModel(await jeepData, shading);
   scene.add(jeep.root);
   const boost = new Boost(scene as unknown as Group);
   const _boostTarget = new Vector3();
@@ -563,13 +567,18 @@ export async function createDemo(
   // cluster as a flat disc (foliage.ts, MAP_LAYER).
   mapCam.layers.enable(MAP_LAYER);
 
+  let viewAngle = opts.view ?? null;
   const placeCamera = (dt: number) => {
     const fx = vehicle.forwardX;
     const fz = vehicle.forwardZ;
-    const back = 8.5;
-    const wantX = vehicle.x - fx * back;
-    const wantZ = vehicle.z - fz * back;
-    let wantY = vehicle.y + 3.4;
+    // A fixed angle around the jeep (for looking at the car), else the chase camera.
+    const a = viewAngle === null ? 0 : (viewAngle * Math.PI) / 180;
+    const back = viewAngle === null ? 8.5 : 5.2;
+    const bx = fx * Math.cos(a) - fz * Math.sin(a);
+    const bz = fz * Math.cos(a) + fx * Math.sin(a);
+    const wantX = vehicle.x - bx * back;
+    const wantZ = vehicle.z - bz * back;
+    let wantY = vehicle.y + (viewAngle === null ? 3.4 : 1.5);
     wantY = Math.max(wantY, world.height(wantX, wantZ) + 1.6);
     const k = dt <= 0 ? 1 : 1 - Math.exp(-dt * 4.5);
     const p = camera.position;
@@ -577,7 +586,9 @@ export async function createDemo(
     p.z += (wantZ - p.z) * k;
     p.y += (wantY - p.y) * k;
     p.y = Math.max(p.y, world.height(p.x, p.z) + 1.2);
-    look.set(vehicle.x + fx * 4, vehicle.y + 0.8, vehicle.z + fz * 4);
+    if (viewAngle === null)
+      look.set(vehicle.x + fx * 4, vehicle.y + 0.8, vehicle.z + fz * 4);
+    else look.set(vehicle.x, vehicle.y + 0.35, vehicle.z);
     camera.lookAt(look);
     camPos.value.copy(p);
     sky.dome.position.copy(p);
@@ -1159,6 +1170,9 @@ export async function createDemo(
     },
     setAutopilot(on) {
       autopilot = on;
+    },
+    setView(deg) {
+      viewAngle = deg;
     },
     get autopilot() {
       return autopilot;

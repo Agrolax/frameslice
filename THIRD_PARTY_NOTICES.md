@@ -66,6 +66,15 @@ folio-2025, and include material taken from it:
   hills, the wider snow, the strike pool placed ahead of the jeep and the sky
   greying and flash are ours.
 
+- `apps/demo/src/scene/jeepbody.ts` follows the layout of his car
+  (`World/VisualVehicle.js` and `static/vehicle/default.glb`): a painted body
+  with a top-to-bottom colour gradient on a dark chassis, the wheels outside
+  the body, each under its own guard on a short strut, the front guards
+  turning with the wheels, and the lamps as faces that glow; `jeep.ts` shades
+  it with the port of his MeshDefaultMaterial. The shape, proportions and
+  colours are ours and no geometry was copied. The wheels are Md's own, from
+  his jeep game.
+
 The bench, bricks, crates, bowling set, cones, outhouse, lanterns and stand in
 `kit.ts` are our own simple shapes, inspired by the playful objects in his
 world; no geometry was copied.

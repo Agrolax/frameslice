@@ -1,12 +1,12 @@
 /**
- * The jeep's model. The mesh comes from Md's own "Infinite Jeep World" game
+ * The jeep's model. The wheels come from Md's own "Infinite Jeep World" game
  * (game_port/public/jeep.glb), converted by tools/jeep2bin.mjs into a small
  * texture-free file: every triangle got the colour its texture had at its
  * centre, so no image decoding is needed (which keeps it working in a Web
- * Worker and in Node). If the file cannot be loaded, a few boxes stand in.
+ * Worker and in Node). If the file cannot be loaded, plain cylinders stand in.
+ * The body is built in code (jeepbody.ts).
  */
 import {
-  BoxGeometry,
   BufferAttribute,
   BufferGeometry,
   CylinderGeometry,
@@ -17,6 +17,7 @@ import {
 } from "three/webgpu";
 import {
   attribute,
+  color,
   mix,
   positionLocal,
   positionWorld,
@@ -27,7 +28,10 @@ import {
   vec3,
   vec4,
 } from "three/tsl";
+import type { Node } from "three/webgpu";
 import type { Vehicle } from "./vehicle";
+import { LIGHT, defaultMaterial, type ShadingContext } from "./foliage";
+import { WHEEL, jeepBody, mirroredGuard, wheelGuard } from "./jeepbody";
 
 interface Part {
   name: string;
@@ -89,22 +93,6 @@ export function parseJeep(buf: ArrayBuffer): Part[] {
 }
 
 function fallbackParts(): Part[] {
-  const box = (
-    w: number,
-    h: number,
-    d: number,
-    x: number,
-    y: number,
-    z: number,
-    rgb: [number, number, number],
-  ) => {
-    const g = new BoxGeometry(w, h, d).translate(x, y, z).toNonIndexed();
-    const n = g.getAttribute("position").count;
-    const c = new Float32Array(n * 4);
-    for (let i = 0; i < n; i++) c.set([...rgb, 0], i * 4);
-    g.setAttribute("color", new BufferAttribute(c, 4));
-    return g;
-  };
   const wheel = () => {
     const g = new CylinderGeometry(0.31, 0.31, 0.22, 10)
       .rotateX(Math.PI / 2)
@@ -116,9 +104,7 @@ function fallbackParts(): Part[] {
     );
     return g;
   };
-  const body = box(2.6, 0.7, 1.5, -0.1, -0.15, 0, [0.35, 0.42, 0.2]);
   return [
-    { name: "car_body#0", t: [0, 0, 0], geo: body },
     { name: "Wheel_FL", t: [0.836, -0.639, 0.646], geo: wheel() },
     { name: "Wheel_FR", t: [0.836, -0.639, -0.646], geo: wheel() },
     { name: "Wheel_RL", t: [-0.836, -0.639, 0.646], geo: wheel() },
@@ -130,10 +116,13 @@ export class JeepModel {
   readonly root = new Group();
   /** The model's own frame (nose along +x), turned to face +z. */
   private readonly body = new Group();
-  private readonly wheels: { mesh: Mesh; front: boolean }[] = [];
+  /** Each wheel turns in its holder (steering); the holder also carries a front guard. */
+  private readonly wheels: { holder: Group; mesh: Mesh; front: boolean }[] = [];
   private readonly material: MeshLambertNodeMaterial;
   private readonly geos: BufferGeometry[] = [];
   readonly fromFile: boolean;
+  /** Triangles in the whole car, for the cost check. */
+  readonly triangles: number;
   /**
    * Undoes the colour of the day-cycle light on the jeep, so its paint keeps
    * its own hue at dusk and at night (the light still dims it). Set by
@@ -145,18 +134,25 @@ export class JeepModel {
   /** The jeep's height in the world, so the mud sits on the lower body. */
   private readonly base = uniform(0).setGroup(renderGroup);
 
-  constructor(data: ArrayBuffer | null) {
+  /**
+   * `data` is jeep.bin: only Md's wheels are taken from it, the body is
+   * built in code (jeepbody.ts). With `shading`, the car is lit like the
+   * rest of the world (Bruno's shading); without it, by the scene's lights.
+   */
+  constructor(data: ArrayBuffer | null, shading?: ShadingContext) {
     let parts: Part[];
     let fromFile = false;
     try {
       parts = data ? parseJeep(data) : fallbackParts();
       fromFile = !!data;
     } catch (err) {
-      console.warn("[frameslice] jeep model failed to load, using boxes", err);
+      console.warn("[frameslice] jeep model failed to load, using plain wheels", err);
       parts = fallbackParts();
     }
     this.fromFile = fromFile;
-    const m = new MeshLambertNodeMaterial();
+    const wheelParts = parts.filter((p) => p.name.startsWith("Wheel_"));
+    for (const p of parts) if (!p.name.startsWith("Wheel_")) p.geo.dispose();
+
     const c = attribute<"vec4">("color", "vec4");
     // Mud: thickest at the wheels and sills, splashed up the sides in streaks.
     const streaks = sin(positionLocal.x.mul(9.1))
@@ -164,25 +160,66 @@ export class JeepModel {
       .mul(0.35)
       .add(0.75);
     const low = smoothstep(1.15, 0.2, positionWorld.y.sub(this.base));
-    const mud = low.mul(streaks).mul(this.dirt).clamp(0, 0.9);
-    m.colorNode = vec4(
-      mix(c.rgb, vec3(0.11, 0.07, 0.035), mud).mul(this.tint),
-      1,
-    );
-    // Faces that glowed in the original (lamps) glow here too.
-    m.emissiveNode = c.rgb.mul(c.a).mul(1.5);
+    const mud = low.mul(streaks).mul(this.dirt).mul(c.a.oneMinus()).clamp(0, 0.9);
+    const paint = mix(c.rgb, vec3(0.11, 0.07, 0.035), mud).mul(this.tint);
+    let m: MeshLambertNodeMaterial;
+    if (shading) {
+      // His shadows lean purple; on the car that turned the grey trim blue,
+      // so its shadows keep most of their own colour.
+      const shadowColor = mix(
+        (shading.shadowColor ?? color(LIGHT.shadowColor)) as unknown as Node<"vec3">,
+        vec3(0.4, 0.4, 0.45),
+        0.6,
+      ) as unknown as Node<"vec3">;
+      m = defaultMaterial({ ...shading, shadowColor }, {
+        colorNode: paint as unknown as Node<"vec3">,
+        glowNode: c.a as unknown as Node<"float">,
+        glowGain: 1.6,
+        groundY: this.base.add(WHEEL.y - WHEEL.r) as unknown as Node<"float">,
+      });
+    } else {
+      m = new MeshLambertNodeMaterial();
+      m.colorNode = vec4(paint, 1);
+      // Lamps glow.
+      m.emissiveNode = c.rgb.mul(c.a).mul(1.5);
+    }
     this.material = m;
     this.body.rotation.y = -Math.PI / 2;
     this.root.add(this.body);
-    for (const p of parts) {
-      const mesh = new Mesh(p.geo, m);
+
+    const add = (geo: BufferGeometry, parent: Group) => {
+      const mesh = new Mesh(geo, m);
       mesh.castShadow = true;
-      mesh.position.set(...p.t);
-      this.geos.push(p.geo);
-      this.body.add(mesh);
-      if (p.name.startsWith("Wheel_"))
-        this.wheels.push({ mesh, front: p.name.startsWith("Wheel_F") });
+      mesh.receiveShadow = true;
+      this.geos.push(geo);
+      parent.add(mesh);
+      return mesh;
+    };
+    const spare = wheelParts[0]?.geo.clone() ?? null;
+    add(jeepBody(spare), this.body);
+    const guard = wheelGuard();
+    const guardLeft = mirroredGuard();
+    this.geos.push(guard, guardLeft);
+    for (const p of wheelParts) {
+      const holder = new Group();
+      holder.position.set(...p.t);
+      holder.rotation.order = "YXZ";
+      this.body.add(holder);
+      const front = p.name.startsWith("Wheel_F");
+      const mesh = add(p.geo, holder);
+      mesh.rotation.order = "YXZ";
+      if (front) {
+        const g = new Mesh(p.t[2] >= 0 ? guard : guardLeft, m);
+        g.castShadow = true;
+        holder.add(g);
+      }
+      this.wheels.push({ holder, mesh, front });
     }
+    let tris = 0;
+    this.body.traverse((o) => {
+      if (o instanceof Mesh) tris += o.geometry.getAttribute("position").count / 3;
+    });
+    this.triangles = tris;
   }
 
   /**
@@ -207,8 +244,7 @@ export class JeepModel {
     this.root.rotation.x = -v.pitch;
     this.root.rotation.z = -v.roll;
     for (const w of this.wheels) {
-      w.mesh.rotation.order = "YXZ";
-      w.mesh.rotation.y = w.front ? v.steerAngle : 0;
+      w.holder.rotation.y = w.front ? v.steerAngle : 0;
       w.mesh.rotation.z = -v.wheelSpin;
     }
   }
