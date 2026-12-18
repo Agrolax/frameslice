@@ -70,6 +70,18 @@ has timer queries.
 
 Live copy: https://frameslice.vercel.app
 
+## Use it in your own game
+
+The scheduler is on npm as [`@frameslice/kit`](https://www.npmjs.com/package/@frameslice/kit).
+It works with any browser game loop (Three.js, Babylon, PixiJS, a plain canvas):
+wrap each piece of per-frame work as a job and call `tick()` once per frame.
+
+```bash
+npm install @frameslice/kit
+```
+
+Usage, the API and the optional panel are in [packages/kit/README.md](packages/kit/README.md).
+
 ## What is where
 
 | Folder | What it is |
@@ -77,6 +89,7 @@ Live copy: https://frameslice.vercel.app
 | `packages/core` | The scheduler: PCB and states, the four policies, dependencies, frame budget, cost estimator, metrics. No GPU code. |
 | `packages/adapter-fake` | A seeded fake GPU, so tests and the benchmark run in Node. |
 | `packages/adapter-three` | Runs a batch on Three.js `WebGPURenderer`, one render target per job, and measures GPU time. |
+| `packages/kit` | The scheduler as a package for any game, published on npm as [`@frameslice/kit`](https://www.npmjs.com/package/@frameslice/kit), with an optional lil-gui panel. |
 | `packages/dashboard` | PCB table, Gantt chart, metrics and the controls (policy, budget, pressure). Plain TypeScript and canvas. |
 | `apps/demo` | The web page: the hill road scene (`src/scene/`), the AI helper (`src/agent/`), controls, and the wiring in `src/main.ts`. |
 | `api` | The AI helper's server route (`/api/agent`): prompt, function list, Gemini and Grok adapters. Holds the keys. |
