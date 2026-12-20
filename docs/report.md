@@ -2,13 +2,13 @@
 
 Frameslice: an OS-style frame-budget scheduler for a WebGPU scene. CSE 323 Operating Systems, North South University. Technical report by Md Mosabbir Hossain Khan, December 2026.
 
-- **Demo video:** [open in Google Drive](https://drive.google.com/file/d/18h2s2J7ImfRm_yFmV5vaFfBDTkBusmjV/view)
+- **Demo video:** [YouTube](https://youtu.be/SJGP5m--F7Q) (a copy is on [Google Drive](https://drive.google.com/file/d/18h2s2J7ImfRm_yFmV5vaFfBDTkBusmjV/view))
 - **PDF version:** [Frameslice_report.pdf](https://github.com/Md-Mosabbir/frameslice/raw/main/docs/Frameslice_report.pdf)
 - **Live site:** [frameslice.vercel.app](https://frameslice.vercel.app)
 - **GitHub:** [github.com/Md-Mosabbir/frameslice](https://github.com/Md-Mosabbir/frameslice)
 - **npm package:** [@frameslice/kit](https://www.npmjs.com/package/@frameslice/kit), version 0.1.0, published 18 December 2026
 
-<div class="video"><iframe src="https://drive.google.com/file/d/18h2s2J7ImfRm_yFmV5vaFfBDTkBusmjV/preview" title="Frameslice demo video" allow="autoplay; fullscreen" allowfullscreen loading="lazy"></iframe></div>
+<div class="video"><iframe src="https://www.youtube.com/embed/SJGP5m--F7Q" title="Frameslice demo video" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen loading="lazy"></iframe></div>
 
 ## Introduction
 

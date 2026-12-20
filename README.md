@@ -8,9 +8,9 @@ An operating-system scheduler for the GPU work of a browser game. Every frame, F
 
 ## Demo video
 
-[![Watch the Frameslice demo video](docs/demo-video-thumb.jpg)](https://drive.google.com/file/d/18h2s2J7ImfRm_yFmV5vaFfBDTkBusmjV/view)
+[![Watch the Frameslice demo video](docs/demo-video-thumb.jpg)](https://youtu.be/SJGP5m--F7Q)
 
-[Watch the demo video](https://drive.google.com/file/d/18h2s2J7ImfRm_yFmV5vaFfBDTkBusmjV/view): the npm package, a tour of the dashboard and Beacon Island, why WebGPU needs a scheduler, the bench on a Windows PC, and the results.
+[Watch the demo video on YouTube](https://youtu.be/SJGP5m--F7Q): the npm package, a tour of the dashboard and Beacon Island, why WebGPU needs a scheduler, the bench on a Windows PC, and the results. It also plays on the [site's Report page](https://frameslice.vercel.app/docs/report), and a copy is on [Google Drive](https://drive.google.com/file/d/18h2s2J7ImfRm_yFmV5vaFfBDTkBusmjV/view).
 
 ## Report
 
