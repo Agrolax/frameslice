@@ -2,11 +2,13 @@
 
 Frameslice: an OS-style frame-budget scheduler for a WebGPU scene. CSE 323 Operating Systems, North South University. Technical report by Md Mosabbir Hossain Khan, December 2026.
 
-- **Demo video:** [https://drive.google.com/file/d/18h2s2J7ImfRm_yFmV5vaFfBDTkBusmjV/view](https://drive.google.com/file/d/18h2s2J7ImfRm_yFmV5vaFfBDTkBusmjV/view)
+- **Demo video:** [open in Google Drive](https://drive.google.com/file/d/18h2s2J7ImfRm_yFmV5vaFfBDTkBusmjV/view)
 - **PDF version:** [Frameslice_report.pdf](https://github.com/Md-Mosabbir/frameslice/raw/main/docs/Frameslice_report.pdf)
 - **Live site:** [frameslice.vercel.app](https://frameslice.vercel.app)
 - **GitHub:** [github.com/Md-Mosabbir/frameslice](https://github.com/Md-Mosabbir/frameslice)
 - **npm package:** [@frameslice/kit](https://www.npmjs.com/package/@frameslice/kit), version 0.1.0, published 18 December 2026
+
+<div class="video"><iframe src="https://drive.google.com/file/d/18h2s2J7ImfRm_yFmV5vaFfBDTkBusmjV/preview" title="Frameslice demo video" allow="autoplay; fullscreen" allowfullscreen loading="lazy"></iframe></div>
 
 ## Introduction
 
@@ -17,6 +19,31 @@ The test scene is a jeep driving through endless hills, drawn with Three.js on W
 The dashboard also has an Ask tab, next to Learn, where you can chat with Gemini about the running scheduler and choose the model. The jeep has stunts (rolls, air control and an airtime score) and sound made in code, which runs as one more scheduler job and is now turned off during bench runs.
 
 Game engines already spread frame work over time: Unreal with its task graph and Render Dependency Graph, Unity with its job system and time-sliced uploads, Naughty Dog with fibers. Frameslice is smaller and single-threaded, and its aim is to make the choice of which work waits visible, using the scheduling ideas from the course. It does not schedule the GPU itself: in WebGPU a page gets one queue, with no priorities and no preemption, so all scheduling happens before work is submitted.
+
+## Highlights and skills
+
+Each of these is in the repository or on the live site, where you can open and check it.
+
+- **A package other games can use.** The scheduler is published on npm as `@frameslice/kit`, and a second game, Beacon Island, runs on that package alone.
+- **A governor that picks the policy.** It watches load and starvation and switches between FCFS, Round Robin, SJF and aging by itself, and it backs off SJF when SJF makes frames worse.
+- **Deadlock with real resources.** The jobs take real locks, and the dashboard shows detection with recovery, and Banker's algorithm avoidance, while the scene runs.
+- **Benchmarks on real devices.** A built-in bench compares the scheduler with a plain render loop on an iPhone, a desktop PC and a Windows PC, and the Results section keeps the runs where it lost.
+- **One shader source for two GPU APIs.** The scene runs on WebGPU and falls back to WebGL2 when WebGPU is missing or too slow.
+- **An AI helper that acts.** The Ask tab chats with Gemini about the running scheduler and can change it through 13 tools, such as `set_policy` and `compare_policies`.
+- **A dashboard built to teach.** A jobs table, Gantt timeline, dependency graph, Banker's tables and a frame strip with pause and single-step, in React 19 and shadcn/ui.
+- **Tests.** Over 200 Vitest tests, from the textbook Banker's example to deadlock recovery, plus headless soak tests that check for memory leaks.
+
+### The npm package and Beacon Island
+
+The scheduler is published on npm as a small package, `@frameslice/kit`, which a second game, Beacon Island at `/demo-game`, uses. The package includes the governor as an optional “Auto policy” toggle, so the island can reuse the automatic policy choice as well as the scheduler. On the iPhone the island held 60 fps with and without the scheduler at x1, x4 and x8 load, with about 2 ms of scheduled work a frame, so the package added no visible cost. That load was too light for the phone to show a gain, so this run shows the package is cheap, not that it helps. After that run I fixed the island’s bench: extra load now adds real off-screen draws, fps comes from the average frame time, each row settles before it is measured, the export records the device, and weak GPUs fall back to WebGL2 or low quality. On the fixed bench, on a Windows PC with WebGPU, the island gained at every load (x8: 30.0 to 43.1 fps, 1,581 to 841 missed frames a minute), though its slowest frames got worse.
+
+### Skills this project shows
+
+- **Operating systems:** process control blocks, process states, four scheduling policies, aging, burst prediction by exponential averaging, deadlock detection and the Banker's algorithm, applied to a live frame loop.
+- **Graphics:** Three.js on WebGPU with TSL shaders, streamed terrain, instanced grass and GPU timing.
+- **TypeScript and React:** a monorepo with core, adapters, dashboard, kit and demo packages, and a React 19 dashboard.
+- **Performance measurement:** frame-time percentiles, missed-frame counts, and finding my own measuring mistakes (challenges 6 to 8).
+- **Packaging and shipping:** an npm release, Vercel deploys on every push, and a serverless function for the AI helper.
 
 ## Design in brief
 
@@ -270,7 +297,6 @@ Beacon Island was also benched on a Windows PC, in Chrome with WebGPU at high qu
 - The results come from three devices: one iPhone, one PC with integrated graphics on WebGL2, and a friend’s Windows PC on WebGPU whose GPU the export does not name. On the integrated-graphics PC, at both 2560×1440 and 1920×1080, medium and high quality miss the budget even with no extra load, because the main draw is over budget and the scheduler cannot shrink it. At medium the scheduler was slightly worse than the baseline.
 - Pressure x5 is still a weak spot.
 - The lock assignment in the deadlock demo is set up for the demo.
-- The scheduler is also published on npm as a small package, `@frameslice/kit`, which a second game, Beacon Island at `/demo-game`, uses. The package includes the governor as an optional “Auto policy” toggle, so the island can reuse the automatic policy choice as well as the scheduler. On the iPhone the island held 60 fps with and without the scheduler at x1, x4 and x8 load, with about 2 ms of scheduled work a frame, so the package added no visible cost. That load was too light for the phone to show a gain, so this run shows the package is cheap, not that it helps. After that run I fixed the island’s bench: extra load now adds real off-screen draws, fps comes from the average frame time, each row settles before it is measured, the export records the device, and weak GPUs fall back to WebGL2 or low quality. On the fixed bench, on a Windows PC with WebGPU, the island gained at every load (x8: 30.0 to 43.1 fps, 1,581 to 841 missed frames a minute), though its slowest frames got worse.
 
 ## References and credits
 

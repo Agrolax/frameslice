@@ -90,3 +90,7 @@ a:focus-visible { outline: 2px solid var(--road); outline-offset: 2px; border-ra
   .diagram { padding: 16px 8px; }
 }
 @media (prefers-reduced-motion: reduce) { .docs-nav a { transition: none; } }
+
+/* Demo video player on the Report page. To switch to YouTube, change the iframe src in docs/report.md. */
+.prose .video { position: relative; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: #000; margin: 0 0 24px; }
+.prose .video iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
