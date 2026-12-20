@@ -2,11 +2,11 @@
 
 Frameslice: an OS-style frame-budget scheduler for a WebGPU scene. CSE 323 Operating Systems, North South University. Technical report by Md Mosabbir Hossain Khan, December 2026. The [PDF version](https://github.com/Md-Mosabbir/frameslice/raw/main/docs/Frameslice_report.pdf) has the same text.
 
-<div class="video"><iframe src="https://www.youtube.com/embed/SJGP5m--F7Q" title="Frameslice demo video" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen loading="lazy"></iframe></div>
+<div class="video"><iframe src="https://www.youtube.com/embed/XUeknWgfaJE" title="Frameslice demo video" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen loading="lazy"></iframe></div>
 
 ## Links
 
-- **Demo video:** [https://youtu.be/SJGP5m--F7Q](https://youtu.be/SJGP5m--F7Q)
+- **Demo video:** [https://youtu.be/XUeknWgfaJE](https://youtu.be/XUeknWgfaJE)
 - **GitHub:** [https://github.com/Md-Mosabbir/frameslice](https://github.com/Md-Mosabbir/frameslice)
 - **Live site:** [https://frameslice.vercel.app](https://frameslice.vercel.app)
 - **npm package:** [https://www.npmjs.com/package/@frameslice/kit](https://www.npmjs.com/package/@frameslice/kit)

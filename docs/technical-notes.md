@@ -2,7 +2,7 @@
 
 Frameslice: an OS-style frame-budget scheduler for a WebGPU scene. CSE 323 Operating Systems, North South University. The full technical version of the report by Md Mosabbir Hossain Khan, December 2026, with every challenge and benchmark table. The short course report is on the [Report](/docs/report) page.
 
-- **Demo video:** [YouTube](https://youtu.be/SJGP5m--F7Q) (a copy is on [Google Drive](https://drive.google.com/file/d/18h2s2J7ImfRm_yFmV5vaFfBDTkBusmjV/view))
+- **Demo video:** [YouTube](https://youtu.be/XUeknWgfaJE)
 - **PDF version:** [Frameslice_report.pdf](https://github.com/Md-Mosabbir/frameslice/raw/main/docs/Frameslice_report.pdf)
 - **Live site:** [frameslice.vercel.app](https://frameslice.vercel.app)
 - **GitHub:** [github.com/Md-Mosabbir/frameslice](https://github.com/Md-Mosabbir/frameslice)
