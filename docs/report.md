@@ -306,11 +306,11 @@ Beacon Island was also benched on a Windows PC, in Chrome with WebGPU at high qu
 2. C. Gyrling, “Parallelizing the Naughty Dog Engine Using Fibers”, Game Developers Conference, 2015.
 3. Epic Games, Unreal Engine documentation: Tasks System, Render Dependency Graph and level streaming.
 4. Unity Technologies, Unity Manual: C# Job System and the Asynchronous Upload Pipeline.
-5. W3C, *WebGPU* specification (GPUQueue and timestamp queries).
+5. W3C, *WebGPU* specification (GPUQueue and timestamp queries), [https://www.w3.org/TR/webgpu/](https://www.w3.org/TR/webgpu/).
 
 ### Credits
 
-- **folio-2025 by Bruno Simon** (MIT license), [github.com/brunosimon/folio-2025](https://github.com/brunosimon/folio-2025). Ported or adapted: the trees, bushes and flowers, the grass field, wheel tracks, boost trails, the day cycle, fireflies, the water look and the weather formulas. Details are in `THIRD_PARTY_NOTICES.md`.
+- **folio-2025 by Bruno Simon** (MIT license), [github.com/brunosimon/folio-2025](https://github.com/brunosimon/folio-2025). Ported or adapted: the trees, bushes and flowers, the grass field, wheel tracks, boost trails, the day cycle, fireflies, the water look and the weather formulas. Details are in [THIRD_PARTY_NOTICES.md](https://github.com/Md-Mosabbir/frameslice/blob/main/THIRD_PARTY_NOTICES.md).
 - **infinite-terrain by Misha Kiiatkin** (MIT license). A tree model from this project was used for a time and has since been removed.
 - **Three.js** (MIT) for rendering; **React**, **Tailwind CSS**, **shadcn/ui** and **Radix UI** (MIT) for the dashboard; **lucide-react** (ISC) for icons.
 - **Google Gemini** for the AI helper.
