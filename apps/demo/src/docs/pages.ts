@@ -6,6 +6,7 @@ import vs from '../../../../docs/webgl2-vs-webgpu.md?raw';
 import webgl2 from '../../../../docs/webgl2.md?raw';
 import webgpu from '../../../../docs/webgpu.md?raw';
 import guide from '../../../../docs/guide.md?raw';
+import report from '../../../../docs/report.md?raw';
 
 export interface DocPage {
   slug: string;
@@ -16,6 +17,7 @@ export interface DocPage {
 }
 
 export const PAGES: readonly DocPage[] = [
+  { slug: 'report', title: 'Report', blurb: 'The course report: challenges in STAR form, results and the demo video', markdown: report },
   { slug: 'webgl2-vs-webgpu', title: 'WebGL 2 vs WebGPU', blurb: 'The two APIs side by side, and which one each number came from', markdown: vs },
   { slug: 'webgl2', title: 'WebGL 2', blurb: 'The state machine, GLSL, fences and timer queries', markdown: webgl2 },
   { slug: 'webgpu', title: 'WebGPU', blurb: 'Pipelines, WGSL, compute, and why it crawls on Linux with a GL compositor', markdown: webgpu },
